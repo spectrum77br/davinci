@@ -60,10 +60,11 @@ def test_presencial_list_summary_excel_and_fences(base):
             {"channel": "presencial", "store_id": bling_presencial.STORE, "number": a["number"]}
         ]
         content, size = store_sales_excel.workbook(
-            db, {"cerca": fence, "colunas": ["numero"], "marcados": marked}
+            db, {"cerca": fence, "colunas": [], "marcados": marked}
         )
         assert size == 1
-        assert sheet_of(content)[1] == ["—", a["number"]]
+        # M-1044: sem o nº da plataforma, a 1ª coluna leva o nº que a venda já tem (antes "—").
+        assert sheet_of(content)[1] == [a["number"]]
 
 
 def test_failed_read_preserves_last_good_copy_and_valid_empty_clears_it(base):

@@ -126,3 +126,11 @@ def test_temu_sales_come_from_the_bling_copy_until_the_erp_reads_temu(erp):
     assert sale["skus"] == ["a076"] and sale["total"] == "47.93" and sale["store"] == "Barbosa"
     assert sale["blocked"] == [store_sales.COPY_NOTE]
     assert found["total"] == 1
+
+
+def test_copia_de_conta_sem_nome_vem_sem_a_palavra_bling():
+    """M-1045 (17/12/2026, Prévia 185): a conta da cópia que não tem nome é "Temu · loja N" (antes
+    "Temu · loja N no Bling"); é o subtítulo do painel do pedido."""
+    order = {"date": "2026-11-09T03:00:00+00:00", "total": "1", "items": []}
+    row = store_sales._copy_row(order, "PO-029-1", "999999", "temu", {})
+    assert row["store"] == "Temu · loja 999999"

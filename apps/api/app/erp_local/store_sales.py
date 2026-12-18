@@ -116,7 +116,7 @@ def _copy_row(order, number, store, channel, bling):
         "channel": channel,
         "store_id": store,
         "store": bling_copy_order_probe.STORES.get(store, (None, None))[1]
-        or f"Temu · loja {store} no Bling",
+        or f"Temu · loja {store}",
         "created_at": str(order.get("date") or ""),
         "status": "Cópia do Bling",
         "total": f"{float(order.get('total') or 0):.2f}",

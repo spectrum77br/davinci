@@ -208,6 +208,13 @@ function pvSubabaPedidos(){if(pvSubaba==='pedidos')return;pvIrParaSubaba('pedido
 function pvManutencaoPage(){return pmPagina();}
 const pvPresencial=s=>s?.channel==='presencial';
 const pvNumeroDaVenda=s=>pvPresencial(s)?s.bling_number:s.number;
+// M-1045 (17/12/2026, Prévia 185): o pedido para a pessoa é o nº NA PLATAFORMA; sem ele (balcão), o nº que a
+// venda já tem, sem "Bling". As chaves (pvNumeroDaVenda, pvNumeroDe, pvSaleKey, pvPicks, rotas, data-*) não mudam.
+const pvNumeroVisivel=s=>String(s?.number||s?.bling_number||'').trim();
+// texto puro (aviso, aria): o nome da plataforma + o nº ("Shopee 2612162AWPSD54"); balcão ou sem nº da plataforma: só o nº
+const pvPedidoTexto=s=>{const n=pvNumeroVisivel(s);if(!n||pvPresencial(s)||!s.number)return n;const nome=pvPlataformaNome(s);return nome?`${nome} ${n}`:n;};
+// título: símbolo (pvPlataformaMarca) + nº; sem nº da plataforma: sem símbolo
+const pvPedidoHtml=s=>{const n=pvNumeroVisivel(s);if(!n)return pvDash;const m=s.number&&!pvPresencial(s)?pvPlataformaMarca(s):'';return `<span class="pv-pedido-marca">${m}<span class="pv-pedido-num">${esc(n)}</span></span>`;};
 const pvSaleKey=s=>`${s.channel}|${s.store_id}|${pvNumeroDaVenda(s)}`;
 const pvNorm=t=>String(t??'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLocaleLowerCase('pt-BR');
 const pvAZ=(a,b)=>String(a).localeCompare(String(b),'pt-BR');
@@ -1440,7 +1447,7 @@ function pvBar(){
  // M-817 (12/12/2026): depois de Situação/Envio e antes de Data, os filtros rápidos Corte (pedidos2-corte.js) e Etiqueta,
  // cada um só para quem tem a coluna aberta (no lugar dos botões "Liberados"/"Em previsão" de 11/12, que saíram).
  const consulta=pvConsulta();
- return `<form id="pv-bar" class="catalog-bar pv-bar" role="search" data-pv-bar><label class="catalog-bar-search">${catalogBarIcons.search}<input name="query" data-pv-focus="q" value="${esc(storeSalesQuery)}" maxlength="${PV_QUERY_MAX}" placeholder="Buscar por número ou nome..." aria-label="Buscar por número ou nome" title="Número do pedido no sistema ou no marketplace, cliente, conta, código ou produto" autocomplete="off"></label>${['plataforma','conta',...!consulta||pvOpcoes.equipes.length>1?['equipe']:[],'situacao',...pvColunaAberta('envio')?['envio']:[]].map(pvFilterMenu).join('')}${typeof pvCorteMenu==='function'?pvCorteMenu():''}${pvColunaAberta('etiqueta')?pvFilterMenu('etiqueta'):''}${pvDataMenu()}${pvLayoutMenu()}${consulta?'':`<button type="button" class="catalog-bar-button" data-pv-excel ${pvExcelBusy?'disabled':''} title="Baixar os marcados ou, sem marcados, a lista filtrada, nas colunas do Layout">${catalogBarIcons.download}Excel</button>`}${pvImprime()?pvEtiquetasBotoes():''}${pvReembolsoNaBarra()?'<button type="button" class="catalog-bar-button" data-pv-reembolso-incluir title="Incluir um reembolso pelo número do pedido">+ Reembolso</button>':''}<button type="button" class="catalog-bar-button catalog-bar-primary" data-pv-refresh title="Ler de novo os pedidos">${catalogBarIcons.refresh}Atualizar</button><div class="catalog-bar-end"><span class="catalog-bar-count" data-pv-count>${pvCount()}</span></div></form>`;
+ return `<form id="pv-bar" class="catalog-bar pv-bar" role="search" data-pv-bar><label class="catalog-bar-search">${catalogBarIcons.search}<input name="query" data-pv-focus="q" value="${esc(storeSalesQuery)}" maxlength="${PV_QUERY_MAX}" placeholder="Buscar por número ou nome..." aria-label="Buscar por número ou nome" title="Número do pedido na plataforma (aceita também o número antigo), cliente, conta, código ou produto" autocomplete="off"></label>${['plataforma','conta',...!consulta||pvOpcoes.equipes.length>1?['equipe']:[],'situacao',...pvColunaAberta('envio')?['envio']:[]].map(pvFilterMenu).join('')}${typeof pvCorteMenu==='function'?pvCorteMenu():''}${pvColunaAberta('etiqueta')?pvFilterMenu('etiqueta'):''}${pvDataMenu()}${pvLayoutMenu()}${consulta?'':`<button type="button" class="catalog-bar-button" data-pv-excel ${pvExcelBusy?'disabled':''} title="Baixar os marcados ou, sem marcados, a lista filtrada, nas colunas do Layout">${catalogBarIcons.download}Excel</button>`}${pvImprime()?pvEtiquetasBotoes():''}${pvReembolsoNaBarra()?'<button type="button" class="catalog-bar-button" data-pv-reembolso-incluir title="Incluir um reembolso pelo número do pedido">+ Reembolso</button>':''}<button type="button" class="catalog-bar-button catalog-bar-primary" data-pv-refresh title="Ler de novo os pedidos">${catalogBarIcons.refresh}Atualizar</button><div class="catalog-bar-end"><span class="catalog-bar-count" data-pv-count>${pvCount()}</span></div></form>`;
 }
 
 // ─── Tabela ──────────────────────────────────────────────────────────────────────────────────────
@@ -1620,17 +1627,19 @@ function pvCell(c,s,key){
 function pvRow(s){
  const key=pvSaleKey(s),open=typeof pvPainel!=='undefined'&&pvPainel&&pvPainel.chave===key?pvPainel.tipo:'';
  const consulta=pvConsulta();
- const pick=pvImprime()?`<td class="pv-pick"><input type="checkbox" data-pv-pick="${esc(key)}" ${pvPicks.has(key)?'checked':''} aria-label="Marcar o pedido ${esc(pvNumeroDaVenda(s))}"></td>`:'';
+ const pick=pvImprime()?`<td class="pv-pick"><input type="checkbox" data-pv-pick="${esc(key)}" ${pvPicks.has(key)?'checked':''} aria-label="Marcar o pedido ${esc(pvPedidoTexto(s))}"></td>`:'';
  // A dica: o número e a situação NA CONTA (status_nome). Nas cópias ela vem vazia de propósito (o status
  // é "Cópia do Bling"/"Cópia do UpSeller"): só o número.
- const tip=`${pvNumeroDaVenda(s)}${s.status_nome?` · ${s.status_nome}`:''} — clique para ver o resumo do pedido`;
+ // M-1045: o nº que aparece (o da plataforma; no balcão, o que a venda tem), sem símbolo (há a coluna Plataforma).
+ const visivel=pvNumeroVisivel(s);
+ const tip=`${visivel}${s.status_nome?` · ${s.status_nome}`:''} — clique para ver o resumo do pedido`;
  // Ao lado, o botão que copia o número (30/11/2026: o clique no número abre o resumo); a cópia é a do
  // [data-copy] de todas as telas (chrome.js), que não deixa o clique chegar ao número.
- const copy=s.number?`<button type="button" class="pv-copiar" data-copy="${esc(s.number)}" title="Copiar o número do pedido" aria-label="Copiar o número do pedido ${esc(s.number)}">${icon('copy')}</button>`:'';
+ const copy=visivel?`<button type="button" class="pv-copiar" data-copy="${esc(visivel)}" title="Copiar o número do pedido" aria-label="Copiar o número do pedido ${esc(visivel)}">${icon('copy')}</button>`:'';
  // Quem só consulta não abre o resumo: o número é só texto (com o botão de copiar). 11/12/2026: menos as três
  // equipes de venda (pvConsultaAltera), que abrem o painel reduzido do pedido para alterar os produtos.
- const textoResumo=pvPresencial(s)?'Ver resumo':s.number||pvDash;
- const number=consulta&&!pvConsultaAltera(s)?`<td class="pv-numero"><span class="pv-pedido"><span class="pv-num pv-mono"${pvTip(s.status_nome?`${s.number} · ${s.status_nome}`:'')}>${esc(s.number||pvDash)}</span>${copy}</span></td>`:`<td class="pv-numero"><span class="pv-pedido"><button type="button" class="pv-link pv-num pv-mono" data-pv-resumo="${esc(key)}" title="${esc(tip)}">${esc(textoResumo)}</button>${copy}</span></td>`;
+ const textoResumo=visivel||pvDash;
+ const number=consulta&&!pvConsultaAltera(s)?`<td class="pv-numero"><span class="pv-pedido"><span class="pv-num pv-mono"${pvTip(s.status_nome?`${visivel} · ${s.status_nome}`:'')}>${esc(visivel||pvDash)}</span>${copy}</span></td>`:`<td class="pv-numero"><span class="pv-pedido"><button type="button" class="pv-link pv-num pv-mono" data-pv-resumo="${esc(key)}" title="${esc(tip)}">${esc(textoResumo)}</button>${copy}</span></td>`;
  return `<tr data-pv-row="${esc(key)}"${open?` class="is-open" data-pv-open="${open}"`:''}>${pick}${number}${pvVisible().map(c=>pvCell(c,s,key)).join('')}${PV_RESTO_TD}</tr>`;
 }
 // 30/11/2026: a coluna do resto. As colunas à vista ficam com as larguras pedidas e esta, vazia e sem
@@ -1915,8 +1924,16 @@ const PV_IMPRIMIR_CANCELAMENTO='Pedido cancelado ou aguardando cancelamento: a e
 const PV_SEM_IMPRESSAO={83955:'Aguardando cancelamento',12:'Cancelado'};
 const pvSemImpressao=(x,s)=>String(x?.nao_imprime?.nome||(s?PV_SEM_IMPRESSAO[String(s.bling_situation)]:'')||'');
 const pvVendaDoNumero=n=>(storeSales?.items||[]).find(v=>String(v.bling_number||'')===n)||null;
-// "313138 (Aguardando cancelamento) e 313140 (Cancelado)".
-const pvListaSemImpressao=(ns,lido)=>{const l=ns.map(n=>`${n} (${pvSemImpressao(lido[n],pvVendaDoNumero(n))})`);return l.length<2?l.join(''):`${l.slice(0,-1).join(', ')} e ${l.at(-1)}`;};
+// M-1046 (17/12/2026, Prévia 185): o pedido nos avisos de imprimir é o nome da plataforma + o nº NA PLATAFORMA
+// ("Shopee 2612162AWPSD54"). O nº para a pessoa: a venda à vista; senão o marcado de outra página (pvPicks).
+// As chaves (o POST {pedidos}, lido[n], data-pv-imprimir, pvEtiquetaUrl, pvPicks, pvPickPedido) seguem com o nº de hoje.
+function pvPedidoRotulo(numero){
+ const b=String(numero||''),s=pvVendaDoNumero(b);if(s)return pvPedidoTexto(s)||b;
+ for(const [k,x] of pvPickPedido)if(x===b){const v=pvPicks.get(k),n=String(v?.number||'').trim();if(!n||n===b)return b;const nome=nomePlataforma(v.channel)||'';return nome?`${nome} ${n}`:n;}
+ return b;
+}
+// "Shopee 2612162AWPSD54 (Aguardando cancelamento) e ML 2000016301250687 (Cancelado)".
+const pvListaSemImpressao=(ns,lido)=>{const l=ns.map(n=>`${pvPedidoRotulo(n)} (${pvSemImpressao(lido[n],pvVendaDoNumero(n))})`);return l.length<2?l.join(''):`${l.slice(0,-1).join(', ')} e ${l.at(-1)}`;};
 const PV_IMPRIMIR_CAIXA='Saem 3 páginas: etiqueta, NF de 1% (vai com a etiqueta) e NF de 100% — a última vai DENTRO DA CAIXA';
 // Os desenhos do botão (os mesmos de lá: a impressora e, com a nota da caixa, a caixinha).
 const pvIcone12=(paths,extra='')=>`<svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"${extra}>${paths}</svg>`;
@@ -1928,7 +1945,9 @@ const PV_ETQ_NENHUMA='Nenhum dos pedidos marcados tem etiqueta pronta ainda. A e
 const PV_ETQ_MAX=200;
 const pvEtiquetaUrl=numero=>`/api/estoque/pedidos/${encodeURIComponent(numero)}/etiqueta`;
 // Pedido que sai de mais de um armazém: a mesma confirmação de lá antes de imprimir.
+// M-1046: quem chama passa o nº de hoje; a frase leva o nome da plataforma + o nº (pvPedidoRotulo).
 function pvCompartilhado(pedidos){
+ pedidos=pedidos.map(pvPedidoRotulo);
  const frase=pedidos.length===1?`O pedido ${pedidos[0]} sai de mais de um armazém.`:`Os pedidos ${pedidos.join(', ')} saem de mais de um armazém.`;
  return fxConfirmar('Atenção: estoque compartilhado',[frase,'Parte dos itens da declaração está em outro armazém.','Fale com o responsável do outro estoque antes de despachar, para o pedido sair completo.'],'Imprimir mesmo assim');
 }
@@ -1969,15 +1988,17 @@ async function pvImprimirLote(qual){
   if(!prontos.length){message(listaSem?`Nada foi impresso: ${listaSem} ${naoImprime} etiqueta.`:PV_ETQ_NENHUMA,true);if(listaSem)pvExpReler(0);return;}
   // Imprimir de novo pode (a etiqueta rasga), mas avisa, para não duplicar sem querer.
   const impressas=prontos.filter(n=>lido[n].impressa_em);
-  if(impressas.length&&!await fxConfirmar('Imprimir de novo?',[`${plural(impressas.length,'etiqueta já foi impressa','etiquetas já foram impressas')} (${impressas.join(', ')}).`],'Imprimir de novo'))return;
+  if(impressas.length&&!await fxConfirmar('Imprimir de novo?',[`${plural(impressas.length,'etiqueta já foi impressa','etiquetas já foram impressas')} (${impressas.map(pvPedidoRotulo).join(', ')}).`],'Imprimir de novo'))return;
   const divididos=prontos.filter(n=>lido[n].compartilhado);
   if(divididos.length&&!await pvCompartilhado(divididos))return;
   let r;try{r=await fetch('/api/estoque/pedidos/etiquetas',{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json'},body:JSON.stringify({pedidos:prontos,incluir_relatorio:qual==='relatorio',guardar:true})});}catch(_){message('Sem resposta do DaVinci. Tente de novo.',true);return;}
   if(r.status===404){message(PV_ETQ_NENHUMA,true);return;}
   if(!r.ok){
    const det=(await r.json().catch(()=>null))?.detail;
-   // 409: algum mudou para Aguardando cancelamento ou Cancelado depois da leitura; a frase é a do servidor.
-   message(r.status===409&&det?.message?String(det.message):r.status===403&&det?.code==='pedido_de_outra_equipe'?`Pedido de conta de outra equipe entre os marcados: ${(det.pedidos||[]).join(', ')}. Nada foi impresso.`:r.status===403?'Sem permissão para imprimir etiquetas.':'Não foi possível gerar o PDF das etiquetas.',true);
+   // 409: algum mudou para Aguardando cancelamento ou Cancelado depois da leitura. M-1046: com as situações
+   // ({pedido, nome}) a frase é montada aqui, com o nome da plataforma + o nº; sem elas, a do servidor.
+   const situacoes=Array.isArray(det?.situacoes)&&det.situacoes.length?det.situacoes:null;
+   message(r.status===409&&situacoes?`Nada foi impresso. Pedido cancelado ou aguardando cancelamento não imprime etiqueta: ${situacoes.map(x=>`${pvPedidoRotulo(x.pedido)} (${x.nome})`).join(', ')}. Tire da seleção e imprima de novo.`:r.status===409&&det?.message?String(det.message):r.status===403&&det?.code==='pedido_de_outra_equipe'?`Pedido de conta de outra equipe entre os marcados: ${(det.pedidos||[]).map(pvPedidoRotulo).join(', ')}. Nada foi impresso.`:r.status===403?'Sem permissão para imprimir etiquetas.':'Não foi possível gerar o PDF das etiquetas.',true);
    if(r.status===409)pvExpReler(0);
    return;
   }

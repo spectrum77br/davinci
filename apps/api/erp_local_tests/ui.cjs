@@ -11019,7 +11019,7 @@ test('read sales can be picked and the Disponível label prints that sale; the R
 test('Temu sales from the Bling copy show without labels, tracking or detail',async()=>{
   const {dom,document:d}=await setup({});
   dom.window.fetch=async (url)=>{
-    if(url.includes('/store-sales'))return {ok:true,status:200,json:async()=>({total:1,offset:0,items:[{number:'PO-029-1',channel:'temu',store_id:'205925390',store:'Temu · loja 205925390 no Bling',created_at:'2026-11-09',status:'Cópia do Bling',total:'47.93',buyer:'',skus:['a076'],blocked:['Pela cópia do Bling'],bling_number:'303455',bling_situation:15,source:'bling_copy'}]})};
+    if(url.includes('/store-sales'))return {ok:true,status:200,json:async()=>({total:1,offset:0,items:[{number:'PO-029-1',channel:'temu',store_id:'205925390',store:'Temu · loja 205925390',created_at:'2026-11-09',status:'Cópia do Bling',total:'47.93',buyer:'',skus:['a076'],blocked:['Pela cópia do Bling'],bling_number:'303455',bling_situation:15,source:'bling_copy'}]})};
     return {ok:true,status:200,json:async()=>({})};
   };
   d.querySelector('[data-menu-target="orders"]')?.click();
@@ -11458,6 +11458,20 @@ test('stock entries: one row per order with the red V and the number, at the mom
   assert.ok(asked.some(u=>u.includes('/store-sales?q=310306')),asked.join(' '));
   assert.ok(asked.some(u=>u.includes('/store-sales/detail?channel=shopee&store=s1&number=2611244DTPPCJT')));
   assert.equal(d.querySelector('nav [data-page].active')?.dataset.page,'orders');
+  // M-1047 (Prévia 185): a caixa Buscar mostra o nº NA PLATAFORMA da venda achada (a leitura segue pelo nº de hoje).
+  assert.equal(dom.window.__erp('storeSalesQuery'),'2611244DTPPCJT');
+});
+
+test('M-1047: the order opened from the stock whose read fails keeps today\'s number in the Buscar box',async()=>{
+  const {dom,document:d}=await setup({});
+  const link=d.createElement('div');link.innerHTML=dom.window.eval('orderLink')('310306');d.body.append(link);
+  const asked=[];const plain=dom.window.fetch;
+  dom.window.fetch=async (url,options)=>{asked.push(String(url));if(String(url).includes('/store-sales?'))throw new Error('fora do ar');return plain(url,options);};
+  link.querySelector('[data-open-order]').click();
+  await new Promise(r=>setTimeout(r,20));
+  assert.ok(asked.some(u=>u.includes('/store-sales?q=310306')),asked.join(' '));
+  assert.equal(dom.window.__erp('storeSalesQuery'),'310306','a caixa não fica vazia');
+  assert.equal(d.getElementById('notice').textContent,'Pedido indisponível.');
 });
 
 test('outside consulta a change is sent as before',async()=>{

@@ -46,7 +46,6 @@ def test_excel_has_the_layout_columns_in_the_screen_order(base):
             "situacao",
             "plataforma",
             "conta",
-            "numero",
             "produtos",
             "sku",
             "produtos_categoria",
@@ -55,7 +54,6 @@ def test_excel_has_the_layout_columns_in_the_screen_order(base):
             "tag_envio",
             "cep",
             "etiqueta",
-            "rastreamento",
             "chamado",
         ],
         "por_sku": {
@@ -76,7 +74,6 @@ def test_excel_has_the_layout_columns_in_the_screen_order(base):
         "Situação",
         "Plataforma",  # M-785: o nome escrito, antes da Conta
         "Conta",
-        "Número",
         "Descrição",
         "Código",
         "Produtos categoria",
@@ -85,7 +82,6 @@ def test_excel_has_the_layout_columns_in_the_screen_order(base):
         "Tag de envio",
         "CEP",
         "Etiqueta",
-        "Rastreamento",
         "Chamado",
     ]
     assert rows[1] == [
@@ -96,7 +92,6 @@ def test_excel_has_the_layout_columns_in_the_screen_order(base):
         "Em aberto",
         "Shopee",
         "vortan",  # M-785: a Conta só com o nome
-        "311299",
         "Kit Celular Doogee 90 com fone",
         "dg090.pi+a001.pi",
         "Celular Kit",
@@ -105,7 +100,6 @@ def test_excel_has_the_layout_columns_in_the_screen_order(base):
         ".pi",
         "01310-100",
         "Aguardando",
-        "—",
         "—",
     ]
     assert rows[2] == [
@@ -116,7 +110,6 @@ def test_excel_has_the_layout_columns_in_the_screen_order(base):
         "Atendido",
         "ML",
         "marquezini",
-        "310854",
         "b115.16.20.24\nKit Malas Onda P7 tamanho 16.20.24 Polegadas - Rosa",
         "b115.16.20.24\nb112.16.20.24",
         "—\nMala Kit",
@@ -125,7 +118,6 @@ def test_excel_has_the_layout_columns_in_the_screen_order(base):
         "—\n—",
         "—",
         "—",
-        "MEL123BR",
         "Encerrado",
     ]
 
@@ -139,7 +131,7 @@ def test_excel_reembolso_right_after_total_a_number_or_an_empty_cell(base):
 
     body = {
         "situacoes": [6, 9],
-        "colunas": ["total", "reembolso", "numero"],
+        "colunas": ["total", "reembolso"],
         # The system's number wins over the marketplace's (the screen looks them up in this order).
         "reembolsos": {"310854": 70.0, "2000016301250687": 999.0},
     }
@@ -147,9 +139,9 @@ def test_excel_reembolso_right_after_total_a_number_or_an_empty_cell(base):
         content, count = store_sales_excel.workbook(db, body)
     assert count == 2
     assert sheet_of(content) == [
-        ["Pedido marketplace", "Total (R$)", "Reembolso", "Número"],
-        ["261130KQCTTCRB", 3095.0, None, "311299"],
-        ["2000016301250687", 3095.0, 70.0, "310854"],
+        ["Pedido marketplace", "Total (R$)", "Reembolso"],
+        ["261130KQCTTCRB", 3095.0, None],
+        ["2000016301250687", 3095.0, 70.0],
     ]
     cells = list(load_workbook(io.BytesIO(content))["Pedidos"].iter_rows(min_row=3))[0]
     assert (cells[2].data_type, cells[2].number_format) == ("n", "#,##0.00")
@@ -163,6 +155,25 @@ def test_excel_reembolso_right_after_total_a_number_or_an_empty_cell(base):
     with base.connection() as db:
         content, _ = store_sales_excel.workbook(db, body)
     assert sheet_of(content)[0] == ["Pedido marketplace", "Total (R$)"]
+
+
+def test_excel_sem_colunas_nao_tem_numero_rastreamento_nem_estoque(base):
+    """M-1044 (17/12/2026, Prévia 185): sem colunas pedidas vão todas as do Layout, e o nº do
+    sistema, o Rastreamento e o Estoque não estão mais entre elas. A 1ª coluna nomeia o pedido pelo
+    nº na plataforma; a coluna antiga pedida por uma aba velha é recusada pelo nome."""
+    with base.connection() as db:
+        content, count = store_sales_excel.workbook(db, {"situacoes": [6, 9]})
+    rows = sheet_of(content)
+    assert count == 2
+    assert rows[0][0] == "Pedido marketplace"
+    assert not {"Número", "Rastreamento", "Estoque"}.intersection(rows[0])
+    assert len(rows[0]) == len(store_sales_excel.COLUMNS)
+    assert [r[0] for r in rows[1:]] == ["261130KQCTTCRB", "2000016301250687"]
+    for antiga in ("numero", "rastreamento", "estoque"):
+        with base.connection() as db, pytest.raises(ERPError) as refused:
+            store_sales_excel.workbook(db, {"colunas": [antiga]})
+        assert refused.value.code == "coluna_desconhecida"
+        assert refused.value.message == f"Coluna desconhecida no Excel: {antiga}."
 
 
 def test_excel_marked_ones_ignore_filters_and_the_account_number_comes_first(base):
@@ -203,7 +214,7 @@ def test_o_excel_da_lista_filtrada_segue_os_enviados(base):
 
     def numbers(body):
         with base.connection() as db:
-            content, count = store_sales_excel.workbook(db, {"colunas": ["numero"], **body})
+            content, count = store_sales_excel.workbook(db, {"colunas": ["data"], **body})
             na_lista = store_sales_filtros.filtered(db, body) if "marcados" not in body else None
         rows = sheet_of(content)[1:]
         assert count == len(rows)
@@ -227,7 +238,7 @@ def test_o_excel_da_lista_filtrada_segue_os_enviados(base):
     # O dia que a Data filtra nunca chega ao ERP, nem com marcados.
     for body in ({"data_por": "envio"}, {"data_por": "envio", "marcados": marked}):
         with base.connection() as db, pytest.raises(ERPError) as refused:
-            store_sales_excel.workbook(db, {"colunas": ["numero"], **body})
+            store_sales_excel.workbook(db, {"colunas": ["data"], **body})
         assert refused.value.status == 422 and refused.value.code == "filtro_invalido"
 
 
@@ -301,7 +312,7 @@ def test_excel_qtd_is_a_number_for_one_item_and_a_line_per_item_for_several(base
 
 
 def test_lista_e_excel_leem_estoque_atual_por_item_da_tabela_nova(base):
-    query = {"situacoes": [6, 9, "sem"], "colunas": ["produtos", "estoque", "categoria_venda"]}
+    query = {"situacoes": [6, 9, "sem"], "colunas": ["produtos", "categoria_venda"]}
     query["por_sku"] = {"categoria_venda": {"B007.20": "Viagem"}}
     with base.connection() as db:
         db.execute("INSERT INTO balances VALUES ('b007.20','geral','4.5','2')")
@@ -318,9 +329,9 @@ def test_lista_e_excel_leem_estoque_atual_por_item_da_tabela_nova(base):
         [v2] = [p["itens"][0] for p in atualizada["items"] if p["number"] == "V2"]
         assert (v2["nome"], v2["estoque"]) == ("Nome atual", "0")
         planilha = {r[0]: r[1:] for r in sheet_of(store_sales_excel.workbook(db, query)[0])}
-        assert planilha["V2"] == ["2× Nome atual", 0, "Viagem"]
-        assert planilha["261130KQCTTCRB"][1:] == [3, "—"]
-        assert planilha["2000016301250687"][1:] == ["—\n0", "—\n—"]
+        assert planilha["V2"] == ["2× Nome atual", "Viagem"]
+        assert planilha["261130KQCTTCRB"][1:] == ["—"]
+        assert planilha["2000016301250687"][1:] == ["—\n—"]
 
 
 def test_pedido_gravado_rele_linhas_do_controle_na_lista_resumo_e_excel(base):
@@ -375,7 +386,7 @@ def test_pedido_gravado_rele_linhas_do_controle_na_lista_resumo_e_excel(base):
 def test_excel_rows_come_in_the_order_of_the_screen(base):
     """08/12/2026: the header clicked on the screen (`ordem`) orders the spreadsheet too, the
     marked ones included."""
-    body = {"situacoes": [6, 9, "sem"], "colunas": ["numero"], "ordem": "data_asc"}
+    body = {"situacoes": [6, 9, "sem"], "colunas": ["data"], "ordem": "data_asc"}
     with base.connection() as db:
         content, count = store_sales_excel.workbook(db, body)
     assert count == 4
@@ -393,7 +404,7 @@ def test_excel_rows_come_in_the_order_of_the_screen(base):
         content, _ = store_sales_excel.workbook(db, body)
     assert [r[0] for r in sheet_of(content)[1:]] == ["V3", "V2"]
     with base.connection() as db, pytest.raises(ERPError) as refused:
-        store_sales_excel.workbook(db, {"colunas": ["numero"], "ordem": "cliente"})
+        store_sales_excel.workbook(db, {"colunas": ["data"], "ordem": "cliente"})
     assert refused.value.status == 422
 
 

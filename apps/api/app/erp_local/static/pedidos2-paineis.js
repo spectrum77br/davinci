@@ -107,10 +107,14 @@ function pvPainelDesenhar({topo=false}={}){
  if(focusKey){const el=root.querySelector(`[data-pv-focus="${pvSel(focusKey)}"]`);if(el&&!el.disabled){el.focus();if(pos)try{el.setSelectionRange(pos[0],pos[1]);}catch(_){}}}
  else if(inside&&a?.id&&root.querySelector('#'+a.id))root.querySelector('#'+a.id).focus();
 }
+// M-1045 (17/12/2026, Prévia 185): o título leva o símbolo da plataforma + o nº NA PLATAFORMA ("Pedido [S]
+// 2612162AWPSD54"; o svg tem aria-label com o nome); balcão ou sem nº da plataforma: o nº que a venda tem, sem
+// símbolo ("Pedido 313800"). O copiar leva o mesmo nº. O símbolo, o nº e o copiar ficam juntos (.pv-painel-num): num
+// título que não cabe numa linha descem juntos, e o copiar nunca fica sozinho na 2ª linha.
 function pvPainelTopo(p){
- const v=p.venda,numero=pvNumeroDaVenda(v),n=numero||pvDash,title=p.tipo==='situacoes'?`Situações do pedido ${n}`:p.tipo==='status'?`Status do pedido ${n}`:p.tipo==='envio'?`Envio do pedido ${n}`:`Pedido ${n}`;
+ const v=p.venda,numero=pvNumeroVisivel(v),rotulo=p.tipo==='situacoes'?'Situações do pedido':p.tipo==='status'?'Status do pedido':p.tipo==='envio'?'Envio do pedido':'Pedido';
  const sub=[pvMarketplace(v),v.store].filter(Boolean).map(esc).join(' · ');
- return `<div class="pv-painel-topo"><div class="pv-painel-titulos"><h2 id="pv-painel-titulo">${esc(title)}${numero?`<button type="button" class="pv-copiar" data-copy="${esc(numero)}" title="Copiar o número do pedido" aria-label="Copiar o número do pedido ${esc(numero)}">${icon('copy')}</button>`:''}</h2><p class="pv-painel-sub">${sub}</p></div><button type="button" class="pv-botao" id="pv-painel-fechar" data-pv-painel-fechar>× Fechar</button></div>`;
+ return `<div class="pv-painel-topo"><div class="pv-painel-titulos"><h2 id="pv-painel-titulo">${esc(rotulo)} <span class="pv-painel-num">${pvPedidoHtml(v)}${numero?`<button type="button" class="pv-copiar" data-copy="${esc(numero)}" title="Copiar o número do pedido" aria-label="Copiar o número do pedido ${esc(numero)}">${icon('copy')}</button>`:''}</span></h2><p class="pv-painel-sub">${sub}</p></div><button type="button" class="pv-botao" id="pv-painel-fechar" data-pv-painel-fechar>× Fechar</button></div>`;
 }
 const pvNota=t=>`<p class="pv-painel-nota">${esc(t)}</p>`;
 const pvDataHora=(d,h)=>`<span class="pv-duas"><span>${esc(d||pvDash)}</span><span>${esc(h||'')}</span></span>`;
@@ -261,7 +265,7 @@ async function pvMudarConfirmar(){
   const r=await davinciPost(`/api/pedidos-venda/${encodeURIComponent(n)}/situacao`,corpo);
   // A lista acompanha sem ser relida: a venda aberta e a célula da Situação dela.
   const nova=pvMudarAplicar(p,r,destino);
-  message(alvo.peca?`Peça ${alvo.peca.codigo} do pedido ${p.venda.number||n} mudada para ${destino.nome||destino.id}.`:`Situação do pedido ${p.venda.number||n} mudada para ${nova.nome||nova.id}.`);
+  message(alvo.peca?`Peça ${alvo.peca.codigo} do pedido ${pvPedidoTexto(p.venda)||n} mudada para ${destino.nome||destino.id}.`:`Situação do pedido ${pvPedidoTexto(p.venda)||n} mudada para ${nova.nome||nova.id}.`);
   // O chamado da parte C deu erro no sistema: a frase dela (a peça ficou gravada).
   if(r?.chamado?.acao==='erro'&&r.chamado.texto)message(String(r.chamado.texto),true);
  }catch(e){
@@ -566,7 +570,7 @@ function pvResumoHtml(p){
  const produtos=`<section class="pv-grupo" data-pv-itens>${titulo}${pvProdutosHtml(p)}</section>`;
  // 11/12/2026: o painel das equipes de venda (quem só consulta): a venda, os produtos e as alterações.
  // M-787: sem a linha do número do sistema (a coluna Número saiu, M-786).
- if(pvConsulta())return aba('pedido',grupo('Venda',[pvCampo('Data',esc(pvDay(v))),pvCampo('Situação',pvTexto(situacao)),pvCampo('Conta',`<span class="pv-conta">${storeMark(v.channel)}<span class="pv-conta-nome">${pvTexto(v.store)}</span></span>`),pvCampo('Marketplace',pvTexto(pvMarketplace(v))),pvCampo('Pedido marketplace',`<span class="pv-mono">${pvTexto(v.number)}</span>`)]))+aba('produto',produtos+(n?pvAlteracoesHtml(p):''));
+ if(pvConsulta())return aba('pedido',grupo('Venda',[pvCampo('Data',esc(pvDay(v))),pvCampo('Situação',pvTexto(situacao)),pvCampo('Conta',`<span class="pv-conta">${storeMark(v.channel)}<span class="pv-conta-nome">${pvTexto(v.store)}</span></span>`),pvCampo('Marketplace',pvTexto(pvMarketplace(v))),pvCampo('Pedido marketplace',`<span class="pv-mono">${pvTexto(pvNumeroVisivel(v))}</span>`)]))+aba('produto',produtos+(n?pvAlteracoesHtml(p):''));
  const f=p.detalheEstado==='ok'&&p.detalhe?p.detalhe:null,b=f?.buyer||{},e=f?.recipient||{};
  const daFicha=valor=>p.detalheEstado==='carregando'?'Carregando…':pvTexto(valor);
  const dinheiro=valor=>valor===null||valor===undefined||valor===''?pvDash:pvMoney(valor);
@@ -577,7 +581,7 @@ function pvResumoHtml(p){
  const totais=grupo('Totais',[pvCampo('Nº de itens',esc(qty(itens.length))),pvCampo('Soma das quantidades',esc(qty(itens.reduce((soma,i)=>soma+(pvNum(i.quantidade)??0),0)))),
   pvCampo('Total dos itens',carregando?'Carregando…':dinheiro(t.produtos)),pvCampo('Frete',p.detalheEstado==='carregando'?'Carregando…':dinheiro(f?.freight)),pvCampo('Frete da plataforma',fretePlataforma),
   pvCampo('Desconto',carregando?'Carregando…':dinheiro(t.desconto??f?.discount)),pvCampo('Total da venda',`<strong>${dinheiro(t.total??v.total)}</strong>`)]);
- const detalhes=grupo('Detalhes da venda',[pvCampo('Número do pedido',`<span class="pv-mono">${pvTexto(v.number)}</span>`),pvCampo('Data da venda',esc(pvDay(v))),pvCampo('Número loja virtual',`<span class="pv-mono">${daFicha((f?.orders||[]).join(', '))}</span>`),pvCampo('Origem canal venda',pvTexto(pvMarketplace(v))),pvCampo('Situação',pvTexto(situacao))]);
+ const detalhes=grupo('Detalhes da venda',[pvCampo('Número do pedido',`<span class="pv-mono">${pvTexto(pvNumeroVisivel(v))}</span>`),pvCampo('Data da venda',esc(pvDay(v))),pvCampo('Número loja virtual',`<span class="pv-mono">${daFicha((f?.orders||[]).join(', '))}</span>`),pvCampo('Origem canal venda',pvTexto(pvMarketplace(v))),pvCampo('Situação',pvTexto(situacao))]);
  const transporte=grupo('Transportador',[pvCampo('Logística',daFicha(f?saleLogistica(f.fulfilled_by):'')),pvCampo('Serviço',pvTexto(plataformaDoCadastro(v.channel)?`Logística ${plataformaDoCadastro(v.channel)}`:''))]);
  const endereco=grupo('Endereço de entrega',[['Nome',e.name],['CEP',e.postal_code],['UF',e.state],['Cidade',e.city],['Bairro',e.district],['Endereço',e.street],['Número',e.number],['Complemento',e.complement],['Telefone',e.phone]].map(([rotulo,valor])=>pvCampo(rotulo,daFicha(valor))));
  const corrigido=(f?.edits||[]).map(x=>`${x.actor}, ${when(x.at)}: ${(x.fields||[]).join(', ')}`).join(' · ');
@@ -745,7 +749,7 @@ async function pvTrocarSalvar(){
   pvDepoisDeGravar(p,r);
   actionKeysDrop(t.escopo);p.trocar=null;
   if(pvPainel===p)pvPainelDesenhar();
-  message(`Produto trocado no pedido ${p.venda.number||n}.`);
+  message(`Produto trocado no pedido ${pvPedidoTexto(p.venda)||n}.`);
  }catch(e){
   t.enviando=false;
   if(pvPainel===p)pvPainelDesenhar();
@@ -778,7 +782,7 @@ async function pvIncluirSalvar(){
   actionKeysDrop(t.escopo);p.incluir=null;
   if(pvPainel===p)pvPainelDesenhar();
   // O pedido mudou, mas o total ou as parcelas não ficaram como o pago: o aviso no lugar do "feito".
-  message(r?.aviso||`Produto incluído no pedido ${p.venda.number||n}.`,!!r?.aviso);
+  message(r?.aviso||`Produto incluído no pedido ${pvPedidoTexto(p.venda)||n}.`,!!r?.aviso);
  }catch(e){
   t.enviando=false;
   if(pvPainel===p)pvPainelDesenhar();
@@ -819,7 +823,7 @@ async function pvTirarSalvar(){
   pvDepoisDeGravar(p,r);
   actionKeysDrop(t.escopo);p.tirar=null;
   if(pvPainel===p)pvPainelDesenhar();
-  message(r?.aviso||`Produto tirado do pedido ${p.venda.number||n}.`,!!r?.aviso);
+  message(r?.aviso||`Produto tirado do pedido ${pvPedidoTexto(p.venda)||n}.`,!!r?.aviso);
  }catch(e){
   t.enviando=false;
   if(pvPainel===p)pvPainelDesenhar();
