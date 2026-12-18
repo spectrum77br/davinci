@@ -90,13 +90,13 @@ def test_saldo_por_pedido_na_grade_e_no_excel_preserva_o_codigo_vendido(base):
         esperados = {LOJA: saldo_escolhido, sem_reserva: 80}
         pedidos = {p["number"]: p["itens"] for p in lista(base)["items"]}
         with base.connection() as db:
-            arquivo, _ = store_sales_excel.workbook(db, {"colunas": ["sku", "estoque"]})
-        linhas = {numero: (sku, saldo) for numero, sku, saldo in sheet_of(arquivo)[1:]}
+            arquivo, _ = store_sales_excel.workbook(db, {"colunas": ["sku"]})
+        linhas = dict(sheet_of(arquivo)[1:])  # {nº do pedido: código}
         for numero, saldo in esperados.items():
             [item] = pedidos[numero]
             assert item["sku"] == "dg090"
             assert item["estoque"] == (None if saldo is None else str(saldo))
-            assert linhas[numero] == ("dg090", "—" if saldo is None else saldo)
+            assert linhas[numero] == "dg090"
 
     conferir(8)
     with base.connection() as db:

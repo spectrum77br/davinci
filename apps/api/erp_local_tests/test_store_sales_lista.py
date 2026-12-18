@@ -1366,7 +1366,7 @@ def test_a_rota_da_lista_aceita_o_corpo_com_os_enviados_de_um_periodo_longo(tmp_
         assert fora.status_code == 200 and fora.json()["total"] == 0
         planilha = c.post(
             "/api/erp-local/store-sales/excel",
-            json={"colunas": ["numero"], **corpo},
+            json={"colunas": ["data"], **corpo},
             headers=LOCAL,
         )
         assert planilha.status_code == 200, planilha.text[:200]
@@ -1975,7 +1975,7 @@ def test_m909_o_corpo_com_os_dois_filtros_cabe_no_limite_das_duas_rotas(tmp_path
     por_sku = {f"dg{n:04d}.pi+a{n:04d}.pi": "Nome da categoria" for n in range(5600)}
     planilha = {
         **corpo,
-        "colunas": ["numero", "reembolso"],
+        "colunas": ["data", "reembolso"],
         "por_sku": dict.fromkeys(("centro_custo", "condicoes", "categoria_venda"), por_sku),
         "chamados": dict.fromkeys(numeros(1160), "Encerrado"),
         "reembolsos": dict.fromkeys(numeros(2450), 50.5),

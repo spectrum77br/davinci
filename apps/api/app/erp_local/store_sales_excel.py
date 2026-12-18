@@ -2,7 +2,8 @@
 
 The marked sales, or, without any marked, every sale that passes the list's filters (no limit of
 200 as the old CSV). The columns are the ones ticked in Layout, in the screen's order and with its
-names; "Número" always comes first. One row per sale, its items one per line inside the cell.
+names; "Pedido marketplace" always comes first (the number at the platform; without it, the number
+the sale already has). One row per sale, its items one per line inside the cell.
 
 Centro de custo, Produtos condições and Chamado live in DaVinci: the browser already has them (it
 read them for the list) and sends them along (`por_sku`, `chamados`); the ERP does not read DaVinci
@@ -17,9 +18,11 @@ M-693 (10/12/2026): the screen is "Pedidos" now ("Pedidos de venda" left every p
 and the file too.
 M-785 (11/12/2026): "Plataforma" is a column of its own, with the platform's name written (Shopee,
 Mercado Livre…), and "Conta" carries only the account's name, as on screen (before: "Shopee · conta"
-in one cell). M-786 took "Número" and "Rastreamento" off the screen, so it no longer asks for them;
-the keys stay here for a tab opened before the change.
+in one cell).
 M-970 (16/12/2026): "Conta" is the name of Cadastros › Contas (the sale's `conta`), as on screen.
+M-1044 (17/12/2026, Prévia 185): "Número", "Rastreamento" and "Estoque" left the sheet (the screen
+had stopped asking for them; without columns, all went and the system's number came along). The
+order is named by its number at the platform; without it (balcão), the number the sale has.
 """
 
 import io
@@ -29,7 +32,6 @@ from app.erp_local import stock_consult, store_sales_filtros
 from app.erp_local.core import ERPError
 
 COLUMNS = {
-    "numero": ("Número", 12),
     "data": ("Data", 12),
     "cliente": ("Cliente", 32),
     "total": ("Total (R$)", 13),
@@ -42,7 +44,6 @@ COLUMNS = {
     "produtos": ("Descrição", 48),  # M-743: a Descrição do cadastro (chave igual)
     "sku": ("Código", 26),
     "qtd": ("Quantidade", 12),
-    "estoque": ("Estoque", 12),
     "categoria_venda": ("Categoria de venda", 20),
     "produtos_categoria": ("Produtos categoria", 20),
     "produtos_condicoes": ("Produtos condições", 20),
@@ -50,7 +51,6 @@ COLUMNS = {
     "tag_envio": ("Tag de envio", 14),
     "cep": ("CEP", 12),
     "etiqueta": ("Etiqueta", 13),
-    "rastreamento": ("Rastreamento", 22),
     "chamado": ("Chamado", 12),
 }
 EMPTY = "—"
@@ -70,8 +70,7 @@ def _fail(code, message):
 
 def columns(value):
     """The ticked columns in the screen's order. The order's number at the account always comes
-    first, even if the screen left it out: since 30/11/2026 it is what names the order; the
-    system's own number goes only when ticked."""
+    first, even if the screen left it out: since 30/11/2026 it is what names the order."""
     if value is None:
         chosen = list(COLUMNS)
     else:
@@ -158,14 +157,6 @@ def _quantity(items):
     return _lines([i["quantidade"] for i in items])
 
 
-def _stock_cell(items):
-    if len(items) == 1 and items[0]["estoque"] is not None:
-        return Decimal(items[0]["estoque"])
-    return _lines(
-        [i["estoque"].replace(".", ",") if i["estoque"] is not None else EMPTY for i in items]
-    )
-
-
 def _lines(values):
     shown = [v or EMPTY for v in values]
     return "\n".join(shown) if shown else EMPTY
@@ -190,7 +181,6 @@ def _cells(row, keys, situations, por_sku, chamados, catalogo, reembolsos):
     situation = row["bling_situation"]
     day = row["_day"]
     values = {
-        "numero": lambda: row["bling_number"] or EMPTY,
         "data": lambda: "/".join(reversed(day.split("-"))) if day else EMPTY,
         "cliente": lambda: row["buyer"] or EMPTY,
         "total": lambda: float(row["total"]) if row["total"] not in (None, "") else EMPTY,
@@ -207,11 +197,11 @@ def _cells(row, keys, situations, por_sku, chamados, catalogo, reembolsos):
         "previsao_entrega": lambda: row.get("previsao_entrega") or EMPTY,
         "plataforma": lambda: row["plataforma"] or EMPTY,
         "conta": lambda: row["conta"] or EMPTY,
-        "pedido_marketplace": lambda: row["number"] or EMPTY,
+        # M-1044: sem o nº da plataforma (balcão), o nº que a venda já tem.
+        "pedido_marketplace": lambda: row["number"] or row["bling_number"] or EMPTY,
         "produtos": lambda: per_item(lambda i: _times(i["quantidade"]) + descricao(i)),
         "sku": lambda: per_item(lambda i: _times(i["quantidade"]) + i["sku"] if i["sku"] else ""),
         "qtd": lambda: _quantity(items),
-        "estoque": lambda: _stock_cell(items),
         "categoria_venda": lambda: per_item(
             lambda i: sale_categories.get(store_sales_filtros.fold(i["sku"]), "")
         ),
@@ -225,7 +215,6 @@ def _cells(row, keys, situations, por_sku, chamados, catalogo, reembolsos):
         "tag_envio": lambda: per_item(lambda i: i["tag"]),
         "cep": lambda: row["cep"] or EMPTY,
         "etiqueta": lambda: store_sales_filtros.LABELS.get(row["etiqueta"], EMPTY),
-        "rastreamento": lambda: row["rastreio"] or EMPTY,
         "chamado": lambda: (
             chamados.get(row["bling_number"])
             or chamados.get(store_sales_filtros.fold(row["number"]))
@@ -272,11 +261,7 @@ def workbook(db, body):
         ]
     # 08/12/2026: the rows come in the order of the screen (the header clicked there).
     chosen = store_sales_filtros.ordered(chosen, wanted["ordem"])
-    catalogo = (
-        stock_consult.dos_pedidos(db, chosen)
-        if {"produtos", "estoque"}.intersection(keys)
-        else None
-    )
+    catalogo = stock_consult.dos_pedidos(db, chosen) if "produtos" in keys else None
     situations = built["situations"]
     book = Workbook(write_only=True)
     sheet = book.create_sheet("Pedidos")
