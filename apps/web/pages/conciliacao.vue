@@ -1224,7 +1224,7 @@ await carregar()
                 @click="abrir(p)"
               >
                 <td class="whitespace-nowrap px-1 py-1 text-center">{{ fmtDia(p.data_pedido) }}</td>
-                <td class="whitespace-nowrap px-1 py-1">{{ p.numeroloja }}<span v-if="p.pack_id" class="ml-1 text-muted-foreground">pack</span></td>
+                <td class="whitespace-nowrap px-1 py-1" data-celula-numero>{{ p.numeroloja || p.pedido_bling }}<span v-if="p.pack_id" class="ml-1 text-muted-foreground">pack</span></td>
                 <td class="whitespace-nowrap px-1 py-1">{{ nomeDoPedido(p) }}</td>
                 <td class="whitespace-nowrap pl-[9px] pr-1 py-1 tabular-nums">{{ fmtMoney(p.venda_valor) }}</td>
                 <td class="whitespace-nowrap px-1 py-1 tabular-nums">{{ fmtMoney(p.venda_tarifa) }}</td>

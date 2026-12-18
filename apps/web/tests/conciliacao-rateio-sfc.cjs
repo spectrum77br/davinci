@@ -1382,6 +1382,10 @@ async function testarPagina() {
     t = texto(h)
     assert.match(t, /Raio-X do pedido 300001/, 'sem nº na plataforma: o nº que o pedido já tem')
     assert.doesNotMatch(h, /<span>Raio-X do pedido <i data-icone="PlataformaSimbolo"/, 'e sem símbolo')
+    // revisão (18/12, regra geral da Prévia 185): sem a coluna "Pedido", a linha do balcão
+    // mostra o nº que o pedido já tem na coluna do nº (não fica sem número)
+    assert.match(h, /<td class="whitespace-nowrap px-1 py-1" data-celula-numero>300001</)
+    assert.match(await m.html(), /<td class="whitespace-nowrap px-1 py-1" data-celula-numero>2612162AWPSD54</)
     // a troca no ML: o botão do outro pedido mostra o nº na plataforma
     const troca = await montarPagina({ itens: [comNumero], rotas: { 'GET /api/conciliacao/pedidos/300001': () => RAIOX(comNumero, { rateios: [], troca: { papel: 'antigo', outro: PEDIDO({ pedido_bling: '300009', numeroloja: '2612169TROCA01' }), venda_inteira: 150, falta_liberar: false } }) } })
     await troca.estado.abrir(troca.estado.itens.value[0])
