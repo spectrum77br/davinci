@@ -755,6 +755,8 @@ async def test_informar_devolucoes_gate_e_envio(
         # Ordem da aba: sem data de entrada primeiro (NULLS FIRST), depois p1.
         assert linhas[1] == f"Pedido {p2} (Sem loja) — sem localização"
         # p1 usa a localização MANUAL (vence a automática) e o tempo parado.
-        assert linhas[2] == f"Pedido {p1} (shopee Loja SP) — 3 dias — Recebido no CD"
+        # M-1079 (17/12/2026): com o nº da plataforma, o pedido vai com o nome da plataforma + esse
+        # nº e a loja só com o nome dela (sem o nº de hoje e sem "shopee" no parêntese).
+        assert linhas[2] == f"Pedido Shopee MP-{p1} (Loja SP) — 3 dias — Recebido no CD"
     finally:
         await _derruba_view(db)
