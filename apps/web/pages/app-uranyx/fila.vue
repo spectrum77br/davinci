@@ -59,7 +59,9 @@ async function reenviar(item: ItemFila) {
   reenviando.value = item.id
   try {
     const r = await chamar<ItemFila>(`fila/${item.id}/reenviar`, { method: 'POST' })
-    itens.value = itens.value.map((x) => (x.id === r.id ? r : x))
+    // M-1092: a resposta do Reenviar não traz o nº da plataforma (só o GET da fila o acrescenta):
+    // fica o do item de antes, senão a linha voltaria a mostrar o nº de hoje.
+    itens.value = itens.value.map((x) => (x.id === r.id ? { ...r, pedido_plataforma: x.pedido_plataforma, plataforma: x.plataforma } : x))
     toasts.success('De volta à fila', `${item.produto_nome || 'Chamado'}: a próxima tentativa é agora.`)
   } catch (e: any) {
     toasts.error('Não deu para reenviar', erroAppUranyx(e, 'Não deu para reenviar').texto)
@@ -131,7 +133,7 @@ async function reenviar(item: ItemFila) {
                 <div class="font-medium">{{ i.produto_nome || 'Produto' }}</div>
                 <div class="text-xs text-muted-foreground">
                   {{ i.categoria ? (CATEGORIA_LABEL[i.categoria as Categoria] ?? i.categoria) : '' }}
-                  <template v-if="i.pedido_bling"> · pedido {{ i.pedido_bling }}</template>
+                  <template v-if="i.pedido_plataforma || i.pedido_bling"> · pedido {{ i.pedido_plataforma || i.pedido_bling }}</template>
                   <template v-if="i.protocolo"> · {{ i.protocolo }}</template>
                   · enviado {{ dataHora(i.enviado_em || i.criado_em) }}
                 </div>

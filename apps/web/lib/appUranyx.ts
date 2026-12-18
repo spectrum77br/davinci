@@ -260,6 +260,10 @@ export type ItemFila = {
   produto_nome: string | null
   categoria: string | null
   pedido_bling: string | null
+  // M-1092 (17/12/2026): o nº do pedido NA PLATAFORMA e o código da loja, que o DaVinci acrescenta
+  // no GET da fila (M-1077). Opcionais: sem eles, a tela mostra o pedido_bling.
+  pedido_plataforma?: string | null
+  plataforma?: string | null
   usuario_id: string | null
   conta_teste: boolean
   tentativas: number
