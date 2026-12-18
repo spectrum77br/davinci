@@ -1411,7 +1411,9 @@ async def test_marketplace_excel_sai_com_o_filtro_da_tela(
     assert "Lucro" not in cabecalho
     assert len(dados) == 1
     linha = dict(zip(cabecalho, dados[0], strict=True))
-    assert linha["Pedido Bling"] == "400001"
+    # 17/12 (M-1071): sem "Pedido Bling"; sem nº na plataforma, o nº que o pedido já tem
+    assert "Pedido Bling" not in cabecalho
+    assert linha["Pedido Marketplace"] == "400001"
     assert linha["Situação"] == "Aguardando Cancelamento"
     assert linha["Status"] == "Reprovado"
     assert linha["Margem Final"] == pytest.approx(0.05)

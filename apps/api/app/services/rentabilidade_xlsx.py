@@ -53,8 +53,11 @@ def build_rentabilidade_xlsx(
     # ---------------- Aba Pedidos ----------------
     ws = wb.active
     ws.title = "Pedidos"
+    # 17/12 (M-1071): sem "Nº Pedido"; o nº na plataforma (balcão: o nº do pedido). Tudo
+    # andou uma coluna para a esquerda: A Data · B Nº Pedido Marketplace · C Conta ·
+    # D Situação · E Base · F Comissão · G Frete · H Custo · I Lucro · J Margem %
     headers = [
-        "Data", "Nº Pedido", "Nº Pedido Marketplace", "Conta",
+        "Data", "Nº Pedido Marketplace", "Conta",
         "Situação",
         "Base (R$)", "Comissão (R$)", "Frete (R$)", "Custo (R$)",
         "Lucro (R$)", "Margem %",
@@ -66,8 +69,7 @@ def build_rentabilidade_xlsx(
         data_sp = r["data_sp"]
         ws.append([
             data_sp.isoformat() if hasattr(data_sp, "isoformat") else str(data_sp or ""),
-            r["numero"],
-            r["numeroloja"] or "",
+            r["numeroloja"] or r["numero"] or "",
             _loja_label(r["loja"], store_map),
             r["situacao_nome"] or "",
             float(r["base"] or 0),
@@ -81,12 +83,12 @@ def build_rentabilidade_xlsx(
     n = len(rows)
     last = n + 1  # última linha de dados
     for i in range(2, last + 1):
-        ws.cell(i, 10).value = f"=F{i}-G{i}-H{i}-I{i}"        # Lucro
-        ws.cell(i, 11).value = f'=IFERROR(J{i}/I{i},"-")'      # Margem = Lucro/Custo
-        for c in (6, 7, 8, 9, 10):
+        ws.cell(i, 9).value = f"=E{i}-F{i}-G{i}-H{i}"         # Lucro
+        ws.cell(i, 10).value = f'=IFERROR(I{i}/H{i},"-")'      # Margem = Lucro/Custo
+        for c in (5, 6, 7, 8, 9):
             ws.cell(i, c).number_format = _BRL
-        ws.cell(i, 11).number_format = _PCT
-        for c in range(1, 12):
+        ws.cell(i, 10).number_format = _PCT
+        for c in range(1, 11):
             ws.cell(i, c).font = Font(name=_FONT, size=10)
             ws.cell(i, c).border = _BORDER
             if i % 2 == 0:
@@ -95,29 +97,31 @@ def build_rentabilidade_xlsx(
     # Linha de totais
     tr = last + 1
     ws.cell(tr, 1, "TOTAL")
-    for c, col in zip((6, 7, 8, 9, 10), "FGHIJ"):
+    for c, col in zip((5, 6, 7, 8, 9), "EFGHI"):
         ws.cell(tr, c).value = f"=SUM({col}2:{col}{last})" if n else 0
         ws.cell(tr, c).number_format = _BRL
-    ws.cell(tr, 11).value = f'=IFERROR(J{tr}/I{tr},"-")'
-    ws.cell(tr, 11).number_format = _PCT
-    for c in range(1, 12):
+    ws.cell(tr, 10).value = f'=IFERROR(I{tr}/H{tr},"-")'
+    ws.cell(tr, 10).number_format = _PCT
+    for c in range(1, 11):
         cell = ws.cell(tr, c)
         cell.font = Font(name=_FONT, bold=True, size=10)
         cell.fill = _TOTAL_FILL
         cell.border = _BORDER
 
-    for col, w in zip(range(1, 12), [11, 12, 20, 18, 16, 14, 14, 12, 14, 14, 11]):
+    for col, w in zip(range(1, 11), [11, 20, 18, 16, 14, 14, 12, 14, 14, 11]):
         ws.column_dimensions[get_column_letter(col)].width = w
     ws.freeze_panes = "A2"
-    ws.auto_filter.ref = f"A1:K{tr}"
+    ws.auto_filter.ref = f"A1:J{tr}"
 
     # ---------------- Aba Resumo ----------------
     rs = wb.create_sheet("Resumo")
-    D = f"Pedidos!$D$2:$D${last}"   # loja
+    # 17/12 (M-1071): as letras andaram uma coluna (sem o "Nº Pedido"); os nomes das
+    # variáveis ficaram os de antes para as fórmulas abaixo não mudarem
+    D = f"Pedidos!$C$2:$C${last}"   # loja (coluna C)
     A = f"Pedidos!$A$2:$A${last}"   # data
-    F = f"Pedidos!$F$2:$F${last}"; G = f"Pedidos!$G$2:$G${last}"
-    H = f"Pedidos!$H$2:$H${last}"; I = f"Pedidos!$I$2:$I${last}"
-    J = f"Pedidos!$J$2:$J${last}"
+    F = f"Pedidos!$E$2:$E${last}"; G = f"Pedidos!$F$2:$F${last}"   # base, comissão
+    H = f"Pedidos!$G$2:$G${last}"; I = f"Pedidos!$H$2:$H${last}"   # frete, custo
+    J = f"Pedidos!$I$2:$I${last}"   # lucro
 
     periodo = f"{inicio.isoformat()} a {fim.isoformat()}"
     rs.cell(1, 1, f"Rentabilidade {periodo} — por Conta").font = Font(
