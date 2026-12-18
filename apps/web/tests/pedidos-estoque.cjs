@@ -188,6 +188,36 @@ async function run() {
     search.value = 'venda c'; search.dispatchEvent(new window.Event('input')); await tick()
     assert.equal(contagem(), '1 pedido · 1 item')
     search.value = ''; search.dispatchEvent(new window.Event('input'))
+    // M-1056: sem a coluna "Pedido Bling". O item sem nº da plataforma mostra o nº de hoje em "Pedido marketplace"
+    // (tela e Excel) e a busca pelo nº de hoje acha o item que mostra o nº da plataforma.
+    responder = async () => ({ colunas: ['pedido_marketplace', 'pedido_bling', 'sku'], data: [
+      { id: 'balcao', pedido_bling: '801', pedido_marketplace: null, sku: 'Balcao.pi' },
+      { id: 'plataforma', pedido_bling: '802', pedido_marketplace: 'MP-802', sku: 'Plataforma.sp' },
+      { id: 'shopee', pedido_bling: '314711', pedido_marketplace: '2612162AWPSD54', sku: 'Shopee.sp' },
+    ] })
+    button('Atualizar').click(); await tick()
+    assert.ok(headings().includes('Pedido marketplace'))
+    assert.ok(!headings().some(h => /Bling/.test(h)), 'sem a coluna do Bling')
+    assert.ok(![...document.querySelectorAll('[data-ordem-item]')].some(e => e.dataset.ordemItem === 'pedido_bling'), 'nem no Layout')
+    const colunaMp = headings().indexOf('Pedido marketplace')
+    const celulaMp = sku => [...document.querySelectorAll('tbody tr')]
+      .find(tr => tr.textContent.includes(sku)).querySelectorAll('td')[colunaMp].textContent.trim()
+    assert.equal(celulaMp('Balcao.pi'), '801')
+    assert.equal(celulaMp('Plataforma.sp'), 'MP-802')
+    assert.equal(contagem(), '3 pedidos · 3 itens')
+    const xmlMp = await planilhaItens()
+    assert.match(xmlMp, />801</)
+    assert.match(xmlMp, />MP-802</)
+    assert.doesNotMatch(xmlMp, /Bling|>802<|>314711</)
+    search.value = '802'; search.dispatchEvent(new window.Event('input')); await tick()
+    assert.equal(document.querySelectorAll('tbody tr').length, 1)
+    assert.match(document.querySelector('tbody').textContent, /MP-802/)
+    // O nº de hoje acha o pedido mesmo sem aparecer em coluna nenhuma.
+    search.value = '314711'; search.dispatchEvent(new window.Event('input')); await tick()
+    assert.equal(document.querySelectorAll('tbody tr').length, 1)
+    assert.match(document.querySelector('tbody').textContent, /2612162AWPSD54/)
+    assert.doesNotMatch(document.querySelector('tbody').textContent, /314711/)
+    search.value = ''; search.dispatchEvent(new window.Event('input'))
     const de = document.querySelector('[aria-label="Expedição de"]')
     const ate = document.querySelector('[aria-label="Expedição até"]')
     de.value = '2030-06-12'; de.dispatchEvent(new window.Event('input'))

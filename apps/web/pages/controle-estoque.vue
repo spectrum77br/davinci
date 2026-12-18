@@ -16,7 +16,7 @@
 import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import {
   Boxes, Truck, ClipboardList, Loader2, RefreshCw,
-  AlertTriangle, Download, Printer, FileText,
+  AlertTriangle, Printer, FileText,
   ArrowUp, ArrowDown, Megaphone, Check, LifeBuoy, Send, Video, Package,
   ChevronDown, ArrowLeftRight,
 } from 'lucide-vue-next'
@@ -55,14 +55,13 @@ const emPedidos = useRoute().path === '/erp-pedidos'
 
 // ── Types ─────────────────────────────────────────────────────────────
 type EntradaMov = { movement_id: string; qty: number; obs: string }
-type SaidaMov = { movement_id: string; qty: number; origem: string }
+type SaidaMov = { movement_id: string; qty: number }
 type ProdutoRow = {
   sku: string
   nome: string
   entradas: EntradaMov[]
   saidas: SaidaMov[]
   saida_qty_total: number
-  saida_origens: string
   saldo_fisico: number | null
   saldo_virtual: number | null
   reserva: number | null
@@ -222,10 +221,8 @@ const informarEstoqueOpen = ref(false)
 // Transferir estoque (05/11/2026, só admin): troca a loja "Centro de Distribuição" do Bling.
 const transferirOpen = ref(false)
 
-// "Atualizar Bling" (job refresh-bling-stock) libera pra quem pode editar o
-// Controle de Estoque — mesma permissão do botão "Recarregar" (sync-stocks).
-// Antes era admin-only; operadores de conferência precisam puxar o Bling.
-// Backend valida o mesmo controle_estoque:edit, então segurança não muda.
+// Quem pode editar o Controle de Estoque (controle_estoque:edit): Conferir, Obs e
+// Conferir todos. O servidor valida a mesma permissão, então segurança não muda.
 const podeEditarEstoque = computed(
   () => isAdmin.value || auth.user?.permissions?.controle_estoque?.edit === true,
 )
@@ -337,76 +334,6 @@ async function syncFromBling() {
     setTimeout(() => { syncToast.value = null }, 4000)
   }
 }
-
-// ── Atualizar Bling (job assíncrono /api/jobs/refresh-bling-stock) ─────
-// Pagina o /produtos do Bling, regrava estoque e — no fim — marca como
-// excluído (situacao='E') os produtos que sumiram da listagem do Bling
-// (foram apagados lá). Diferente do "Recarregar" (sync-stocks), que só
-// atualiza o saldo dos produtos já cadastrados e NÃO remove os excluídos.
-// Roda no worker e leva alguns minutos; acompanhamos por polling do job.
-const blingJobRunning = ref(false)
-const blingJobToast = ref<string | null>(null)
-let blingPollHandle: number | null = null
-
-function stopBlingPoll() {
-  if (blingPollHandle) { clearInterval(blingPollHandle); blingPollHandle = null }
-}
-
-async function atualizarBling() {
-  if (blingJobRunning.value) return
-  blingJobRunning.value = true
-  blingJobToast.value = 'Iniciando atualização do Bling…'
-  try {
-    const r = await api<{ job_id: string }>('/api/jobs/refresh-bling-stock', {
-      method: 'POST',
-    })
-    pollBlingJob(r.job_id)
-  } catch (e: any) {
-    blingJobRunning.value = false
-    blingJobToast.value = `Falha: ${e?.data?.detail?.code || e?.message || 'erro'}`
-    setTimeout(() => { blingJobToast.value = null }, 6000)
-  }
-}
-
-function pollBlingJob(jobId: string) {
-  stopBlingPoll()
-  const tick = async () => {
-    try {
-      const j = await api<{
-        status: string; processed?: number; result?: Record<string, any>
-      }>(`/api/jobs/${jobId}`)
-      if (j.status === 'running' || j.status === 'pending') {
-        blingJobToast.value = `Atualizando do Bling… ${j.processed ?? 0} produtos`
-        return
-      }
-      stopBlingPoll()
-      blingJobRunning.value = false
-      if (j.status === 'succeeded') {
-        const excl = Number(j.result?.reconciled_excluido ?? 0)
-        blingJobToast.value = excl > 0
-          ? `Pronto — estoque atualizado e ${excl} produto(s) excluído(s) no Bling removido(s).`
-          : 'Pronto — estoque atualizado (nenhum excluído encontrado).'
-        // O sweep do /produtos refresca só o saldo VIRTUAL (stock). O
-        // reserved_stock fica com o último valor do webhook e pode estar
-        // preso (reserva de um pedido que já saiu no Bling), errando a
-        // coluna Reserva da grade. Encadeia o reconcile de reserva
-        // (/sync-stocks: puxa saldoFisico/Virtual do Bling e recalcula
-        // reserved_stock = físico - virtual); ele recarrega a
-        // grade já corrigida ao terminar.
-        void syncFromBling()
-      } else {
-        blingJobToast.value = 'Falha ao atualizar o estoque do Bling.'
-      }
-      setTimeout(() => { blingJobToast.value = null }, 10000)
-    } catch {
-      // erro transitório no polling — tenta de novo no próximo tick
-    }
-  }
-  void tick()
-  blingPollHandle = window.setInterval(tick, 2000)
-}
-
-onBeforeUnmount(stopBlingPoll)
 
 const statusFilter = ref<'all' | 'enviado' | 'nao_enviado' | 'previsao'>('all')
 // Filtro por estado da etiqueta (aba Pedidos) — 100% client-side: as
@@ -1039,10 +966,10 @@ async function patchMovementObs(movementId: string, newObs: string, row: Produto
   }
 }
 
-// Obs input on a SKU with NO entrada today — upserts a placeholder
-// `manual-note` movement via the dedicated endpoint. Once created, the
-// next loadEstoque() surfaces it as a regular entrada (with qty=0) and
-// subsequent edits go through patchMovementObs.
+// Obs input on a SKU with NO entrada today — a obs cria um movimento de
+// quantidade 0 pela rota própria. Once created, the next loadEstoque()
+// surfaces it as a regular entrada (with qty=0) and subsequent edits go
+// through patchMovementObs.
 async function saveSkuObs(row: ProdutoRow, newObs: string) {
   // No-op on empty → don't create an empty placeholder movement.
   if (!newObs.trim() && (!row._skuObsMovementId)) return
@@ -1433,7 +1360,6 @@ function ordenarPor(key: PedidoSortKey) {
 // a partir daqui — as células continuam escritas à mão, na mesma ordem).
 const PEDIDO_COLS: { key: PedidoSortKey; label: string; cls: string }[] = [
   { key: 'data', label: 'Data Envio', cls: 'text-left' },
-  { key: 'pedido_bling', label: 'Pedido Bling', cls: 'text-left' },
   { key: 'pedido_marketplace', label: 'Marketplace', cls: 'text-left' },
   { key: 'loja', label: 'Conta', cls: 'text-left' },
   { key: 'cliente', label: 'Cliente', cls: 'text-left' },
@@ -1460,7 +1386,8 @@ function sortValue(r: PedidoRow): string | number {
       return r.ship_deadline && r.status !== 'enviado' ? new Date(r.ship_deadline).getTime() : ''
     case 'loja': return r.loja || ''
     case 'pedido_bling': return Number(r.pedido_bling) || 0
-    case 'pedido_marketplace': return r.pedido_marketplace || ''
+    // Ordena pelo que a célula mostra: o nº da plataforma ou, sem ele, o nº que a venda já tem.
+    case 'pedido_marketplace': return r.pedido_marketplace || r.pedido_bling || ''
     case 'cliente': return r.cliente || ''
     case 'sku': return r.sku || ''
     case 'produto': return r.produto || ''
@@ -1922,9 +1849,8 @@ async function executarLote(pedidos: string[], comRelatorio: boolean) {
 }
 
 // ── Relatório imprimível dos pedidos selecionados ────────────────────
-// Espelha as colunas da tela (Data Envio | Loja + corte | Pedido Bling |
-// Marketplace | Cliente | SKU | Qtd | Produto), ordenado pelo nome do
-// comprador. Um pedido com N itens rende N linhas (cada uma com seu
+// Espelha as colunas da tela (Data Envio | Loja + corte | Marketplace |
+// Cliente | SKU | Qtd | Produto), ordenado pelo nome do comprador. Um pedido com N itens rende N linhas (cada uma com seu
 // SKU/qtd). Abre numa aba nova já com o diálogo de impressão —
 // window.open síncrono no clique, então o popup não é bloqueado.
 function imprimirRelatorio() {
@@ -1952,8 +1878,7 @@ function imprimirRelatorio() {
   const linhas = sorted.map(r => `<tr>
       <td>${esc(r.data_envio ? r.data_envio.slice(0, 10) : '')}</td>
       <td class="loja">${esc(r.loja)}${corteHtml(r)}</td>
-      <td>${esc(r.pedido_bling)}</td>
-      <td class="mono">${esc(r.pedido_marketplace)}</td>
+      <td class="mono">${esc(r.pedido_marketplace || r.pedido_bling)}</td>
       <td class="nome">${esc(r.cliente)}</td>
       <td class="mono">${esc(r.sku)}</td>
       <td>${r.quantidade}</td>
@@ -1983,7 +1908,7 @@ function imprimirRelatorio() {
 <h1>Relatório de pedidos ${esc(diaLabel)} — ${sel.size} pedido(s), ${sorted.length} linha(s)</h1>
 <table>
   <thead><tr>
-    <th>Data Envio</th><th>Nome da Conta</th><th>Pedido Bling</th>
+    <th>Data Envio</th><th>Nome da Conta</th>
     <th>Pedido Marketplace</th><th>Cliente</th><th>Código (SKU)</th>
     <th>Qtd</th><th>Descrição</th>
   </tr></thead>
@@ -2121,21 +2046,6 @@ async function conferirTodos() {
         v-if="syncToast"
         class="text-xs text-muted-foreground bg-muted/40 border rounded px-2 py-1"
       >{{ syncToast }}</span>
-      <button
-        v-if="podeEditarEstoque"
-        class="inline-flex items-center gap-1.5 rounded-md border px-3 py-1.5 text-sm hover:bg-muted disabled:opacity-50"
-        :disabled="blingJobRunning"
-        :title="'Puxa os produtos do Bling, atualiza o estoque e remove os que foram excluídos no Bling'"
-        @click="atualizarBling"
-      >
-        <Loader2 v-if="blingJobRunning" class="size-3.5 animate-spin" />
-        <Download v-else class="size-3.5" />
-        {{ blingJobRunning ? 'Atualizando…' : 'Atualizar Bling' }}
-      </button>
-      <span
-        v-if="blingJobToast"
-        class="text-xs text-muted-foreground bg-muted/40 border rounded px-2 py-1"
-      >{{ blingJobToast }}</span>
       <button
         v-if="isAdmin"
         class="inline-flex items-center gap-1.5 rounded-md border px-3 py-1.5 text-sm hover:bg-muted"
@@ -2476,9 +2386,9 @@ async function conferirTodos() {
             </div>
             <div>
               <h3 class="font-medium">Saídas: {{ row.saida_qty_total }} un.</h3>
-              <p v-if="!row.saidas.length" class="mt-1 text-muted-foreground">{{ row.saida_origens || 'Nenhuma saída no dia.' }}</p>
+              <p v-if="!row.saidas.length" class="mt-1 text-muted-foreground">Nenhuma saída no dia.</p>
               <ul v-else class="mt-1 space-y-2">
-                <li v-for="exit in row.saidas" :key="exit.movement_id"><span class="font-semibold">{{ exit.qty }} un.</span><span v-if="exit.origem" class="ml-1 text-muted-foreground">— {{ exit.origem }}</span></li>
+                <li v-for="exit in row.saidas" :key="exit.movement_id"><span class="font-semibold">{{ exit.qty }} un.</span></li>
               </ul>
             </div>
           </div>
@@ -2610,7 +2520,6 @@ async function conferirTodos() {
         <thead>
           <tr class="bg-muted/30 text-[11px] font-bold">
             <th class="text-left">Solicitado</th>
-            <th class="text-left">Pedido Bling</th>
             <th class="text-left">Marketplace</th>
             <th class="text-left">Conta</th>
             <th class="text-left">Cliente</th>
@@ -2642,8 +2551,7 @@ async function conferirTodos() {
                   </div>
                 </template>
               </td>
-              <td data-label="Pedido Bling" class="font-mono text-[11px] whitespace-nowrap align-top">{{ i === 0 ? p.pedido_bling : '' }}</td>
-              <td data-label="Marketplace" class="font-mono text-[11px] whitespace-nowrap align-top">{{ i === 0 ? (p.pedido_marketplace || '—') : '' }}</td>
+              <td data-label="Marketplace" class="font-mono text-[11px] whitespace-nowrap align-top">{{ i === 0 ? (p.pedido_marketplace || p.pedido_bling || '—') : '' }}</td>
               <td data-label="Conta" class="whitespace-nowrap align-top">{{ i === 0 ? (p.loja || '—') : '' }}</td>
               <td data-label="Cliente" class="truncate max-w-[160px] align-top" :title="p.cliente || ''">{{ i === 0 ? (p.cliente || '—') : '' }}</td>
               <td data-label="SKU" class="text-xs whitespace-nowrap align-top">{{ it.sku || '—' }}</td>
@@ -2863,8 +2771,7 @@ async function conferirTodos() {
           </span>
         </div>
         <p class="mt-3 text-[11px] text-muted-foreground">Pedido no marketplace</p>
-        <h2 class="font-mono text-sm font-semibold">{{ group.row.pedido_marketplace || '—' }}</h2>
-        <p class="mt-1 text-xs text-muted-foreground">Pedido Bling: <span class="font-mono text-foreground">{{ group.row.pedido_bling || '—' }}</span></p>
+        <h2 class="font-mono text-sm font-semibold">{{ group.row.pedido_marketplace || group.row.pedido_bling || '—' }}</h2>
         <p class="mt-2 text-xs"><span class="text-muted-foreground">Cliente: </span>{{ group.row.cliente || 'Não informado' }}</p>
         <p v-if="corteInfo(group.row)" class="mt-2 text-xs" :class="corteInfo(group.row)!.cls" :title="corteInfo(group.row)!.title">{{ corteInfo(group.row)!.label }}</p>
         <ul class="mt-3 space-y-3 border-t pt-3">
@@ -2955,7 +2862,7 @@ async function conferirTodos() {
         </thead>
         <tbody>
           <tr v-if="pedidosFiltered.length === 0">
-            <td colspan="16" class="py-6 text-center text-muted-foreground">
+            <td colspan="15" class="py-6 text-center text-muted-foreground">
               Nenhum pedido nesse período.
             </td>
           </tr>
@@ -2987,10 +2894,7 @@ async function conferirTodos() {
             <td class="whitespace-nowrap">
               {{ row._isFirstOfGroup ? (row.data_envio ? row.data_envio.slice(0, 10) : '—') : '' }}
             </td>
-            <td class="font-mono text-[11px] whitespace-nowrap" :class="{ 'text-muted-foreground/40': !row._isFirstOfGroup }">
-              {{ row._isFirstOfGroup ? (row.pedido_bling || '—') : '' }}
-            </td>
-            <td class="font-mono text-[11px] whitespace-nowrap">{{ row.pedido_marketplace || '—' }}</td>
+            <td class="font-mono text-[11px] whitespace-nowrap">{{ row.pedido_marketplace || row.pedido_bling || '—' }}</td>
             <td class="whitespace-nowrap">
               {{ row.loja || '—' }}
               <span
@@ -3699,7 +3603,7 @@ async function conferirTodos() {
   .controle-estoque:not(.stock-as-table) .stock-pending-videos a {
     min-height: 2.75rem;
   }
-  .controle-estoque:not(.stock-as-table) .stock-pending-videos .stock-video-continuation td:nth-child(-n+5),
+  .controle-estoque:not(.stock-as-table) .stock-pending-videos .stock-video-continuation td:nth-child(-n+4),
   .controle-estoque:not(.stock-as-table) .stock-pending-videos .stock-video-continuation td:nth-last-child(-n+2) {
     display: none;
   }

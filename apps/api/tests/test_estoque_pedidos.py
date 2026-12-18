@@ -214,3 +214,56 @@ async def test_pedido_sem_produto_aparece_com_zero_unidades(
     assert (linha["sku"], linha["quantidade"], linha["pede_video"]) == (None, 0, False)
     (rel,) = await _linhas_relatorio(db, ["910010"], admin_view)
     assert (rel["sku"], rel["quantidade"]) == ("", 0)
+    # M-1042: sem nº da plataforma, o relatório usa o nº que a venda já tem.
+    assert rel["pedido_marketplace"] == "910010"
+    assert "pedido_bling" not in rel
+
+
+@pytest.mark.asyncio
+async def test_relatorio_usa_o_numero_da_plataforma_ou_o_de_hoje(
+    db: AsyncSession, admin_view: User,
+):
+    """M-1042: a coluna "Pedido Bling" sai do relatório; "Pedido Marketplace" é o nº da
+    plataforma e, sem ele (balcão), o nº que a venda já tem."""
+    from app.routers.estoque import _linhas_relatorio
+
+    d = date(2026, 12, 17)
+    db.add_all([
+        BlingOrder(
+            bling_id=914711, numero="314711", numeroloja="2612162AWPSD54",
+            item_codigo="mala.24", item_index=0, situacao="15", em_andamento_data=d,
+        ),
+        BlingOrder(
+            bling_id=913800, numero="313800", numeroloja=None,
+            item_codigo="mala.20", item_index=0, situacao="15", em_andamento_data=d,
+        ),
+    ])
+    await db.commit()
+    linhas = await _linhas_relatorio(db, ["314711", "313800"], admin_view)
+    por_sku = {ln["sku"]: ln["pedido_marketplace"] for ln in linhas}
+    assert por_sku == {"mala.24": "2612162AWPSD54", "mala.20": "313800"}
+    assert all("pedido_bling" not in ln for ln in linhas)
+
+
+def test_relatorio_pdf_sem_a_coluna_do_bling():
+    """M-1042: o PDF tem 7 colunas, "Pedido Marketplace" logo depois de "Nome da Loja", e não
+    escreve "Bling" em lugar nenhum."""
+    import fitz
+
+    from app.services.estoque_relatorio_pdf import _COLUNAS, relatorio_pedidos_pdf
+
+    assert [rot for _, rot, _ in _COLUNAS] == [
+        "Data Envio", "Nome da Loja", "Pedido Marketplace", "Cliente", "Código (SKU)", "Qtd",
+        "Descrição",
+    ]
+    linha = {
+        "data_envio": "2026-12-17", "loja": "Presencial", "corte": "",
+        "pedido_marketplace": "313800", "cliente": "Cliente de teste", "sku": "mala.20",
+        "quantidade": 1, "produto": "Mala 20",
+    }
+    pdf = relatorio_pedidos_pdf([linha], "Relatório de pedidos — 17/12/2026 — 1 pedido(s)")
+    with fitz.open(stream=pdf, filetype="pdf") as doc:
+        texto = doc[0].get_text()
+    assert "Pedido Marketplace" in texto
+    assert "313800" in texto
+    assert "Bling" not in texto

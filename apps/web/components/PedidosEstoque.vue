@@ -11,7 +11,6 @@ import { gerarXlsx, TIPO_XLSX } from '~/lib/planilhaXlsx'
 const props = defineProps<{ usuarioId: string }>()
 const colunasOperacionais = [
   { chave: 'pedido_marketplace', rotulo: 'Pedido marketplace' },
-  { chave: 'pedido_bling', rotulo: 'Pedido Bling' },
   { chave: 'data_envio', rotulo: 'Data de envio' },
   { chave: 'loja', rotulo: 'Conta' },
   { chave: 'cliente', rotulo: 'Cliente' },
@@ -37,6 +36,8 @@ type Chamado = { chamado?: string | null; resolvido?: boolean; canal?: string | 
 type Item = Partial<Record<Exclude<Campo, 'video' | 'chamado_atraso' | 'etiqueta_disponivel' | 'quantidade' | 'disponivel'>, string | null>> & {
   quantidade?: number | null
   disponivel?: number | null
+  // O nº de hoje do pedido (sem coluna própria): a Marketplace usa quando falta o da plataforma.
+  pedido_bling?: string | null
   id: string
   etiqueta_disponivel?: boolean
   etiqueta_restrita?: boolean
@@ -169,6 +170,7 @@ function celula(item: Item, campo: Campo): string | number {
   if (campo === 'ship_deadline') return item.status === 'enviado' ? '—' : dataHora(item.ship_deadline)
   if (campo === 'previsao_impressa_em') return item.status === 'previsao' ? dataHora(item.previsao_impressa_em) : '—'
   if (campo === 'etiqueta_em' || campo === 'etiqueta_impressa_em') return dataHora(item[campo])
+  if (campo === 'pedido_marketplace') return item.pedido_marketplace || item.pedido_bling || '—'
   const valor = item[campo]
   if (valor == null || valor === '') return '—'
   if (typeof valor === 'number') return valor
@@ -188,7 +190,11 @@ const linhas = computed(() => {
   if (!permitidas.value.length) return []
   const itens = pagina.value?.data || []
   const termo = busca.value.trim().toLocaleLowerCase('pt-BR')
-  return termo ? itens.filter(item => permitidas.value.some(c => String(celula(item, c.chave)).toLocaleLowerCase('pt-BR').includes(termo))) : itens
+  // O nº de hoje também acha o pedido (ex.: "314711" acha o 2612162AWPSD54), mesmo sem coluna própria.
+  return termo
+    ? itens.filter(item => (item.pedido_bling || '').toLocaleLowerCase('pt-BR').includes(termo)
+      || permitidas.value.some(c => String(celula(item, c.chave)).toLocaleLowerCase('pt-BR').includes(termo)))
+    : itens
 })
 const quantidadePedidos = computed(() => {
   if (!pagina.value?.colunas.includes('pedido_bling')) return null

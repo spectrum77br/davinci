@@ -1260,7 +1260,7 @@ CUIDADOS: dict[str, tuple[str, str]] = {
     ),
     "POST /api/estoque/check": (
         "massa",
-        "Com section=envio, fecha o dia como conferido para sempre, mesmo se desmarcar depois; com section=estoque, só marque o que foi contado de verdade.",
+        "Com section=envio, marca o dia como conferido (desmarcar volta a contar pelos produtos); com section=estoque, só marque o que foi contado de verdade.",
     ),
     "POST /api/estoque/check/lote": (
         "massa",

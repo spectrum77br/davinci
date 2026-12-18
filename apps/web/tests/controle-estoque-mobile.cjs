@@ -47,9 +47,10 @@ async function page(role = 'admin', query = {}, conferencia = () => ({ total: 1,
   let meta
   const calls = []
   const auth = Vue.reactive({ user: { role, name: 'Teste mobile', email: 'mobile@example.invalid', permissions: {}, ...usuario } })
+  const janela = { confirm: () => true }
   const component = evaluate(script.content, {
     definePageMeta: (value) => { meta = value },
-    window: { confirm: () => true },
+    window: janela,
     useAuthStore: () => auth,
     useRoute: () => ({ path: query.aba === 'operacao' ? '/erp-pedidos' : '/controle-estoque', query }),
     useApi: () => {
@@ -67,7 +68,7 @@ async function page(role = 'admin', query = {}, conferencia = () => ({ total: 1,
   await renderToString(app(component))
   assert.deepEqual(meta, { middleware: ['permission'], permission: { resource: 'controle_estoque', action: 'view' } })
   const state = instance.setupState
-  return { state, calls, auth, html: () => renderToString(app({ setup: () => state, render })) }
+  return { state, calls, auth, janela, html: () => renderToString(app({ setup: () => state, render })) }
 }
 function section(html, label) {
   const match = html.match(new RegExp(`<section\\b[^>]*aria-label="${label}"[^>]*>([\\s\\S]*?)</section>`))
@@ -96,7 +97,7 @@ function facts(markup) {
 }
 const PRODUCT = {
   sku: 'mala.24', nome: 'Mala de viagem 24 polegadas', entradas: [{ movement_id: 'entry-1', qty: 12, obs: 'Recebido hoje' }],
-  saidas: [{ movement_id: 'exit-1', qty: 3, origem: 'Pedido 101' }], saida_qty_total: 3, saida_origens: 'Pedido 101',
+  saidas: [{ movement_id: 'exit-1', qty: 3 }], saida_qty_total: 3,
   saldo_fisico: 9, reserva: 2, saldo_virtual: 7, conferido: false,
 }
 const BASE_ORDER = {
@@ -194,6 +195,11 @@ async function testeVideoNaoTranca(contexto) {
   let html = await equipe.html()
   assert.match(html, /1 vídeo solicitado pela Devoluções/)
   assert.match(html, tabela)
+  // M-1056: sem o nº da plataforma, o quadro mostra o nº que a venda já tem na Marketplace; sem "Pedido Bling".
+  const quadro = html.match(/class="stock-pending-videos[\s\S]*?<\/table>/)?.[0]
+  assert.ok(quadro, 'quadro dos vídeos')
+  assert.doesNotMatch(quadro, /Pedido Bling/)
+  assert.equal(text(quadro.match(/<td data-label="Marketplace"[^>]*>([\s\S]*?)<\/td>/)[1]), '999')
   assert.doesNotMatch(text(html), /antes de acessar seus pedidos|trava|tranca/)
   responder = url => url.startsWith('/api/estoque/videos-pendentes') ? {data:[]} : {data:[structuredClone(BASE_ORDER)]}
   await dados.loadPedidos()
@@ -276,6 +282,55 @@ async function testeObservacaoPedido() {
   assert.match(await edicao.html(), /Não foi possível salvar a observação/)
   assert.ok(campos(await edicao.html()).every(item => !item.includes('readonly')))
 }
+// M-1056 (17/12/2026): sai a coluna "Pedido Bling" (tabela, relatório impresso, vídeos e celular). A Marketplace
+// mostra o nº da plataforma e, sem ele, o nº que a venda já tem; as chaves internas seguem pelo pedido_bling.
+async function testeSemColunaPedidoBling() {
+  const admin = await page('admin', { aba: 'pedidos' })
+  const st = admin.state
+  st.tab = 'pedidos'
+  st.pedidos = [structuredClone(ORDERS[2]),
+    { ...BASE_ORDER, id: 'item-4', pedido_bling: '313800', pedido_marketplace: null, sku: 'mala.28', produto: 'Mala 28', cliente: 'Balcão teste' }]
+  let html = await admin.html()
+  const tabela = html.match(/aria-label="Tabela de pedidos"[\s\S]*?<\/table>/)?.[0]
+  assert.ok(tabela, 'tabela de pedidos')
+  const cabecalho = tags(tabela.match(/<thead>([\s\S]*?)<\/thead>/)[1], 'th')
+  assert.ok(!cabecalho.includes('Pedido Bling'), 'sem a coluna Pedido Bling')
+  assert.equal(cabecalho[cabecalho.indexOf('Data Envio') + 1], 'Marketplace', 'Marketplace logo depois de Data Envio')
+  assert.equal(cabecalho.length, 15)
+  const linhas = [...tabela.matchAll(/<tr\b[^>]*>([\s\S]*?)<\/tr>/g)].map(m => tags(m[1], 'td')).filter(t => t.length > 3)
+  const balcao = linhas.find(t => t.includes('mala.28'))
+  assert.equal(balcao[2], '313800', 'sem nº da plataforma, a Marketplace mostra o nº de hoje')
+  assert.equal(linhas.find(t => t.includes('mala.20'))[2], 'AMZ-102')
+  assert.deepEqual(st.ORDENAR_OPCOES.map(o => o.key).includes('pedido_bling'), false)
+  assert.deepEqual(st.PEDIDO_COLS.map(o => o.key).includes('pedido_bling'), false)
+  // Ordena pelo que a célula mostra.
+  st.ordenarPor('pedido_marketplace')
+  assert.deepEqual(st.pedidosFilteredGrouped.map(r => r.pedido_marketplace || r.pedido_bling), ['313800', 'AMZ-102'])
+  // Celular: o título do cartão é o nº que a Marketplace mostra.
+  assert.match(text(orderCard(section(html, 'Pedidos por conta'), '313800')), /Pedido no marketplace 313800/)
+  assert.doesNotMatch(html, /Pedido Bling/)
+  // Vazio: uma célula só, do tamanho da tabela nova.
+  st.pedidos = []
+  html = await admin.html()
+  assert.match(html, /<td colspan="15"[^>]*>\s*Nenhum pedido nesse período\./)
+  // Celular: nas linhas de continuação do quadro dos vídeos escondem-se as 4 células do pedido.
+  const css = descriptor.styles.map(st2 => st2.content).join('\n')
+  assert.match(css, /\.stock-video-continuation td:nth-child\(-n\+4\)/)
+  assert.doesNotMatch(css, /\.stock-video-continuation td:nth-child\(-n\+5\)/)
+  // Relatório impresso.
+  st.pedidos = [structuredClone(ORDERS[2]),
+    { ...BASE_ORDER, id: 'item-4', pedido_bling: '313800', pedido_marketplace: null, sku: 'mala.28', produto: 'Mala 28', cliente: 'Balcão teste' }]
+  st.toggleEtiquetaSel('102'); st.toggleEtiquetaSel('313800')
+  let escrito = ''
+  admin.janela.open = () => ({ document: { write: (h) => { escrito += h }, close: () => {} } })
+  st.imprimirRelatorio()
+  assert.match(escrito, /<th>Pedido Marketplace<\/th>/)
+  assert.doesNotMatch(escrito, /Pedido Bling/)
+  const cab = tags(escrito.match(/<thead>([\s\S]*?)<\/thead>/)[1], 'th')
+  assert.deepEqual(cab, ['Data Envio', 'Nome da Conta', 'Pedido Marketplace', 'Cliente', 'Código (SKU)', 'Qtd', 'Descrição'])
+  const corpo = [...escrito.match(/<tbody>([\s\S]*?)<\/tbody>/)[1].matchAll(/<tr>([\s\S]*?)<\/tr>/g)].map(m => tags(m[1], 'td'))
+  assert.deepEqual(corpo.map(t => t[2]).sort(), ['313800', 'AMZ-102'])
+}
 async function run() {
   for (const contexto of [{ aba: 'estoque' }, { aba: 'operacao', subaba: 'estoque' }]) {
     await testeConferenciaEmLote(contexto)
@@ -285,6 +340,7 @@ async function run() {
   }
   await testeFiltroDeTag()
   await testeObservacaoPedido()
+  await testeSemColunaPedidoBling()
   const admin = await page()
   assert.equal(admin.state.tab, 'estoque')
   const operacao = (await page('user', { aba:'operacao', subaba:'pedidos', data_inicio:'2026-12-01', data_fim:'2026-12-08', pedido:'MP-45' })).state
@@ -304,6 +360,12 @@ async function run() {
   // cabeçalho (título + botões) e ficam entre ele e a barra de filtros.
   const header = html.match(/<div class="stock-header[\s\S]*?Transferir estoque\s*<\/button><\/div>/)
   assert.ok(header, 'header keeps title and action buttons together')
+  // M-1057 (17/12/2026): sai o botão "Atualizar Bling" (e os avisos dele); o "Recarregar" fica.
+  assert.doesNotMatch(header[0], /Atualizar Bling|Atualizando…|Iniciando atualização/)
+  assert.match(text(header[0]), /Recarregar/)
+  assert.equal(admin.state.atualizarBling, undefined)
+  assert.equal(admin.state.blingJobToast, undefined)
+  assert.equal(admin.state.blingJobRunning, undefined)
   assert.doesNotMatch(header[0], /stock-tabs|Upload NF/, 'tabs are no longer inside the header row')
   const posTabs = html.indexOf('class="stock-tabs')
   assert.ok(posTabs > header.index + header[0].length, 'tabs come right after the header')
@@ -319,7 +381,6 @@ async function run() {
   assert.match(mobile, /mala\.24/)
   assert.match(mobile, /<details\b/)
   assert.match(mobile, /Recebido hoje/)
-  assert.match(mobile, /Pedido 101/)
   assert.match(mobile, /12 un\./)
   assert.match(mobile, /3 un\./)
   admin.state.produtos = [{ ...PRODUCT, saldo_fisico: null, reserva: 0, saldo_virtual: null }]
@@ -357,7 +418,7 @@ async function run() {
   const visibleFirst = orderCard(mobile, 'AMZ-101')
   assert.deepEqual(tags(visibleFirst, 'h2'), ['AMZ-101'])
   assert.match(text(visibleFirst), /Pedido no marketplace AMZ-101/)
-  assert.match(text(visibleFirst), /Pedido Bling: 101/)
+  assert.doesNotMatch(text(visibleFirst), /Pedido Bling/)
   assert.match(text(visibleFirst), /Cliente: Cliente de teste/)
   assert.match(text(visibleFirst), /AMAZON loja teste/)
   for (const value of ['Mala 24', 'mala.24', '2 un.', 'Cadeado', 'cadeado', '1 un.']) {
@@ -437,9 +498,9 @@ async function run() {
   admin.state.pedidos = [{ ...BASE_ORDER, id: 'no-label', pedido_bling: '103', pedido_marketplace: null,
     produto: 'Produto de previsão', sku: 'prev.sp', status: 'previsao', etiqueta_disponivel: false,
     etiqueta_em: null, previsao_impressa_em: '2026-10-05T11:00:00Z', pede_video: true }]
-  const missing = orderCard(section(await admin.html(), 'Pedidos por conta'), '—')
-  assert.match(text(missing), /Pedido no marketplace —/)
-  assert.match(text(missing), /Pedido Bling: 103/)
+  const missing = orderCard(section(await admin.html(), 'Pedidos por conta'), '103')
+  assert.match(text(missing), /Pedido no marketplace 103/)
+  assert.doesNotMatch(text(missing), /Pedido Bling/)
   assert.equal(facts(missing)['Arquivo da etiqueta'], 'Ainda não disponível')
   assert.equal(facts(missing)['Previsão impressa'], admin.state.previsaoImpressaHora(admin.state.pedidos[0]))
   assert.match(text(missing), /Vídeo obrigatório/)
