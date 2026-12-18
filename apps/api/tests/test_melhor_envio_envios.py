@@ -786,6 +786,7 @@ async def test_imprimir_guarda_a_etiqueta_e_sai_com_a_danfe(client, db, pedidos,
     # impressão: quem imprime é o pessoal (o filtro "não impressa" do Controle de Estoque).
     assert arquivo.nf_pdf == DANFE_PDF and arquivo.blob == ETIQUETA_PDF
     assert arquivo.impressa_em is None
+    assert arquivo.filename == f"etiqueta_{MK}.pdf"  # M-1072: o nº do pedido na plataforma
     d = (await client.get(f"{ROTA}/{NUM}")).json()
     assert d["etiqueta_davinci"]["impressa_em"] is None
 

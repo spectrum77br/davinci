@@ -262,3 +262,133 @@ async def test_auto_sem_pricing_frete_none_com_aviso(
 async def test_auto_exige_auth(client: AsyncClient):
     r = await client.post(_ROTA, json={"pedido_bling": "990001"})
     assert r.status_code in (401, 403)
+
+
+# ── M-1072 (17/12/2026): Puxar do pedido pelo nº da plataforma ─────────────────
+
+
+def _sem_bling(monkeypatch: pytest.MonkeyPatch) -> None:
+    from app.config import get_settings
+
+    monkeypatch.setattr(get_settings(), "nf_origem_cep", "13400853", raising=False)
+
+    async def _fake_client(session):
+        return None
+
+    monkeypatch.setattr(nf_frete_auto.nf_emissao_gerar, "_bling_client_opt", _fake_client)
+
+
+def _item(numero: str, idx: int, *, numeroloja: str | None, loja: str = "loja77", **kw):
+    from datetime import UTC, datetime
+
+    return BlingOrder(
+        numero=numero,
+        numeroloja=numeroloja,
+        loja=loja,
+        item_index=idx,
+        item_produto_id=555,
+        item_codigo=kw.pop("sku", "sku-1"),
+        item_descricao="Produto",
+        item_quantidade=kw.pop("quantidade", 1),
+        cep_destino=kw.pop("cep", "01310100"),
+        nome_destinatario="Fulano",
+        data=kw.pop("data", datetime(2026, 12, 16, tzinfo=UTC)),
+        **kw,
+    )
+
+
+@pytest.mark.asyncio
+async def test_m1072_acha_pelo_numero_da_plataforma_com_todos_os_itens(
+    db: AsyncSession,
+    client: AsyncClient,
+    admin: User,
+    auth_as: Callable[[User | None], None],
+    pedido_setup: dict,
+    monkeypatch: pytest.MonkeyPatch,
+):
+    db.add_all(
+        [
+            _item("314711", 0, numeroloja="2612162AWPSD54", quantidade=2),
+            _item("314711", 1, numeroloja="2612162AWPSD54", sku="sku-2"),
+            _item("314711", 2, numeroloja="2612162AWPSD54", sku="sku-3"),
+        ]
+    )
+    await db.commit()
+    auth_as(admin)
+    _sem_bling(monkeypatch)
+
+    pela_plataforma = await client.post(_ROTA, json={"pedido_bling": "2612162AWPSD54"})
+    assert pela_plataforma.status_code == 200, pela_plataforma.text
+    dados = pela_plataforma.json()
+    assert [p["id"] for p in dados["produtos"]] == ["0", "1", "2"]
+    assert [p["quantity"] for p in dados["produtos"]] == [2, 1, 1]
+    assert dados["to_cep"] == "01310100" and dados["plataforma"] == "Amazon"
+    assert not any("Há " in a for a in dados["avisos"])
+    assert not any("bling" in a.lower() for a in dados["avisos"])
+
+    # O nº de hoje continua achando o mesmo pedido.
+    pelo_antigo = await client.post(_ROTA, json={"pedido_bling": "314711"})
+    assert pelo_antigo.status_code == 200
+    assert pelo_antigo.json()["produtos"] == dados["produtos"]
+
+    # Nenhum dos dois: 404 como hoje.
+    r = await client.post(_ROTA, json={"pedido_bling": "2612162XXXXXXX"})
+    assert r.status_code == 404
+    assert r.json()["detail"]["code"] == "nf_pedido_nao_encontrado"
+
+
+@pytest.mark.asyncio
+async def test_m1072_mesmo_numero_da_plataforma_em_dois_pedidos_usa_o_mais_novo(
+    db: AsyncSession,
+    client: AsyncClient,
+    admin: User,
+    auth_as: Callable[[User | None], None],
+    pedido_setup: dict,
+    monkeypatch: pytest.MonkeyPatch,
+):
+    from datetime import UTC, datetime
+
+    db.add_all(
+        [
+            _item("314700", 0, numeroloja="2612162AWPSD54", cep="11111111",
+                  data=datetime(2026, 12, 10, tzinfo=UTC)),
+            _item("314711", 0, numeroloja="2612162AWPSD54", cep="22222222",
+                  data=datetime(2026, 12, 16, tzinfo=UTC)),
+            _item("314711", 1, numeroloja="2612162AWPSD54", cep="22222222", sku="sku-2",
+                  data=datetime(2026, 12, 16, tzinfo=UTC)),
+            # excluído não conta
+            _item("314799", 0, numeroloja="2612162AWPSD54", cep="33333333",
+                  data=datetime(2026, 12, 17, tzinfo=UTC), situacao="excluido"),
+            # loja sem cadastro também não (não daria para ler os itens): não vira 404
+            _item("314798", 0, numeroloja="2612162AWPSD54", cep="44444444",
+                  data=datetime(2026, 12, 17, tzinfo=UTC), loja="loja-sem-cadastro"),
+        ]
+    )
+    await db.commit()
+    auth_as(admin)
+    _sem_bling(monkeypatch)
+
+    r = await client.post(_ROTA, json={"pedido_bling": "2612162AWPSD54"})
+    assert r.status_code == 200, r.text
+    dados = r.json()
+    assert dados["to_cep"] == "22222222"
+    assert len(dados["produtos"]) == 2
+    assert "Há 2 pedidos com esse número; usado o mais recente." in dados["avisos"]
+
+
+@pytest.mark.asyncio
+async def test_m1072_avisos_sem_bling(
+    client: AsyncClient,
+    admin: User,
+    auth_as: Callable[[User | None], None],
+    pedido_setup: dict,
+    monkeypatch: pytest.MonkeyPatch,
+):
+    auth_as(admin)
+    _sem_bling(monkeypatch)
+    r = await client.post(_ROTA, json={"pedido_bling": "990001"})
+    assert r.status_code == 200
+    avisos = r.json()["avisos"]
+    assert "Sem integração — usando caixa padrão para todos os itens." in avisos
+    assert any(a.startswith("Sem dimensões no produto (caixa padrão): ") for a in avisos)
+    assert not any("bling" in a.lower() for a in avisos)

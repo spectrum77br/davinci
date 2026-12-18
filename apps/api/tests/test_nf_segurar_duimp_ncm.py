@@ -52,7 +52,7 @@ from app.services import nf_falta_duimp_ncm as regra
 from app.services import nf_segurar_duimp_ncm as seg
 from app.services.nf_auto_enfileirar import run_auto_enfileirar_nf
 from app.services.nf_recuperar import run_recuperar_nf
-from app.services.plataformas import plataformas_do_cadastro
+from app.services.plataformas import nome_da_plataforma, plataformas_do_cadastro
 from tests.conftest import _test_engine
 
 
@@ -344,6 +344,21 @@ def test_textos_do_sino_e_do_pulado():
     }
     todos = seg.titulo_aviso("a", {D, N}) + seg.mensagem_aviso("1", {D, N})
     assert "bling" not in todos.lower()
+    # M-1072: com o nº da plataforma, o pedido vai pelo nome da plataforma + o nº de lá
+    shopee = nome_da_plataforma("shopee")
+    assert seg.mensagem_aviso("314711", {N}, "2612162AWPSD54", "shopee") == (
+        f"Pedido {shopee} 2612162AWPSD54: cadastre o NCM no produto (Estoque) para faturar e "
+        "mudar a situação. Ele volta sozinho."
+    )
+    # com o nº da plataforma e sem a plataforma: só o nº (sem espaço duplo)
+    assert seg.mensagem_aviso("314711", {N}, "2612162AWPSD54", None).startswith(
+        "Pedido 2612162AWPSD54: cadastre o NCM"
+    )
+    # sem o nº da plataforma (balcão): o nº de hoje, mesmo com a plataforma
+    assert seg.mensagem_aviso("314711", {N}, None, "shopee").startswith("Pedido 314711: cadastre")
+    assert seg.mensagem_aviso("314711", {N}, "  ", "shopee").startswith("Pedido 314711: cadastre")
+    # o resto não muda: título e chave continuam pelo nº de hoje
+    assert seg.chave_aviso("314711", "x.pi", {N}) == "nf_parada:314711:x.pi:ncm"
 
 
 def test_cabecalho_dos_pulados_igual_ate_o_teto_e_cabe_com_muitos():
@@ -528,11 +543,13 @@ async def test_robo_segura_sem_marca_e_solta_depois_do_cadastro(db: AsyncSession
     # sem marca: nada em nf_faturamento nem no pedido
     assert await _faturamento(db) == {"311871": ("processando", None)}
     assert (await _situacoes(db))["311870"] == "6"
+    # M-1072: o pedido no aviso vai pelo nome da plataforma + o nº de lá (MKT-<nº> no _pedido)
+    tiktok = nome_da_plataforma("tiktok")
     assert [(a.title, a.message) for a in await _avisos(db)] == [
         (
             "Nota parada: falta o NCM do dg1021.pi",
-            "Pedido 311870: cadastre o NCM no produto (Estoque) para faturar e mudar a situação. "
-            "Ele volta sozinho.",
+            f"Pedido {tiktok} MKT-311870: cadastre o NCM no produto (Estoque) para faturar e "
+            "mudar a situação. Ele volta sozinho.",
         )
     ]
 
@@ -617,30 +634,32 @@ async def test_robo_sino_um_por_pedido_produto_e_falta_de_todo_o_painel_ml_tambe
     assert s["avisos_duimp_ncm"] == 4
     assert await _na_fila(db) == []
     avisos = await _avisos(db)
+    # M-1072: o pedido vai pelo nome da plataforma + o nº de lá; título e chave pelo nº de hoje
+    tiktok, ml_nome = nome_da_plataforma("tiktok"), nome_da_plataforma("ml")
     assert [(a.dedupe_key, a.title, a.message) for a in avisos] == [
         (
             "nf_parada:311870:dg1021.pi:ncm",
             "Nota parada: falta o NCM do dg1021.pi",
-            "Pedido 311870: cadastre o NCM no produto (Estoque) para faturar e mudar a situação. "
-            "Ele volta sozinho.",
+            f"Pedido {tiktok} MKT-311870: cadastre o NCM no produto (Estoque) para faturar e "
+            "mudar a situação. Ele volta sozinho.",
         ),
         (
             "nf_parada:311872:ucm001m1.110:duimp",
             "Nota parada: falta a DUIMP do ucm001m1.110",
-            "Pedido 311872: cadastre a DUIMP no produto (Estoque) para faturar e mudar a "
-            "situação. Ele volta sozinho.",
+            f"Pedido {tiktok} MKT-311872: cadastre a DUIMP no produto (Estoque) para faturar e "
+            "mudar a situação. Ele volta sozinho.",
         ),
         (
             "nf_parada:311872:uco001m1.220:duimp+ncm",
             "Nota parada: faltam a DUIMP e o NCM do uco001m1.220",
-            "Pedido 311872: cadastre a DUIMP e o NCM no produto (Estoque) para faturar e mudar a "
-            "situação. Ele volta sozinho.",
+            f"Pedido {tiktok} MKT-311872: cadastre a DUIMP e o NCM no produto (Estoque) para "
+            "faturar e mudar a situação. Ele volta sozinho.",
         ),
         (
             "nf_parada:311880:dg1021.pi:ncm",
             "Nota parada: falta o NCM do dg1021.pi",
-            "Pedido 311880: cadastre o NCM no produto (Estoque) para faturar e mudar a situação. "
-            "Ele volta sozinho.",
+            f"Pedido {ml_nome} MKT-311880: cadastre o NCM no produto (Estoque) para faturar e "
+            "mudar a situação. Ele volta sozinho.",
         ),
     ]
     ml = avisos[-1]

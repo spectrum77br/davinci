@@ -265,3 +265,44 @@ async def test_pedido_inexistente_404(
 async def test_pedido_exige_auth(client: AsyncClient):
     r = await client.post(_ROTA, json={"pedido_bling": "990001"})
     assert r.status_code in (401, 403)
+
+
+@pytest.mark.asyncio
+async def test_m1072_cota_pelo_numero_da_plataforma_e_devolve_o_numero_de_hoje(
+    db: AsyncSession,
+    client: AsyncClient,
+    admin: User,
+    auth_as: Callable[[User | None], None],
+    pedido_setup: dict,
+    monkeypatch: pytest.MonkeyPatch,
+):
+    """M-1072: o corpo continua {pedido_bling: ...}, mas aceita o nº da plataforma; a resposta
+    traz em pedido_bling o nº de hoje achado (chave interna)."""
+    from sqlalchemy import select
+
+    for pedido in (
+        await db.execute(select(BlingOrder).where(BlingOrder.numero == "990001"))
+    ).scalars():
+        pedido.numeroloja = "2612162AWPSD54"
+    await db.commit()
+    auth_as(admin)
+    from app.config import get_settings
+
+    monkeypatch.setattr(get_settings(), "nf_origem_cep", "13400853", raising=False)
+    _patch_bling_dims(monkeypatch)
+
+    async def _fake(self, **kwargs):
+        assert kwargs["to_cep"] == "01310100"
+        return _COTACOES
+
+    monkeypatch.setattr(MelhorEnvioClient, "calcular_frete", _fake)
+
+    r = await client.post(_ROTA, json={"pedido_bling": "2612162AWPSD54"})
+    assert r.status_code == 200, r.text
+    data = r.json()
+    assert data["pedido_bling"] == "990001"
+    assert data["prefill_ok"] is True
+    assert data["conferencia"]["libera"] is True
+    # o nº de hoje continua valendo
+    r = await client.post(_ROTA, json={"pedido_bling": "990001"})
+    assert r.status_code == 200 and r.json()["pedido_bling"] == "990001"

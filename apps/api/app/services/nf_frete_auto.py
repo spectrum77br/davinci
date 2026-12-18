@@ -61,6 +61,24 @@ _PEDIDO_SQL = text(
     """
 )
 
+# M-1072 (17/12/2026): o "Puxar do pedido" aceita o nº do pedido NA PLATAFORMA.
+# bling_orders tem uma linha por item: aqui sai o nº de hoje (DISTINCT), do
+# pedido mais novo primeiro; os itens vêm depois, pelo `_PEDIDO_SQL`. A mesma
+# ligação com a loja do `_PEDIDO_SQL`: pedido de loja sem cadastro não é achado
+# (não daria para ler os itens dele).
+_NUMEROS_DA_PLATAFORMA_SQL = text(
+    f"""
+    SELECT bo.numero AS numero
+    FROM "{_SCHEMA}".bling_orders bo
+    JOIN "{_SCHEMA}".store_info si ON si.bling_store_id::text = bo.loja
+    WHERE bo.numeroloja = :numeroloja
+      AND bo.numero IS NOT NULL
+      AND bo.situacao IS DISTINCT FROM 'excluido'
+    GROUP BY bo.numero
+    ORDER BY max(bo.data) DESC NULLS LAST, bo.numero DESC
+    """
+)
+
 
 @dataclass(frozen=True)
 class ProdutoPrefill:
@@ -81,6 +99,9 @@ class ResultadoPrefill:
     conta: str | None
     nome_destinatario: str | None
     avisos: list[str] = field(default_factory=list)
+    # O nº do pedido achado (o de hoje, chave interna) — o digitado pode ter
+    # sido o nº da plataforma (M-1072).
+    numero: str = ""
 
 
 class PedidoNaoEncontrado(Exception):
@@ -182,14 +203,32 @@ async def _resolver_frete_projetado(
 async def resolver_prefill(
     session: AsyncSession, pedido_bling: str
 ) -> ResultadoPrefill:
-    """Monta o prefill do modal de confere-frete a partir do pedido do Bling."""
+    """Monta o prefill do modal de confere-frete a partir do pedido.
+
+    `pedido_bling` é o nº de hoje ou o nº do pedido NA PLATAFORMA (M-1072):
+    sem pedido com esse nº de hoje, procura em `numeroloja`; mais de um pedido
+    com o mesmo nº da plataforma usa o mais recente (com aviso)."""
+    avisos: list[str] = []
+    numero = pedido_bling
     rows = (
-        await session.execute(_PEDIDO_SQL, {"numero": pedido_bling})
+        await session.execute(_PEDIDO_SQL, {"numero": numero})
     ).mappings().all()
+    if not rows:
+        achados = (
+            await session.execute(_NUMEROS_DA_PLATAFORMA_SQL, {"numeroloja": pedido_bling})
+        ).scalars().all()
+        if achados:
+            numero = achados[0]
+            if len(achados) > 1:
+                avisos.append(
+                    f"Há {len(achados)} pedidos com esse número; usado o mais recente."
+                )
+            rows = (
+                await session.execute(_PEDIDO_SQL, {"numero": numero})
+            ).mappings().all()
     if not rows:
         raise PedidoNaoEncontrado(pedido_bling)
 
-    avisos: list[str] = []
     head = rows[0]
     to_cep = (head["cep_destino"] or "").strip()
     if not to_cep:
@@ -199,7 +238,7 @@ async def resolver_prefill(
     client = await nf_emissao_gerar._bling_client_opt(session)
     dims_cache: dict[int, dict | None] = {}
     if client is None:
-        avisos.append("Sem integração Bling — usando caixa padrão para todos os itens.")
+        avisos.append("Sem integração — usando caixa padrão para todos os itens.")
 
     produtos: list[ProdutoPrefill] = []
     faltou_dim: list[str] = []
@@ -231,7 +270,7 @@ async def resolver_prefill(
         )
     if faltou_dim:
         avisos.append(
-            "Sem dimensões no Bling (caixa padrão): " + ", ".join(faltou_dim[:20])
+            "Sem dimensões no produto (caixa padrão): " + ", ".join(faltou_dim[:20])
         )
 
     skus = [str(r["sku"]) for r in rows if r["sku"]]
@@ -249,4 +288,5 @@ async def resolver_prefill(
         conta=head["conta"],
         nome_destinatario=head["nome_destinatario"],
         avisos=avisos,
+        numero=numero,
     )

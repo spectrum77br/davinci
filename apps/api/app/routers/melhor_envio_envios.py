@@ -67,6 +67,7 @@ from app.services import melhor_envio as me
 from app.services import melhor_envio_amazon as amz
 from app.services import melhor_envio_fluxo as fx
 from app.services.conciliacao_melhor_envio import etiquetas
+from app.services.nf_etiqueta_nome import nome_da_etiqueta
 from app.services.quem_fez import nome_do_usuario
 
 logger = structlog.get_logger()
@@ -1147,6 +1148,7 @@ async def _guardar_etiqueta(
         )
         logger.warning("melhor_envio_pdf_nao_guardado", pedido=numero, err=str(detalhe)[:200])
         return False
+    nome = await nome_da_etiqueta(session, numero)  # M-1072: o nº do pedido na plataforma
     row = (
         await session.execute(
             select(NfEtiquetaArquivo).where(NfEtiquetaArquivo.pedido_bling == numero)
@@ -1155,7 +1157,7 @@ async def _guardar_etiqueta(
     if row is None:
         row = NfEtiquetaArquivo(pedido_bling=numero)
         session.add(row)
-    row.filename = f"etiqueta_{numero}.pdf"
+    row.filename = nome
     row.content_type = "application/pdf"
     row.size_bytes = len(pdf)
     row.blob = pdf
