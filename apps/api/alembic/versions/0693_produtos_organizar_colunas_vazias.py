@@ -23,7 +23,7 @@ DOWNGRADE: as tabelas e as colunas voltam, VAZIAS (o que havia não volta). As t
 0500 as criou (sem o gatilho do Histórico, que a produção ganhou depois).
 
 Revision ID: 0693_produtos_organizar_colunas_vazias
-Revises: 0687_pedidos_manutencao
+Revises: 0698_contas_financeiras
 Create Date: 2026-12-17
 """
 
@@ -35,7 +35,7 @@ from sqlalchemy.dialects import postgresql
 from alembic import op
 
 revision: str = "0693_produtos_organizar_colunas_vazias"
-down_revision: str | None = "0687_pedidos_manutencao"
+down_revision: str | None = "0698_contas_financeiras"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

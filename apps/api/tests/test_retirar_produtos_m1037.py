@@ -128,7 +128,7 @@ def test_uma_head_so_e_a_0693_na_corrente():
     roteiro = ScriptDirectory.from_config(cfg)
     assert len(roteiro.get_heads()) == 1
     rev = roteiro.get_revision("0693_produtos_organizar_colunas_vazias")
-    assert rev.down_revision == "0687_pedidos_manutencao"
+    assert rev.down_revision == "0698_contas_financeiras"
 
 
 def test_o_model_nao_tem_mais_o_que_saiu():

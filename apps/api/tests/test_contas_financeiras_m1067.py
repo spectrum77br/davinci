@@ -474,7 +474,7 @@ async def test_migration_0698_nome_e_volta(db):
     m698 = _carregar(_VERSOES / "0698_contas_financeiras.py")
     assert (m698.revision, m698.down_revision) == (
         "0698_contas_financeiras",
-        "0697_devolucao_sem_troca_sku",
+        "0687_pedidos_manutencao",
     )
     m562.SCHEMA = m698.SCHEMA = r
     tabelas = ("companies", "store_info", "financeiro_consorcio")
