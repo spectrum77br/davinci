@@ -21,11 +21,23 @@ mostrando nas duas". A Logística segue como está; o Pedidos 2 só LÊ o que el
        aba Status, o chamado, o pacote de volta), sem o nome nem o e-mail do comprador.
        M-1035 (17/12/2026): e `"suspensao": {"status", "em", "por", "motivo", "pode"}`, a linha
        Suspensão do grupo Envio do painel "Envio do pedido".
+       M-1097 (18/12/2026): e `"chamado_me": {"pode", "motivo"}`, o botão "Abrir chamado no
+       Melhor Envio" do painel (só lê o banco).
   POST /api/pedidos-venda/{numero}/suspender-entrega
        M-1035 (17/12/2026, a tela Logística vai sair do menu): o botão "Suspender entrega"
        (Melhor Envio) do painel, com a regra, a permissão (Logística "editar") e a cerca da equipe
-       da rota antiga da Logística (que fica) → 200 {"numero", "caso"} relido. É a única rota
-       daqui que grava e chama fora (o Melhor Envio).
+       da rota antiga da Logística (que fica) → 200 {"numero", "caso"} relido. Grava e chama
+       fora (o Melhor Envio).
+  GET  /api/pedidos-venda/{numero}/chamado-melhor-envio
+  GET  /api/pedidos-venda/{numero}/chamado-melhor-envio/consulta?tipo=
+  POST /api/pedidos-venda/{numero}/chamado-melhor-envio   (multipart: tipo, descricao,
+       recebedor, files)
+       M-1097 (18/12/2026, a tela Logística vai sair do menu): a janela "Abrir chamado no Melhor
+       Envio" do painel, pelo número do pedido, com a regra de
+       `services/chamados_melhor_envio_abrir` (a mesma das rotas antigas da Logística, que ficam).
+       Os dois GETs leem o Melhor Envio (o envio e os motivos; a consulta do motivo); o POST abre
+       o atendimento lá de verdade e cria o chamado da aba Chamados → 200 {"numero", "chamado",
+       "caso"} relido. Porta: o Pedidos inteiro, a Logística "editar" e a cerca da equipe.
 
   GET  /api/pedidos-venda/logistica/urgentes
        o filtro "Logística" da barra, ao lado de Situação (pedido do dono, 01/12/2026: "tem
@@ -69,9 +81,10 @@ consulta ganha nos urgentes o filtro "Envio" da barra (`_para_a_consulta`) e, na
 dela, o Filtrar do Status na plataforma (services/pedidos_consulta.lista, com os casos daqui:
 `urgentes_guardados`).
 Quem pode: quem vê o Pedidos 2 (`deps.erp.require_erp_pedidos`). SÓ LEITURA, SÓ BANCO: nenhuma
-chamada de fora (menos o Suspender entrega da M-1035). Atualizar status, atualizar localização,
-editar o caso e as ações da regra continuam na Logística. O número é o do pedido no sistema
-(`bling_orders.numero`, só dígitos).
+chamada de fora (menos o Suspender entrega da M-1035 e as três rotas do chamado no Melhor Envio da
+M-1097: os dois GETs só leem lá, o POST abre o atendimento). Atualizar status, atualizar
+localização, editar o caso e as ações da regra continuam na Logística. O número é o do pedido no
+sistema (`bling_orders.numero`, só dígitos).
 """
 
 from __future__ import annotations
@@ -84,7 +97,7 @@ from datetime import UTC, date, datetime, timedelta
 from typing import Annotated, Any
 from zoneinfo import ZoneInfo
 
-from fastapi import APIRouter, Depends, HTTPException, Path, Query
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Path, Query, UploadFile
 from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -109,6 +122,7 @@ from app.routers import logistica as tela
 from app.schemas.logistica import LogisticaOut
 from app.services import (
     acesso_colunas,
+    chamados_melhor_envio_abrir,
     envio_modo,
     erp_acesso,
     flex_config,
@@ -267,10 +281,42 @@ def suspensao_out(out: LogisticaOut, *, pode: bool = False) -> dict[str, Any]:
     }
 
 
-def caso_out(out: LogisticaOut, *, pode_suspender: bool = False) -> dict[str, Any]:
-    """O que o painel mostra. Nada do comprador (nome, e-mail, mensagens) sai daqui."""
+def chamado_me_out(
+    chamado: dict[str, Any] | None, problema: str | None, *, edita: bool
+) -> dict[str, Any]:
+    """M-1097 (18/12/2026): o botão "Abrir chamado no Melhor Envio" do painel "Envio do pedido".
+    `pode` = a linha serve ao Melhor Envio (`chamados_melhor_envio_abrir.problema_da_linha` é
+    None: Amazon Envio próprio com o rastreio dos Correios), o pedido não tem chamado nenhum (de
+    qualquer origem, nem só o protocolo: o bloco "chamado", como a coluna Chamado da Logística) e
+    quem lê tem a Logística "editar". `motivo` = a frase do `problema_da_linha` quando ela barra e
+    não há chamado; senão None. Só lê o banco: o Melhor Envio só é chamado quando a janela abre."""
+    sem_chamado = chamado is None
+    return {
+        "pode": bool(problema is None and sem_chamado and edita),
+        "motivo": problema if problema and sem_chamado else None,
+    }
+
+
+def caso_out(
+    out: LogisticaOut,
+    *,
+    pode_suspender: bool = False,
+    problema_me: str | None = None,
+    edita_me: bool = False,
+) -> dict[str, Any]:
+    """O que o painel mostra. Nada do comprador (nome, e-mail, mensagens) sai daqui.
+    M-1097: `problema_me` e `edita_me` dão o bloco "chamado_me" (`chamado_me_out`)."""
     aba = out.chamado_aba
     protocolo = (out.chamado or "").strip() or ((aba.chamado or "").strip() if aba else "")
+    chamado = (
+        {
+            "protocolo": protocolo or None,
+            "resolvido": bool(aba.resolvido) if aba else None,
+            "origem": aba.origem if aba else None,
+        }
+        if protocolo or aba
+        else None
+    )
     volta = None
     if out.volta_rastreio or out.volta_localizacao:
         volta = {
@@ -307,16 +353,9 @@ def caso_out(out: LogisticaOut, *, pode_suspender: bool = False) -> dict[str, An
             # Fim da cadeia de status (nada a fazer): sem regra casada, não é "combinação nova".
             "resolvido": bool(out.acao_resolvido),
         },
-        "chamado": (
-            {
-                "protocolo": protocolo or None,
-                "resolvido": bool(aba.resolvido) if aba else None,
-                "origem": aba.origem if aba else None,
-            }
-            if protocolo or aba
-            else None
-        ),
+        "chamado": chamado,
         "suspensao": suspensao_out(out, pode=pode_suspender),
+        "chamado_me": chamado_me_out(chamado, problema_me, edita=edita_me),
     }
 
 
@@ -783,8 +822,14 @@ async def _painel(session: AsyncSession, caso: Logistica, user: User) -> dict[st
         chamado_aba=(await tela._chamados_aba_map(session, {numero})).get(numero),
         volta=(await tela._voltas_map(session, {numero})).get(numero),
     )
-    pode = logistica_robo.pode_suspender(caso) is None and _logistica_edita(user)
-    return caso_out(out, pode_suspender=pode)
+    edita = _logistica_edita(user)
+    pode = logistica_robo.pode_suspender(caso) is None and edita
+    return caso_out(
+        out,
+        pode_suspender=pode,
+        problema_me=chamados_melhor_envio_abrir.problema_da_linha(caso),
+        edita_me=edita,
+    )
 
 
 @router.get("/{numero}/logistica")
@@ -829,3 +874,106 @@ async def suspender_entrega(
             await session.commit()
             await session.refresh(caso)
     return {"numero": numero, "caso": await _painel(session, caso, user)}
+
+
+# ---- Abrir chamado no Melhor Envio (M-1097, 18/12/2026) ----
+# A tela Logística vai sair do menu: a janela "Abrir chamado no Melhor Envio" dela (Amazon Envio
+# próprio, Correios) passa a abrir também no painel "Envio do pedido" da Pedidos. A regra mora em
+# services/chamados_melhor_envio_abrir (a mesma das rotas antigas da Logística, que ficam); aqui
+# só a porta, pelo número do pedido: o Pedidos inteiro (`require_erp_pedidos`), a Logística
+# "editar" e a cerca da equipe do Suspender entrega (o caso de outra equipe é 404).
+EditaLogistica = Annotated[User, Depends(require_permission("logistica", "edit"))]
+_DO_PEDIDOS = [Depends(require_erp_pedidos)]
+
+
+async def _caso_do_chamado_me(session: AsyncSession, user: User, numero: str) -> Logistica:
+    """O caso do pedido (o mais novo, `_casos`), na cerca da equipe de quem pede."""
+    caso = (await _casos(session, [numero])).get(numero)
+    if caso is None:
+        raise HTTPException(404, detail={"code": "logistica_not_found"})
+    clausula = tela._team_scope_clause(await resolve_team_scope(session, user))
+    if clausula is not None:
+        linha = await session.execute(select(Logistica.id).where(Logistica.id == caso.id, clausula))
+        if linha.first() is None:
+            raise HTTPException(404, detail={"code": "logistica_not_found"})
+    return caso
+
+
+@router.get("/{numero}/chamado-melhor-envio", dependencies=_DO_PEDIDOS)
+async def chamado_melhor_envio_preparar(
+    numero: Numero, session: Sessao, user: EditaLogistica
+) -> dict[str, Any]:
+    """A janela: o envio no Melhor Envio e os motivos do site dele (`preparar`, que lê lá) e o
+    pedido (conta, nº da plataforma, rastreio, localização, entrega e produtos), sem o
+    comprador."""
+    caso = await _caso_do_chamado_me(session, user, numero)
+    try:
+        dados = await chamados_melhor_envio_abrir.preparar(session, caso)
+    except chamados_melhor_envio_abrir.AberturaRecusadaError as e:
+        raise tela._recusa_me(e) from e
+    produtos = await tela._produtos_for(session, caso)
+    return {
+        **dados,
+        "pedido": {
+            "conta": caso.conta,
+            "pedido_marketplace": (caso.pedido_marketplace or "").strip() or None,
+            "rastreio": (caso.rastreio or "").strip() or None,
+            "localizacao": (caso.localizacao or "").strip() or None,
+            "entregue_em": _hora(caso.entregue_em),
+            "produtos": [p.model_dump() for p in produtos],
+        },
+    }
+
+
+@router.get("/{numero}/chamado-melhor-envio/consulta", dependencies=_DO_PEDIDOS)
+async def chamado_melhor_envio_consulta(
+    numero: Numero,
+    session: Sessao,
+    user: EditaLogistica,
+    tipo: Annotated[str, Query(pattern=r"^[a-z_]{1,48}$")],
+) -> dict[str, Any]:
+    """O que o Melhor Envio diz do envio nesse motivo (prazo, 48 h, se libera): só leitura."""
+    caso = await _caso_do_chamado_me(session, user, numero)
+    try:
+        return await chamados_melhor_envio_abrir.consultar(session, caso, tipo)
+    except chamados_melhor_envio_abrir.AberturaRecusadaError as e:
+        raise tela._recusa_me(e) from e
+
+
+@router.post("/{numero}/chamado-melhor-envio", dependencies=_DO_PEDIDOS)
+async def chamado_melhor_envio_abrir(
+    numero: Numero,
+    session: Sessao,
+    user: EditaLogistica,
+    tipo: Annotated[str, Form(pattern=r"^[a-z_]{1,48}$")],
+    descricao: Annotated[str, Form()] = "",
+    recebedor: Annotated[str, Form()] = "",
+    files: Annotated[list[UploadFile], File()] = [],  # noqa: B006 — FastAPI lê o default por request
+) -> dict[str, Any]:
+    """Abre o atendimento no Melhor Envio de verdade e cria o chamado da aba Chamados (origem
+    `melhor_envio`, ligado ao pedido; o histórico diz "pela Pedidos"). Recusado, nada fica.
+    Devolve o nº do atendimento e o painel relido."""
+    caso = await _caso_do_chamado_me(session, user, numero)
+    anexos: list[tuple[str, bytes, str]] = []
+    for f in files or []:
+        raw = await f.read()
+        nome = (f.filename or "").strip() or "arquivo"
+        anexos.append((nome, raw, (f.content_type or "").lower()))
+    try:
+        ch = await chamados_melhor_envio_abrir.abrir(
+            session,
+            caso,
+            slug=tipo,
+            descricao=descricao,
+            recebedor=recebedor,
+            anexos=anexos,
+            por=nome_do_usuario(user),
+            origem="Pedidos",
+        )
+    except chamados_melhor_envio_abrir.AberturaRecusadaError as e:
+        await session.rollback()
+        raise tela._recusa_me(e) from e
+    protocolo = (ch.chamado or "").strip() or None
+    await session.commit()
+    await session.refresh(caso)
+    return {"numero": numero, "chamado": protocolo, "caso": await _painel(session, caso, user)}

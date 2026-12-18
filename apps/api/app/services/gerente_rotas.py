@@ -1991,6 +1991,11 @@ CUIDADOS: dict[str, tuple[str, str]] = {
         "financeiro",
         "Cria a conta a pagar do reembolso; confira valor e quem recebe.",
     ),
+    # M-1097 (18/12/2026): o "Abrir chamado no Melhor Envio" do painel da Pedidos, pelo número.
+    "POST /api/pedidos-venda/{numero}/chamado-melhor-envio": (
+        "fora",
+        "Abre um atendimento real no Melhor Envio; confira o motivo e se já não existe um aberto.",
+    ),
     "POST /api/pedidos-venda/{numero}/devolucao": (
         "estoque",
         "Devolve peças ao estoque e muda a situação do pedido, e só pode ser feito uma vez; confira as peças na prévia.",

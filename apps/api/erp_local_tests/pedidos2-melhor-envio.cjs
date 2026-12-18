@@ -68,6 +68,18 @@ const PEDIDOS=[
  {numero:'312400',pedido_marketplace:'702-1752389-4434656',data:'2026-12-11T09:00:00-03:00',cliente:'Beltrano Silva',conta:'kia',plataforma:'Amazon',situacao:'Em aberto',total:'89.90'},
 ];
 const PROPRIO={modo:'proprio',nome:'Envio próprio',detalhe:null,fonte:'cadastro'};
+// M-1098: o que o DaVinci devolve na janela do chamado (services/chamados_melhor_envio_abrir: os motivos na ordem do
+// Melhor Envio, com o jeito de cada um, e o resumo da consulta de cada motivo).
+const PCM_SITE='https://melhorenvio.com.br/painel/meus-envios#atendimentos';
+const PCM_MOTIVOS=[{slug:'address_change',nome:'Alteração de endereço',como:'site'},{slug:'delayed_shipping',nome:'Atraso na entrega',como:'atraso'},{slug:'delivery_receipt',nome:'Comprovante de entrega',como:'comprovante'},
+ {slug:'confrontation',nome:'Entrega não reconhecida',como:'acareacao'},{slug:'loss_theft_robbery',nome:'Extravio, Furto ou Roubo',como:'descricao'},{slug:'damage',nome:'Produto avariado',como:'site'}];
+const PCM_CONSULTAS={
+ confrontation:{situacao:'confrontation_opening_allowed',liberado:true,titulo:'Entrega confirmada, mas não recebida',texto:'Seu envio consta como entregue, mas o destinatário não recebeu?',info:null,
+  detalhes:[{chave:'shipping_company',titulo:'Transportadora',valor:'Correios'},{chave:'remaining_deadline',titulo:'Prazo restante para solicitar',valor:'25 dias'}],aceita_anexos:true},
+ delayed_shipping:{situacao:'shipping_not_delayed',liberado:false,titulo:'O envio ainda está no prazo',texto:'A transportadora ainda está dentro do prazo de entrega.',info:null,
+  detalhes:[{chave:'deadline',titulo:'Prazo de entrega',valor:'20/12/2026'}],aceita_anexos:false},
+ delivery_receipt:{situacao:'delivery_receipt_allowed',liberado:true,titulo:null,texto:null,info:null,detalhes:[],aceita_anexos:false},
+};
 
 async function setup(opts={}){
  const me=opts.me||ADMIN;
@@ -80,6 +92,16 @@ async function setup(opts={}){
  // O saldo da conta do Melhor Envio (GET …/saldo) e o que o Imprimir fez com a situação do pedido (`pessoal`).
  r.saldo=opts.saldo===undefined?'408.78':opts.saldo;r.pessoal=opts.pessoal===undefined?null:opts.pessoal;
  r.suspensaoVira={status:'solicitada',em:'17/12/2026 10:00',por:'adm',motivo:null};
+ // M-1098: o chamado no Melhor Envio pelo número do pedido (só os testes da M-1098 chamam estas rotas).
+ r.pcm={falha:{},consultas:plain(PCM_CONSULTAS),protocolo:'2140001'};
+ const pcmDuble=(n,acao,u)=>{
+  const falha=r.pcm.falha[acao];if(falha){delete r.pcm.falha[acao];return resposta(falha[0],{detail:falha[1]});}
+  const c=f.casos[n];if(!c)return resposta(404,{detail:{code:'logistica_not_found'}});
+  if(acao==='preparar')return resposta(200,{envio:{id:'a3353e9f',rastreio:c.rastreio,status:'delivered',protocolo:'ORD-202612001'},motivos:plain(PCM_MOTIVOS),url_site:PCM_SITE,pedido:{conta:c.conta,pedido_marketplace:'701-0952121-6741844',rastreio:c.rastreio,localizacao:c.localizacao,entregue_em:c.entregue_em,produtos:[{sku:'MALA-P',nome:'Mala de bordo',quantidade:1}]}});
+  if(acao==='consulta')return resposta(200,r.pcm.consultas[u.searchParams.get('tipo')]||{situacao:null,liberado:true,titulo:null,texto:null,info:null,detalhes:[],aceita_anexos:false});
+  c.chamado={protocolo:r.pcm.protocolo,resolvido:false,origem:'melhor_envio'};c.chamado_me={pode:false,motivo:null};
+  return resposta(200,{numero:n,chamado:r.pcm.protocolo,caso:plain(c)});
+ };
  const cab=()=>({ambiente:r.ambiente,token:r.token,etapas:ETAPAS,pode:podeDe(me)});
  const envioOut=e=>e?{...plain(e),status_nome:NOMES[e.status],acoes:acoesDe(e),valor_a_pagar:e.me_preco||e.frete_cotado||null}:null;
  const detalhe=n=>{const p=PEDIDOS.find(x=>x.numero===n)||{numero:n,pedido_marketplace:'MK-'+n,conta:'kia',plataforma:'Amazon',situacao:'Em aberto'};
@@ -103,6 +125,10 @@ async function setup(opts={}){
    c.suspensao={...r.suspensaoVira,pode:r.suspensaoVira.status==='falhou'};
    return resposta(200,{numero:sus[1],caso:plain(c)});
   }
+  // M-1098: a janela "Abrir chamado no Melhor Envio" (routers/pedido_logistica.py, …/chamado-melhor-envio): os motivos,
+  // a consulta e a abertura, como o DaVinci responde; `r.pcm.falha[preparar|consulta|abrir]` = [status, detail].
+  const pcm=p.match(/^\/api\/pedidos-venda\/(\d+)\/chamado-melhor-envio(\/consulta)?$/);
+  if(pcm)return pcmDuble(pcm[1],pcm[2]?'consulta':method==='POST'?'abrir':'preparar',u);
   if(!p.startsWith(ROTA))return null;
   if(p===ROTA)return resposta(500,{detail:'a tela não usa mais a lista'});
   if(r.fora)return resposta(r.fora,{detail:{code:'melhor_envio_sem_acesso',message:'Sem a permissão Envios Melhor Envio no DaVinci.'}});
@@ -160,7 +186,13 @@ async function setup(opts={}){
  w.crypto.randomUUID=randomUUID;w.HTMLElement.prototype.scrollIntoView=()=>{};w.scrollTo=()=>{};
  const abertas=[];w.open=(url)=>{abertas.push(url);return null;};
  const st=d.createElement('style');st.textContent=realCss;d.head.append(st);
- w.fetch=(url,options)=>f.handle(url,options);
+ // M-1098: o POST do chamado vai em multipart (FormData) e o dublê lê JSON: os campos chegam como {campo: [valores]} (o
+ // arquivo como {name, type, size}); os cabeçalhos ficam os que a tela mandou.
+ w.fetch=(url,options)=>{
+  if(!(options?.body instanceof w.FormData))return f.handle(url,options);
+  const campos={};for(const [k,v] of options.body.entries())(campos[k]??=[]).push(typeof v==='string'?v:{name:v.name,type:v.type,size:v.size});
+  return f.handle(url,{...options,body:JSON.stringify(campos)});
+ };
  if(opts.guardado)w.localStorage.setItem(...opts.guardado);
  if(opts.historico)w.history.replaceState(opts.historico,'');
  w.eval(code+';window.__pme={barrados:()=>erpBarrados,subaba:()=>pvSubaba,porSubaba:v=>{pvSubaba=v;pvRender();},abrirSubaba:v=>{pvAbrirSubaba(v);},pessoa:()=>erpPessoa,painel:()=>pvPainel,envio:()=>pmeAtual(),pendente:()=>pmePendente(),mexido:()=>pmeMexido(pmeAtual()),redesenhar:()=>{pvPainelDesenhar();},abrirPainel:(t,c)=>{pvPainelAbrir(t,c);},fecharPainel:()=>{pvPainelFechar();},pedido:(numero,venda,pedido)=>{const m=pmeNovo(numero,venda);if(pedido!==undefined)m.dados={pedido};return {texto:pmePedido(m),html:pmePedidoHtml(m),url:pmeUrl(m,"cotar")};}};');
@@ -918,4 +950,243 @@ test('M-1053: the windows say the pedido by the platform number with the symbol 
  assert.deepEqual(r,{texto:'313800',html:'313800'});
  // O que a tela guarda e pede continua pelo nº de hoje.
  assert.equal(e.w.__pme.pedido('312500',{channel:'amazon',number:'701-0952121-6741844'}).url,`${ROTA}/312500/cotar`);
+});
+
+// ─── M-1098 (18/12/2026): Abrir chamado no Melhor Envio no painel "Envio do pedido" ─────────────────────────────────────
+// O caso com o bloco novo do DaVinci (M-1097: `chamado_me`); o CASO_KIA de cima fica como o servidor de antes (sem ele).
+const CASO_PCM={...CASO_KIA,localizacao:'Objeto entregue ao destinatário',entregue_em:'16/12/2026 12:00',suspensao:{status:null,em:null,por:null,motivo:null,pode:false},chamado:null,chamado_me:{pode:true,motivo:null}};
+const PCM_ROTA='/api/pedidos-venda/312500/chamado-melhor-envio';
+const PCM_RODAPE_TEXTO='Abre o atendimento no Melhor Envio e o chamado na aba Chamados. Só Amazon Envio próprio, Correios.';
+const PCM_TEXTO='Bom dia, o cliente entrou em contato e informa que não recebeu o produto. Pedimos a acareação da entrega junto aos Correios.';
+const pcmTexto=el=>(el?.textContent||'').replace(/\u00a0/g,' ');
+// Os dois lugares do botão no painel: a linha Chamado do grupo Envio e o grupo Chamado.
+const pcmLugares=e=>{
+ const l=e.d.querySelector('#pv-painel [data-pv-chamado-me]'),g=e.d.querySelector('#pv-painel [data-pcm-grupo]');
+ return {linha:l?{grupo:pcmTexto(l.closest('.pv-grupo').querySelector('.pv-grupo-titulo')),rotulo:pcmTexto(l.querySelector('.pv-rotulo')),valor:pcmTexto(l.querySelector('.pv-valor'))}:null,
+  grupo:g?{titulo:pcmTexto(g.querySelector('.pv-grupo-titulo')),rotulo:pcmTexto(g.querySelector('.pv-rotulo')),valor:pcmTexto(g.querySelector('.pv-valor')),rodape:pcmTexto(g.querySelector('.pv-status-rodape'))}:null,
+  botoes:[...e.d.querySelectorAll('#pv-painel [data-pcm-abrir]')].map(b=>b.textContent)};
+};
+// O grupo Chamado que já tem chamado (o de sempre): rótulo → valor.
+const pcmGrupoChamado=e=>{const s=[...e.d.querySelectorAll('#pv-painel .pv-grupo')].find(x=>pcmTexto(x.querySelector('.pv-grupo-titulo'))==='Chamado');
+ return s?Object.fromEntries([...s.querySelectorAll('.pv-campo')].map(c=>[pcmTexto(c.querySelector('.pv-rotulo')),pcmTexto(c.querySelector('.pv-valor'))])):null;};
+const pcmJanela=e=>e.d.getElementById('pcm-janela');
+const pcmNa=(e,sel)=>pcmJanela(e)?.querySelector(sel)||null;
+const pcmErro=e=>{const x=pcmNa(e,'.p2-dialog-error');return x&&!x.hidden?x.textContent:'';};
+const pcmFaltaTexto=e=>{const x=pcmNa(e,'[data-pcm-falta]');return x&&!x.hidden?x.textContent:'';};
+const pcmBotoes=e=>[...pcmJanela(e).querySelectorAll('.form-footer button')].filter(b=>!b.hidden).map(b=>`${b.textContent}${b.disabled?' (desligado)':''}`);
+const pcmMotivo=async(e,slug)=>{const s=pcmNa(e,'[data-pcm-motivo]');assert.ok(s,'o seletor do motivo');s.value=slug;s.dispatchEvent(new e.w.Event('change',{bubbles:true}));await settle(30);};
+const pcmDigitar=async(e,sel,valor)=>{const el=pcmNa(e,sel);assert.ok(el,sel);el.focus();el.value=valor;el.dispatchEvent(new e.w.Event('input',{bubbles:true}));await settle();return el;};
+const pcmAnexar=async(e,arquivos)=>{const input=pcmNa(e,'[data-pcm-arquivos]');assert.ok(input,'o Anexar arquivo');Object.defineProperty(input,'files',{value:arquivos,configurable:true});input.dispatchEvent(new e.w.Event('change',{bubbles:true}));await settle();};
+const pcmAbrirPainel=async(opts={},caso=CASO_PCM)=>{const e=await setup(opts);e.f.casos['312500']=plain(caso);await e.entrar();await e.abrir('312500');return e;};
+
+test('M-1098: the Envio panel has "Abrir chamado no Melhor Envio" in two places only with the pode of the DaVinci — the line Chamado of the group Envio (after Suspensão, outside it) and the group Chamado with "Protocolo —" and the footer; never in the Status panel nor in the consulta; with a chamado, no button and the Origem "Melhor Envio" in both panels',async()=>{
+ const e=await pcmAbrirPainel(),{d}=e;
+ assert.deepEqual(pcmLugares(e),{linha:{grupo:'Envio',rotulo:'Chamado',valor:'—Abrir chamado no Melhor Envio'},grupo:{titulo:'Chamado',rotulo:'Protocolo',valor:'—Abrir chamado no Melhor Envio',rodape:PCM_RODAPE_TEXTO},botoes:['Abrir chamado no Melhor Envio','Abrir chamado no Melhor Envio']});
+ // A linha logo depois da Suspensão, em bloco próprio (fora do da Suspensão).
+ const rotulos=[...d.querySelector('#pv-painel [data-pv-chamado-me]').closest('.pv-grupo').querySelectorAll('.pv-rotulo')].map(x=>x.textContent);
+ assert.equal(rotulos[rotulos.indexOf('Suspensão')+1],'Chamado');
+ assert.equal(d.querySelector('#pv-painel [data-pv-suspensao] [data-pcm-abrir]'),null);
+ // O grupo Chamado é o último do painel, depois da Situação.
+ const grupos=[...d.querySelectorAll('#pv-painel .pv-grupo-titulo')].map(h=>h.textContent);
+ assert.equal(grupos[grupos.indexOf('Situação')+1],'Chamado');
+ // O botão do painel (pv-botao), sem o vermelho do Suspender, embaixo do "—".
+ for(const b of d.querySelectorAll('#pv-painel [data-pcm-abrir]')){assert.match(b.className,/\bpv-botao\b/);assert.equal(e.w.getComputedStyle(b).color,'rgb(15, 23, 41)');assert.equal(e.w.getComputedStyle(b).display,'flex');}
+ assert.doesNotMatch(pcmTexto(e.painel()),/Bling/);
+ // Sem o "pode" (sem o rastreio dos Correios, outro canal, sem a Logística "editar"): nada; o grupo Chamado não aparece.
+ const sem=async caso=>{e.f.casos['312500']=plain(caso);d.querySelector('[data-pv-painel-fechar]').click();await settle();await e.abrir('312500');return pcmLugares(e);};
+ assert.deepEqual(await sem({...CASO_PCM,chamado_me:{pode:false,motivo:'O pedido ainda não tem o rastreio dos Correios.'}}),{linha:null,grupo:null,botoes:[]});
+ assert.equal(pcmGrupoChamado(e),null);
+ // O servidor de antes (sem o bloco): como hoje.
+ const antes=plain(CASO_PCM);delete antes.chamado_me;assert.deepEqual(await sem(antes),{linha:null,grupo:null,botoes:[]});
+ // Com chamado (de qualquer origem), sem botão mesmo que o bloco dissesse que pode; a Origem do Melhor Envio com o nome dele.
+ assert.deepEqual(await sem({...CASO_PCM,chamado:{protocolo:'2140001',resolvido:false,origem:'melhor_envio'}}),{linha:null,grupo:null,botoes:[]});
+ assert.deepEqual(pcmGrupoChamado(e),{Protocolo:'2140001',Estado:'Aberto',Origem:'Melhor Envio'});
+ // O painel Status: a mesma Origem e nunca o botão.
+ d.querySelector('[data-pv-painel-fechar]').click();await settle();
+ e.w.__pme.abrirPainel('status','amazon|loja-kia|701-0952121-6741844');await settle(30);
+ assert.equal(e.painel().dataset.tipo,'status');assert.deepEqual(pcmGrupoChamado(e),{Protocolo:'2140001',Estado:'Aberto',Origem:'Melhor Envio'});
+ e.f.casos['312500']=plain(CASO_PCM);d.querySelector('[data-pv-painel-fechar]').click();await settle();
+ e.w.__pme.abrirPainel('status','amazon|loja-kia|701-0952121-6741844');await settle(30);
+ assert.equal(e.painel().dataset.tipo,'status');assert.deepEqual(pcmLugares(e),{linha:null,grupo:null,botoes:[]});
+ // Outra origem fica como vem.
+ e.f.casos['312500']={...CASO_PCM,chamado:{protocolo:null,resolvido:false,origem:'devolucao'}};d.querySelector('[data-pv-painel-fechar]').click();await settle();await e.abrir('312500');
+ assert.equal(pcmGrupoChamado(e).Origem,'devolucao');
+ // A consulta (quem tem só o Pedidos dos grupos, mesmo com o Melhor Envio) não lê o Status: nenhum botão, nenhuma rota.
+ const v=await pcmAbrirPainel({me:ME_EDITA});
+ assert.deepEqual(pcmLugares(v),{linha:null,grupo:null,botoes:[]});assert.equal(v.calls(PCM_ROTA).length,0);
+ for(const x of [e,v])assert.deepEqual([...x.w.__pme.barrados()],[]);
+ assert.equal(e.calls(PCM_ROTA).length,0,'abrir o painel não chama o Melhor Envio');
+});
+
+test('M-1098: the window, from a to g — the gray box of the pedido without the products, "Buscando o envio…", the motivos in the order of the server, the consulta in blue or yellow with label and value without colon, the fields of each motivo with the limits and the ready text, the gray box of what comes next, what is missing in the foot; Esc closes only the window, never the panel',async()=>{
+ const e=await pcmAbrirPainel(),{d}=e;
+ e.f.hold(PCM_ROTA);
+ d.querySelector('#pv-painel [data-pv-chamado-me] [data-pcm-abrir]').click();await settle(20);
+ const j=pcmJanela(e);assert.ok(j,'a janela abriu');
+ assert.equal(j.querySelector('h2').textContent,'Abrir chamado no Melhor Envio · 701-0952121-6741844');
+ // a) a caixa cinza com o pedido (o caso do painel), sem os produtos.
+ const caixa=pcmNa(e,'[data-pcm-caixa]');
+ assert.deepEqual([...caixa.children].map(pcmTexto),['kia · Amazon Envio próprio · pedido 701-0952121-6741844','Correios AE310579636BR · Objeto entregue ao destinatário','entregue 16/12/2026 12:00']);
+ assert.equal(e.w.getComputedStyle(caixa).backgroundColor,'rgb(249, 250, 251)');
+ // b) buscando: só o Voltar segue.
+ assert.equal(pcmTexto(pcmNa(e,'[data-pcm-buscando]')),'Buscando o envio no Melhor Envio…');
+ assert.deepEqual(pcmBotoes(e),['Voltar','Abrir chamado no Melhor Envio (desligado)']);
+ e.f.release(PCM_ROTA);await settle(30);
+ assert.equal(pcmNa(e,'[data-pcm-buscando]'),null);
+ assert.deepEqual(e.calls(PCM_ROTA).map(c=>[c.method,c.credentials]),[['GET','same-origin']]);
+ assert.doesNotMatch(pcmTexto(j),/Mala de bordo/,'sem os produtos');
+ // c) os motivos na ordem do servidor.
+ const sel=pcmNa(e,'[data-pcm-motivo]');
+ assert.deepEqual([...sel.options].map(o=>[o.textContent,o.disabled]),[['Escolha o motivo',true],...PCM_MOTIVOS.map(m=>[m.nome,false])]);
+ assert.match(pcmTexto(sel.closest('label')),/O que houve com o envio\?Os motivos são os do Melhor Envio/);
+ assert.equal(pcmFaltaTexto(e),'');assert.deepEqual(pcmBotoes(e),['Voltar','Abrir chamado no Melhor Envio (desligado)']);
+ // d) Entrega não reconhecida: consulta o Melhor Envio; liberado = quadro azul.
+ e.f.hold(`${PCM_ROTA}/consulta`);
+ await pcmMotivo(e,'confrontation');
+ assert.equal(pcmTexto(pcmNa(e,'[data-pcm-consultando]')),'Consultando o Melhor Envio…');
+ assert.equal(pcmFaltaTexto(e),'Consultando o Melhor Envio…');assert.deepEqual(pcmBotoes(e),['Voltar','Abrir chamado no Melhor Envio (desligado)']);
+ e.f.release(`${PCM_ROTA}/consulta`);await settle(30);
+ assert.deepEqual(e.calls(`${PCM_ROTA}/consulta`).map(c=>c.search),['?tipo=confrontation']);
+ let q=pcmNa(e,'[data-pcm-consulta]');
+ assert.equal(q.querySelector('strong').textContent,'Entrega confirmada, mas não recebida');assert.equal(q.querySelector('p').textContent,'Seu envio consta como entregue, mas o destinatário não recebeu?');
+ assert.deepEqual([...q.querySelectorAll('.pcm-detalhes > *')].map(x=>`${x.tagName}:${x.textContent}`),['DT:Transportadora','DD:Correios','DT:Prazo restante para solicitar','DD:25 dias']);
+ assert.doesNotMatch(pcmTexto(q),/:/,'rótulo e valor sem dois-pontos');
+ assert.equal(e.w.getComputedStyle(q).color,'rgb(12, 74, 110)');assert.equal(e.w.getComputedStyle(q).backgroundColor,'rgb(240, 249, 255)');
+ // e) os campos da acareação: quem recebeu, a descrição com o texto pronto e os anexos.
+ assert.equal(pcmNa(e,'[data-pcm-recebedor]').value,'Não informado');assert.equal(pcmNa(e,'[data-pcm-recebedor]').maxLength,120);
+ const desc=pcmNa(e,'[data-pcm-descricao]');assert.equal(desc.value,PCM_TEXTO);assert.equal(desc.maxLength,2048);
+ assert.equal(pcmTexto(desc.closest('label').querySelector('span')),'Descrição da ocorrência');
+ assert.equal(pcmNa(e,'[data-pcm-conta]').textContent,`${PCM_TEXTO.length}/2048`);
+ assert.match(pcmTexto(pcmNa(e,'.pcm-anexar')),/^Anexar arquivoopcional — print da conversa com o cliente, foto… \(jpg, png, gif ou pdf, até 3 MB, no máximo 10\)$/);
+ assert.equal(pcmNa(e,'[data-pcm-arquivos]').accept,'image/jpeg,image/png,image/gif,application/pdf');
+ // f) o quadro cinza do depois de abrir.
+ const depois=pcmNa(e,'[data-pcm-depois]');
+ assert.equal(depois.textContent,'O chamado entra na aba Chamados ligado ao pedido 701-0952121-6741844, o painel mostra o protocolo e a IA de Chamado acompanha as respostas do Melhor Envio.');
+ assert.equal(e.w.getComputedStyle(depois).backgroundColor,'rgb(249, 250, 251)');
+ // g) nada falta: o botão liga.
+ assert.equal(pcmFaltaTexto(e),'');assert.deepEqual(pcmBotoes(e),['Voltar','Abrir chamado no Melhor Envio']);
+ // O que falta, digitando (o cursor fica no campo: só o pé muda).
+ let el=await pcmDigitar(e,'[data-pcm-descricao]','curta');
+ assert.equal(pcmFaltaTexto(e),'A descrição precisa ter de 10 a 2048 letras.');assert.equal(pcmNa(e,'[data-pcm-conta]').textContent,'5/2048');
+ assert.equal(d.activeElement,el,'o mesmo campo, com o foco');assert.deepEqual(pcmBotoes(e),['Voltar','Abrir chamado no Melhor Envio (desligado)']);
+ await pcmDigitar(e,'[data-pcm-descricao]','O cliente diz que não recebeu o pacote.');assert.equal(pcmFaltaTexto(e),'');
+ el=await pcmDigitar(e,'[data-pcm-recebedor]','Ana');assert.equal(pcmFaltaTexto(e),'O nome de quem recebeu precisa ter de 6 a 120 letras.');assert.equal(d.activeElement,el);
+ await pcmDigitar(e,'[data-pcm-recebedor]','');assert.equal(pcmFaltaTexto(e),'','sem nome também vale');
+ await pcmDigitar(e,'[data-pcm-recebedor]','Não informado');
+ // Os anexos, com o × de tirar.
+ await pcmAnexar(e,[new e.w.File(['png'],'conversa.png',{type:'image/png'}),new e.w.File(['txt'],'nota.txt',{type:'text/plain'})]);
+ assert.deepEqual([...j.querySelectorAll('[data-pcm-anexos] li')].map(li=>pcmTexto(li)),['conversa.png×','nota.txt×']);
+ assert.equal(pcmFaltaTexto(e),'nota.txt: só jpg, png, gif ou pdf de até 3 MB.');
+ j.querySelectorAll('[data-pcm-tirar]')[1].click();await settle();
+ assert.deepEqual([...j.querySelectorAll('[data-pcm-anexos] li span')].map(s=>s.textContent),['conversa.png']);assert.equal(pcmFaltaTexto(e),'');
+ // Atraso: o Melhor Envio não libera (amarelo) e a frase do atraso; a descrição é opcional; sem quem recebeu nem anexos.
+ await pcmMotivo(e,'delayed_shipping');
+ q=pcmNa(e,'[data-pcm-consulta]');assert.equal(q.querySelector('strong').textContent,'O envio ainda está no prazo');
+ assert.equal(e.w.getComputedStyle(q).color,'rgb(120, 53, 15)');assert.equal(e.w.getComputedStyle(q).backgroundColor,'rgb(255, 251, 235)');
+ assert.equal(pcmFaltaTexto(e),'O Melhor Envio só libera o chamado de atraso depois do prazo.');assert.deepEqual(pcmBotoes(e),['Voltar','Abrir chamado no Melhor Envio (desligado)']);
+ assert.equal(pcmTexto(pcmNa(e,'[data-pcm-descricao]').closest('label').querySelector('span')),'Descrição (opcional)');
+ assert.equal(pcmNa(e,'[data-pcm-recebedor]'),null);assert.equal(pcmNa(e,'[data-pcm-arquivos]'),null);
+ // Comprovante: liberado, sem quadro (o Melhor Envio não disse nada), sem campos.
+ await pcmMotivo(e,'delivery_receipt');
+ assert.equal(pcmNa(e,'[data-pcm-consulta]'),null);assert.equal(pcmNa(e,'[data-pcm-descricao]'),null);
+ assert.match(pcmTexto(pcmNa(e,'[data-pcm-corpo]')),/Pede ao Melhor Envio o comprovante de entrega deste envio \(sem texto\)\./);
+ assert.ok(pcmNa(e,'[data-pcm-depois]'));assert.deepEqual(pcmBotoes(e),['Voltar','Abrir chamado no Melhor Envio']);
+ // Endereço e avaria: só pelo site deles (amarelo, com o link), sem o quadro do depois, sem o que falta e sem consulta.
+ const consultas=e.calls(`${PCM_ROTA}/consulta`).length;
+ for(const slug of ['address_change','damage']){
+  await pcmMotivo(e,slug);
+  const site=pcmNa(e,'[data-pcm-site]');
+  assert.equal(pcmTexto(site),'Esse motivo tem formulário próprio no Melhor Envio (campo a campo). Abrir pelo site do Melhor Envio — depois ele entra sozinho na aba Chamados.');
+  const a=site.querySelector('a');assert.deepEqual([a.textContent,a.href,a.target,a.rel],['Abrir pelo site do Melhor Envio',PCM_SITE,'_blank','noopener']);
+  assert.equal(e.w.getComputedStyle(site).color,'rgb(120, 53, 15)');
+  assert.equal(pcmNa(e,'[data-pcm-depois]'),null);assert.equal(pcmFaltaTexto(e),'');assert.deepEqual(pcmBotoes(e),['Voltar','Abrir chamado no Melhor Envio (desligado)']);
+ }
+ assert.equal(e.calls(`${PCM_ROTA}/consulta`).length,consultas);
+ // Extravio: só a descrição (obrigatória), sem consulta.
+ await pcmMotivo(e,'loss_theft_robbery');await pcmDigitar(e,'[data-pcm-descricao]','');
+ assert.equal(pcmFaltaTexto(e),'A descrição precisa ter de 10 a 2048 letras.');assert.equal(e.calls(`${PCM_ROTA}/consulta`).length,consultas);
+ assert.doesNotMatch(pcmTexto(j),/Bling/);
+ // Esc: fecha a janela; o painel de trás continua aberto.
+ const s=pcmNa(e,'[data-pcm-motivo]');s.focus();
+ const ev=new e.w.KeyboardEvent('keydown',{key:'Escape',bubbles:true,cancelable:true});s.dispatchEvent(ev);await settle();
+ assert.equal(pcmJanela(e),null);assert.ok(ev.defaultPrevented);
+ assert.ok(e.painel(),'o painel fica');assert.equal(e.w.__pme.painel()?.tipo,'envio');
+ // Voltar também fecha, sem pedir nada; a janela abre de novo pelo grupo Chamado.
+ d.querySelector('#pv-painel [data-pcm-grupo] [data-pcm-abrir]').click();await settle(30);
+ assert.ok(pcmJanela(e));pcmNa(e,'.form-footer [data-pcm-fechar]').click();await settle();
+ assert.equal(pcmJanela(e),null);assert.equal(e.calls(PCM_ROTA,'POST').length,0);
+ assert.deepEqual([...e.w.__pme.barrados()],[]);
+});
+
+test('M-1098: errors stay in the open window, in red — the phrase of the DaVinci (detail.mensagem); without it, 401, 404, 403 and the rest; a refusal of the Melhor Envio when opening leaves only Voltar',async()=>{
+ const e=await pcmAbrirPainel(),{d}=e;
+ const abrir=async(falha)=>{if(pcmJanela(e))pcmNa(e,'.form-footer [data-pcm-fechar]').click();e.r.pcm.falha.preparar=falha;d.querySelector('#pv-painel [data-pcm-abrir]').click();await settle(30);};
+ // A recusa do servidor (o pedido já tem atendimento): a frase dele, em vermelho, e só o Voltar.
+ await abrir([409,{code:'chamado_ja_aberto',mensagem:'Este pedido já tem o atendimento 2134149 na aba Chamados.'}]);
+ assert.equal(pcmErro(e),'Este pedido já tem o atendimento 2134149 na aba Chamados.');
+ const erro=pcmNa(e,'.p2-dialog-error');assert.equal(e.w.getComputedStyle(erro).color,'rgb(185, 28, 28)');
+ assert.deepEqual(pcmBotoes(e),['Voltar']);assert.equal(pcmNa(e,'[data-pcm-motivo]'),null);assert.ok(pcmNa(e,'[data-pcm-caixa]'));
+ // Sem a frase: as da Pedidos.
+ for(const [falha,frase] of [[[401,{code:'not_authenticated'}],'Sua sessão terminou. Entre de novo no DaVinci.'],[[404,{code:'logistica_not_found'}],'A Logística não acompanha este pedido.'],
+  [[403,{code:'forbidden'}],'Sem permissão para abrir o chamado.'],[[502,{code:'melhor_envio_500'}],'Não foi possível agora. Tente de novo.'],[[500,'erro'],'Não foi possível agora. Tente de novo.']]){
+  await abrir(falha);assert.equal(pcmErro(e),frase,JSON.stringify(falha));assert.deepEqual(pcmBotoes(e),['Voltar']);
+ }
+ // A consulta que falha: a frase, e o formulário fica.
+ await abrir(null);
+ e.r.pcm.falha.consulta=[502,{code:'melhor_envio_500',mensagem:'O Melhor Envio não respondeu à consulta (HTTP 500).'}];
+ await pcmMotivo(e,'confrontation');
+ assert.equal(pcmErro(e),'O Melhor Envio não respondeu à consulta (HTTP 500).');assert.ok(pcmNa(e,'[data-pcm-motivo]'));
+ assert.deepEqual(pcmBotoes(e),['Voltar','Abrir chamado no Melhor Envio (desligado)']);
+ // Outro motivo limpa o erro; a consulta de novo, certa.
+ await pcmMotivo(e,'loss_theft_robbery');assert.equal(pcmErro(e),'');
+ await pcmMotivo(e,'confrontation');assert.equal(pcmErro(e),'');assert.deepEqual(pcmBotoes(e),['Voltar','Abrir chamado no Melhor Envio']);
+ // O POST recusado: a janela fica aberta, com o erro, e os botões voltam.
+ e.r.pcm.falha.abrir=[502,{code:'melhor_envio_422',mensagem:'O Melhor Envio recusou: description: muito curta'}];
+ pcmNa(e,'[data-pcm-ir]').click();await settle(30);
+ assert.ok(pcmJanela(e));assert.equal(pcmErro(e),'O Melhor Envio recusou: description: muito curta');
+ assert.deepEqual(pcmBotoes(e),['Voltar','Abrir chamado no Melhor Envio']);assert.equal(pcmJanela(e).dataset.busy,'');
+ assert.ok(pcmNa(e,'[data-pcm-descricao]').value,'o que foi digitado fica');
+ e.r.pcm.falha.abrir=[500,{}];pcmNa(e,'[data-pcm-ir]').click();await settle(30);
+ assert.equal(pcmErro(e),'Não foi possível agora. Tente de novo.');
+ e.r.pcm.falha.abrir=[403,{code:'forbidden',resource:'logistica',action:'edit'}];pcmNa(e,'[data-pcm-ir]').click();await settle(30);
+ assert.equal(pcmErro(e),'Sem permissão para abrir o chamado.');
+ assert.equal(e.f.casos['312500'].chamado,null,'nada aberto');
+ assert.doesNotMatch(pcmTexto(pcmJanela(e)),/Bling/);
+ assert.deepEqual([...e.w.__pme.barrados()],[]);
+});
+
+test('M-1098: "Abrir chamado no Melhor Envio" sends the multipart POST (tipo, descricao, recebedor and files, no Content-Type by hand), shows "Abrindo…" with everything off and Esc stopped, closes, rereads the panel (the protocol appears and the buttons go away) and says the protocol in the notice',async()=>{
+ const e=await pcmAbrirPainel(),{d}=e;
+ d.querySelector('#pv-painel [data-pcm-grupo] [data-pcm-abrir]').click();await settle(30);
+ await pcmMotivo(e,'confrontation');
+ await pcmAnexar(e,[new e.w.File(['png-falso'],'conversa.png',{type:'image/png'})]);
+ const lidas=e.calls('/api/pedidos-venda/312500/logistica').length;
+ e.f.hold(PCM_ROTA);
+ pcmNa(e,'[data-pcm-ir]').click();await settle(20);
+ const j=pcmJanela(e);
+ assert.equal(j.dataset.busy,'1');assert.deepEqual(pcmBotoes(e),['Voltar (desligado)','Abrindo… (desligado)']);
+ assert.ok(pcmNa(e,'[data-pcm-motivo]').disabled&&pcmNa(e,'[data-pcm-descricao]').disabled&&pcmNa(e,'[data-pcm-recebedor]').disabled);
+ // Enviando, o Esc não fecha nada (nem a janela, nem o painel).
+ pcmNa(e,'[data-pcm-descricao]').dispatchEvent(new e.w.KeyboardEvent('keydown',{key:'Escape',bubbles:true,cancelable:true}));await settle();
+ assert.ok(pcmJanela(e));assert.ok(e.painel());
+ e.f.release(PCM_ROTA);await settle(40);
+ assert.equal(pcmJanela(e),null);
+ const [post]=e.calls(PCM_ROTA,'POST');
+ assert.deepEqual(post.body,{tipo:['confrontation'],descricao:[PCM_TEXTO],recebedor:['Não informado'],files:[{name:'conversa.png',type:'image/png',size:9}]});
+ assert.equal(post.headers.Accept,'application/json');assert.ok(!Object.keys(post.headers).some(k=>/^content-type$/i.test(k)),'sem Content-Type à mão (o navegador põe o do multipart)');assert.equal(post.credentials,'same-origin');
+ assert.equal(e.calls('/api/pedidos-venda/312500/logistica').length,lidas+1,'relê o painel');
+ assert.equal(e.notice(),'Chamado 2140001 aberto no Melhor Envio. Já está na aba Chamados; a IA de Chamado acompanha as respostas.');
+ assert.deepEqual(pcmLugares(e),{linha:null,grupo:null,botoes:[]});
+ assert.deepEqual(pcmGrupoChamado(e),{Protocolo:'2140001',Estado:'Aberto',Origem:'Melhor Envio'});
+ // O comprovante vai só com o tipo; o extravio, com a descrição (sem quem recebeu nem anexos).
+ for(const [slug,texto,corpo] of [['delivery_receipt',null,{tipo:['delivery_receipt']}],['loss_theft_robbery','Pacote extraviado nos Correios.',{tipo:['loss_theft_robbery'],descricao:['Pacote extraviado nos Correios.']}]]){
+  const x=await pcmAbrirPainel();
+  x.d.querySelector('#pv-painel [data-pcm-abrir]').click();await settle(30);
+  await pcmMotivo(x,slug);if(texto)await pcmDigitar(x,'[data-pcm-descricao]',texto);
+  pcmNa(x,'[data-pcm-ir]').click();await settle(40);
+  assert.deepEqual(x.calls(PCM_ROTA,'POST').map(c=>c.body),[corpo]);assert.equal(pcmJanela(x),null);
+  assert.match(x.notice(),/^Chamado 2140001 aberto no Melhor Envio\./);
+ }
+ assert.doesNotMatch(e.notice(),/Bling/);
+ assert.deepEqual([...e.w.__pme.barrados()],[]);
 });
