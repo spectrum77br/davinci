@@ -255,6 +255,60 @@ async def test_saldo_inicial_pede_a_senha_extra_e_fica_no_historico(
     ), itens
 
 
+@pytest.mark.parametrize(
+    ("digitado", "gravado"),
+    [
+        ("1.500", "1500.00"),  # mil e quinhentos (não 1,50)
+        ("10.000", "10000.00"),
+        ("1.500.000", "1500000.00"),
+        ("-2.000", "-2000.00"),
+        ("1.500,5", "1500.50"),
+        ("1.500,50", "1500.50"),
+        ("1500.50", "1500.50"),
+        ("1500.5", "1500.50"),
+        ("1500", "1500.00"),
+        ("0.50", "0.50"),
+        (1500.5, "1500.50"),
+    ],
+)
+def test_saldo_digitado_do_jeito_brasileiro(digitado, gravado):
+    from decimal import Decimal
+
+    from app.services.bancos import _saldo
+
+    assert _saldo(digitado) == Decimal(gravado)
+
+
+@pytest.mark.parametrize("digitado", ["1.500.50", "1.50.000", "1,5,0", "1.500,505"])
+def test_saldo_com_pontos_tortos_e_recusado(digitado):
+    from fastapi import HTTPException
+
+    from app.services.bancos import _saldo
+
+    with pytest.raises(HTTPException) as e:
+        _saldo(digitado)
+    assert e.value.status_code == 400
+
+
+async def test_saldo_so_com_ponto_de_milhar_grava_mil_e_quinhentos(
+    client, db, make_user, empresas, senha
+):
+    eu = await make_user(role=UserRole.ADMIN)
+    await _liberar(db, eu)
+    _logar(client, eu)
+    banco = await _criar(client, company_id=empresas["atlas"], banco="BB", agencia="1", conta="2")
+    r = await client.patch(f"{BASE}/{banco['id']}", json={"saldo_inicial": "1.500", "senha": senha})
+    assert r.status_code == 200, r.text
+    assert r.json()["saldo_inicial"] == "1500.00"
+    r = await client.post(
+        BASE,
+        json={"nome": "cofre", "tipo": "caixa", "company_id": empresas["atlas"]}
+        | {"saldo_inicial": "10.000", "senha": senha},
+    )
+    assert r.status_code == 201, r.text
+    assert r.json()["saldo_inicial"] == "10000.00"
+
+
 async def test_carteira_da_conciliacao(client, db, admin, empresas):
     dono = admin
     conta = StoreInfo(user_id=dono.id, platform="shopee", account_name="teste")

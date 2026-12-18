@@ -220,15 +220,21 @@ def _opcional(valor: Any) -> str | None:
     return _texto(valor) or None
 
 
+# "1.500", "10.000", "1.500.000": o ponto de milhar do jeito brasileiro, sem centavos.
+_SO_MILHAR = re.compile(r"[-+]?[1-9]\d{0,2}(\.\d{3})+")
+
+
 def _saldo(valor: Any) -> Decimal | None:
-    """O saldo inicial: número (1500.5) ou texto ("1.500,50", "1500.50"); vazio = None."""
+    """O saldo inicial: número (1500.5) ou texto ("1.500,50", "1.500", "1500.50"); vazio = None.
+    Texto com vírgula, ou só com ponto de milhar ("1.500" = mil e quinhentos, não 1,50), é lido do
+    jeito brasileiro; os outros pontos são de centavos ("1500.50")."""
     if valor is None or (isinstance(valor, str) and not valor.strip()):
         return None
     try:
         if isinstance(valor, bool) or not isinstance(valor, (int, float, str)):
             raise InvalidOperation
         texto = str(valor).strip().replace(" ", "")
-        if isinstance(valor, str) and "," in texto:  # 1.500,50
+        if isinstance(valor, str) and ("," in texto or _SO_MILHAR.fullmatch(texto)):
             texto = texto.replace(".", "").replace(",", ".")
         numero = Decimal(texto)
         if not numero.is_finite() or numero.quantize(Decimal("0.01")) != numero:

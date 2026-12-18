@@ -213,9 +213,12 @@ function aoSair(row: Conta, campo: Campo, e: Event) {
   const nome = campoDe(row, campo)
   void gravar(row.id, { [nome]: valor }, { [nome]: valor } as Partial<Conta>)
 }
-// "1.500,50" → "1500.50" (só para a célula mostrar até o servidor responder).
+// "1.500,50" → "1500.50" e "1.500" → "1500" (só para a célula mostrar até o servidor responder;
+// a mesma leitura do servidor: com vírgula ou só com ponto de milhar, do jeito brasileiro).
+const SO_MILHAR = /^[-+]?[1-9]\d{0,2}(\.\d{3})+$/
 function valorSaldo(texto: string): string {
-  return texto.includes(',') ? texto.replace(/\./g, '').replace(',', '.') : texto
+  const t = texto.replace(/\s/g, '')
+  return t.includes(',') || SO_MILHAR.test(t) ? t.replace(/\./g, '').replace(',', '.') : t
 }
 
 // ── A senha extra do Saldo inicial ────────────────────────────────────

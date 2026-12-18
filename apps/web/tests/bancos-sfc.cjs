@@ -383,9 +383,25 @@ const TITULOS = ['', 'Nome', 'Tipo', 'Empresa', 'Banco / plataforma', 'Agência'
     p.confirmarSenha()
     await t.assentar()
     assert.deepEqual(gravacoes(), [['PATCH', '/api/bancos/b1', { saldo_inicial: '2.000,00', senha: 's' }]])
+    const celulaDe = (h, id, c) => tabela(h).split(`data-linha="${id}"`)[1].split('</tr>')[0].split(`data-celula="${c}"`)[1].split('</td>')[0]
+    // Só com ponto de milhar (revisão da M-1067): "1.500" é mil e quinhentos, não 1,50. Até o
+    // servidor responder, a célula já mostra 1.500,00; vai o texto digitado (o servidor lê igual).
+    for (const [digitado, naCelula] of [['1.500', '1.500,00'], ['10.000', '10.000,00'], ['1.500.000', '1.500.000,00'], ['1500.50', '1.500,50'], ['1.500,5', '1.500,50']]) {
+      let soltar
+      servidor.antes = (m) => (m === 'PATCH' ? new Promise((r) => { soltar = r }) : null)
+      chamadas.length = 0
+      t.sairDe('b1', 'saldo_inicial', t.entrar('b1', 'saldo_inicial'), digitado)
+      p.senhaDigitada = 's'
+      p.confirmarSenha()
+      assert.equal(texto(`<td ${celulaDe(await t.html(), 'b1', 'saldo_inicial')}`), naCelula, digitado)
+      assert.deepEqual(gravacoes(), [['PATCH', '/api/bancos/b1', { saldo_inicial: digitado, senha: 's' }]])
+      servidor.antes = null
+      soltar()
+      await t.assentar()
+    }
     // A carteira lida pela Conciliação não tem saldo inicial digitado: a célula não abre campo.
     const h = await t.html()
-    const celula = (id, c) => tabela(h).split(`data-linha="${id}"`)[1].split('</tr>')[0].split(`data-celula="${c}"`)[1].split('</td>')[0]
+    const celula = (id, c) => celulaDe(h, id, c)
     assert.doesNotMatch(celula('c1', 'saldo_inicial'), /<input/)
     assert.match(celula('b1', 'saldo_inicial'), /<input/)
     assert.doesNotMatch(celula('c1', 'saca_para'), /<input/, 'Saca para: só leitura')
