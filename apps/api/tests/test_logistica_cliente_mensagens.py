@@ -221,7 +221,9 @@ async def test_enviar_teste_vai_para_meu_email_nunca_para_o_cliente(db: AsyncSes
     res2 = await msgs.enviar_teste(
         db, "problema_correios", email="eu@empresa.com.br", sender=sender
     )
-    assert res2["pedido"] == "000000" and "Objeto extraviado" in res2["corpo"]
+    # M-1075: o pedido pelo nº da plataforma (o exemplo tem os dois números)
+    assert res2["pedido"] == "701-0000000-0000000" and "Objeto extraviado" in res2["corpo"]
+    assert res2["corpo"].endswith("Pedido usado: 701-0000000-0000000.")
     # Endereço de retransmissão da Amazon é recusado (seria mensagem real).
     with pytest.raises(msgs.TemplateInvalidoError) as e:
         await msgs.enviar_teste(
@@ -580,6 +582,48 @@ async def test_enviar_agora_recusa_o_que_nao_e_mensagem_ao_comprador(
         await msgs.enviar_agora(db, pedido_bling="296762", evento="xpto", sender=sender)
     assert e.value.code == "evento_desconhecido"
     assert sender.enviados == []
+
+
+@pytest.mark.asyncio
+async def test_acha_pelo_nr_da_amazon_e_devolve_esse_nr_m1075(
+    db: AsyncSession, ligado, monkeypatch
+):
+    """M-1075 (Prévia 185): a janela e o ⟳ pedem o nº do pedido na plataforma; o servidor acha
+    pelos dois números e devolve o da Amazon."""
+    _patch_eventos(monkeypatch, {})
+    db.add(_linha())
+    await db.commit()
+    sender = FakeSender()
+    for numero in ("701-3967231-6921832", "296762"):
+        res = await msgs.enviar_teste(
+            db, "entregue", email="eu@empresa.com.br", pedido_bling=numero, sender=sender
+        )
+        assert res["pedido"] == "701-3967231-6921832"
+        assert res["corpo"].endswith("Pedido usado: 701-3967231-6921832.")
+        res = await msgs.enviar_agora(db, pedido_bling=numero, evento="rastreio", sender=sender)
+        assert res["pedido"] == "701-3967231-6921832"
+    # vazio não casa caso nenhum (com o OR, "" poderia casar um nº vazio)
+    for vazio in ("", "   "):
+        with pytest.raises(msgs.TemplateInvalidoError) as e:
+            await msgs.enviar_agora(db, pedido_bling=vazio, evento="rastreio", sender=sender)
+        assert e.value.code == "pedido_nao_encontrado"
+
+
+@pytest.mark.asyncio
+async def test_pedido_bling_fora_da_lista_mas_modelo_salvo_continua_m1075(db: AsyncSession):
+    """M-1075: {pedido_bling} sai da lista "Campos que o texto pode usar"; o modelo já salvo com
+    ele é aceito e continua saindo com o nº."""
+    assert "pedido_bling" not in msgs.PLACEHOLDERS
+    assert "pedido_amazon" in msgs.PLACEHOLDERS
+    t = await msgs.salvar_template(
+        db,
+        "entregue",
+        assunto="Pedido {pedido_amazon}",
+        corpo="Pedido {pedido_amazon} ({pedido_bling}) entregue.",
+        ativo=True,
+    )
+    _assunto, corpo = msgs.renderizar(t, _linha())
+    assert corpo == "Pedido 701-3967231-6921832 (296762) entregue."
 
 
 @pytest.mark.asyncio

@@ -365,7 +365,7 @@ await carregar()
         <thead class="bg-background sticky top-0 z-20">
           <!-- Nível 1: grupos -->
           <tr>
-            <th class="px-2 py-1 text-left text-[11px] font-semibold border-b" colspan="3">Identificação</th>
+            <th class="px-2 py-1 text-left text-[11px] font-semibold border-b" colspan="2">Identificação</th>
             <th :class="['px-2 py-1 text-left text-[11px] font-semibold border-b', SEP]" colspan="4">Anúncio</th>
             <th
               v-for="lado in LADOS"
@@ -378,7 +378,6 @@ await carregar()
           <!-- Nível 2: colunas -->
           <tr class="border-b">
             <th class="px-2 py-1 text-left font-semibold text-[11px] text-muted-foreground whitespace-nowrap min-w-[90px]">Data envio</th>
-            <th :class="['px-2 py-1 text-left font-semibold text-[11px] text-muted-foreground whitespace-nowrap min-w-[80px]', SEP_FINA]">Pedido Bling</th>
             <th :class="['px-2 py-1 text-left font-semibold text-[11px] text-muted-foreground whitespace-nowrap min-w-[130px]', SEP_FINA]">Pedido Marketplace</th>
             <th :class="['px-2 py-1 text-left font-semibold text-[11px] text-muted-foreground whitespace-nowrap min-w-[110px]', SEP]">Conta</th>
             <th :class="['px-2 py-1 text-left font-semibold text-[11px] text-muted-foreground whitespace-nowrap min-w-[90px]', SEP_FINA]">SKU</th>
@@ -409,13 +408,13 @@ await carregar()
         </thead>
         <tbody>
           <tr v-if="loading">
-            <td colspan="18" class="py-10 text-center text-muted-foreground">
+            <td colspan="17" class="py-10 text-center text-muted-foreground">
               <Loader2 class="size-4 inline animate-spin mr-1.5" />
               carregando envios…
             </td>
           </tr>
           <tr v-else-if="!pagedRows.length">
-            <td colspan="18" class="py-10 text-center text-muted-foreground">
+            <td colspan="17" class="py-10 text-center text-muted-foreground">
               {{ rows.length === 0 ? 'nenhum pedido enviado no período' : 'nenhum pedido com esses filtros' }}
             </td>
           </tr>
@@ -428,18 +427,19 @@ await carregar()
             class="h-11 border-t align-top hover:brightness-95 dark:hover:brightness-110"
           >
             <td class="px-2 py-1 whitespace-nowrap tabular-nums">{{ fmtEnvio(r) }}</td>
-            <td :class="['px-2 py-1 whitespace-nowrap font-medium', SEP_FINA]">
-              {{ r.pedido_bling }}
-              <!-- 17/11/2026: o pedido foi cancelado no Bling; a NF pode ter sido
-                   cancelada ou não (o XML guardado não traz o cancelamento). -->
+            <!-- M-1088 (Prévia 185, 17/12/2026): uma coluna só, a do nº na plataforma; sem ele, o nº que
+                 o pedido já tem. O :key, a busca e o link da etiqueta continuam por pedido_bling. -->
+            <td :class="['px-2 py-1 whitespace-nowrap font-mono text-[11px]', SEP_FINA]">
+              {{ r.pedido_marketplace || r.pedido_bling }}
+              <!-- 17/11/2026: o pedido foi cancelado; a NF pode ter sido cancelada ou não (o XML
+                   guardado não traz o cancelamento). -->
               <span
                 v-if="conferirCancelado(r)"
-                class="mt-0.5 block w-fit rounded bg-red-100 px-1 text-[10px] font-semibold leading-4 text-red-700 dark:bg-red-900/40 dark:text-red-300"
-                title="O pedido está Cancelado no Bling. O DaVinci não sabe se a NF também foi cancelada: confira no Bling/SEFAZ."
+                class="mt-0.5 block w-fit rounded bg-red-100 px-1 font-sans text-[10px] font-semibold leading-4 text-red-700 dark:bg-red-900/40 dark:text-red-300"
+                title="O pedido está Cancelado. O DaVinci não sabe se a NF também foi cancelada: confira na SEFAZ."
                 data-pedido-cancelado
               >Pedido cancelado — conferir NF</span>
             </td>
-            <td :class="['px-2 py-1 whitespace-nowrap font-mono text-[11px]', SEP_FINA]">{{ r.pedido_marketplace || '—' }}</td>
             <td :class="['px-2 py-1 whitespace-nowrap', SEP]">
               {{ r.loja || '—' }}
               <span v-if="r.plataforma" class="text-[10px] text-muted-foreground">· {{ r.plataforma }}</span>

@@ -89,7 +89,8 @@ MAX_TENTATIVAS = 3
 PLACEHOLDERS: dict[str, str] = {
     "cliente": "primeiro nome do comprador",
     "pedido_amazon": "número do pedido na Amazon (obrigatório)",
-    "pedido_bling": "número do pedido no Bling",
+    # M-1075 (Prévia 185): {pedido_bling} saiu da lista da janela; o modelo já salvo com ele
+    # continua saindo com o nº (contexto() ainda tem a chave)
     "rastreio": "código de rastreio dos Correios",
     "servico": "serviço de envio (SEDEX, PAC…)",
     "localizacao": "última posição informada pela transportadora",
@@ -464,13 +465,15 @@ async def enviar_teste(
         raise TemplateInvalidoError("teste_nao_vai_para_cliente")
     row: Logistica | None = None
     if (pedido_bling or "").strip():
+        # M-1075: a janela pede o nº do pedido na plataforma; o nº antigo continua achando
+        x = pedido_bling.strip()
         row = (
             await session.execute(
                 select(Logistica).where(
                     func.lower(func.trim(Logistica.plataforma)).in_(
                         tuple(logistica_rules._AMAZON_PLATAFORMAS)
                     ),
-                    Logistica.pedido_bling == pedido_bling.strip(),
+                    or_(Logistica.pedido_bling == x, Logistica.pedido_marketplace == x),
                 )
             )
         ).scalars().first()
@@ -484,7 +487,7 @@ async def enviar_teste(
     corpo = (
         corpo
         + "\n\n— Este é um teste do DaVinci: o cliente NÃO recebeu esta mensagem. "
-        + f"Pedido usado: {row.pedido_bling}."
+        + f"Pedido usado: {row.pedido_marketplace or row.pedido_bling}."
     )
     if sender is None:
         from app.services.email import get_email_sender
@@ -507,7 +510,7 @@ async def enviar_teste(
     return {
         "assunto": assunto,
         "corpo": corpo,
-        "pedido": row.pedido_bling or "",
+        "pedido": row.pedido_marketplace or row.pedido_bling or "",
         "cartao": bool(cartao),
     }
 
@@ -535,13 +538,16 @@ async def enviar_agora(
         # a Amazon descarta: o teste não provaria nada.
         raise TemplateInvalidoError("envio_desligado")
     pedido = (pedido_bling or "").strip()
+    if not pedido:  # com os dois números no OR, "" não pode casar caso nenhum
+        raise TemplateInvalidoError("pedido_nao_encontrado")
+    # M-1075: pelo nº da Amazon ou pelo nº antigo
     row = (
         await session.execute(
             select(Logistica).where(
                 func.lower(func.trim(Logistica.plataforma)).in_(
                     tuple(logistica_rules._AMAZON_PLATAFORMAS)
                 ),
-                Logistica.pedido_bling == pedido,
+                or_(Logistica.pedido_bling == pedido, Logistica.pedido_marketplace == pedido),
             )
         )
     ).scalars().first()
@@ -603,7 +609,7 @@ async def enviar_agora(
     return {
         "assunto": assunto,
         "corpo": corpo,
-        "pedido": row.pedido_bling or "",
+        "pedido": row.pedido_marketplace or row.pedido_bling or "",
         "destinatario": destino,
         "cartao": bool(cartao),
     }

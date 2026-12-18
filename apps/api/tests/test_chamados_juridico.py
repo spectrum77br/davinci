@@ -80,7 +80,11 @@ async def test_encaminhar_manda_threema_com_link_e_dossie_publico(client, make_u
     assert len(threema_fake) == 1
     texto, dest = threema_fake[0]
     assert dest == ["ABCDEFGH", "IJKLMNOP"]
-    assert "JURÍDICO" in texto and "479700000" in texto and "293000" in texto
+    assert "JURÍDICO" in texto and "479700000" in texto and "2000011" in texto
+    # M-1073 (Prévia 185): o pedido pelo nº da plataforma, com o nome dela; sem o nº antigo e sem
+    # a situação do Bling
+    assert "pedido ML 2000011" in texto  # nome do cadastro de Plataformas
+    assert "Status Bling" not in texto and "293000 /" not in texto and "293000" not in texto
     assert "cliente ameaça processar" in texto and out["link"] in texto
     assert "1 fotos" in texto
     # histórico ganhou evento de sistema
@@ -95,6 +99,7 @@ async def test_encaminhar_manda_threema_com_link_e_dossie_publico(client, make_u
     html = d.text
     assert "Dossiê jurídico" in html and "479700000" in html and "Enviamos o produto" in html
     assert "cliente ameaça processar" in html
+    assert "2000011" in html and "Pedido Bling" not in html and "Status Bling" not in html
     assert "/anexo/c/" in html
     anexo_id = html.split("/anexo/c/")[1].split('"')[0]
     a = await client.get(f"/api/chamados/juridico/dossie/{token}/anexo/c/{anexo_id}")

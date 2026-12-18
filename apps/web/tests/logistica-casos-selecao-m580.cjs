@@ -93,7 +93,14 @@ let G = null
 const AUTO = {
   definePageMeta: () => {},
   useApi: () => ({ api: (...a) => G.api(...a) }),
-  useToasts: () => ({ push() {}, success() {}, error() {}, warning() {}, info() {} }),
+  // M-1087: os avisos ficam guardados para conferir o texto ("Situação alterada · ML MLB-1 → …")
+  useToasts: () => ({
+    push() {},
+    success: (t, m) => G.avisos?.push(['success', t, m]),
+    error: (t, m) => G.avisos?.push(['error', t, m]),
+    warning() {},
+    info: (t, m) => G.avisos?.push(['info', t, m]),
+  }),
   useAuthStore: () => ({ user: G.user }),
   useCan: (r, a) => Vue.computed(() => G.user?.role === 'admin' || G.user?.permissions?.[r]?.[a] === true),
   useIsAdmin: () => Vue.computed(() => G.user?.role === 'admin'),
@@ -174,6 +181,7 @@ function mundo({ user, casos = BASE() }) {
     quebrarConferir: 0, // quantos "só conferir" seguidos caem (erro de rede)
     segurar: null, // o "só conferir" espera a vez (Remover só liga quando o detalhe chega)
     novos: 0,
+    avisos: [], // M-1087: [tipo, título, texto] de cada aviso da tela
   }
   const pode = () => user.role === 'admin' || user.permissions?.logistica?.edit === true
   const recusa = (status, detail) => Object.assign(new Error(String(status)), { statusCode: status, data: { detail } })
@@ -187,9 +195,26 @@ function mundo({ user, casos = BASE() }) {
     if (lista && metodo === 'GET') return structuredClone(w.casos.filter((c) => ABA_DA_PLATAFORMA[c.plataforma] === lista[1]))
     if (url === '/api/logistica' && metodo === 'POST') {
       if (!pode()) throw recusa(403, { code: 'forbidden' })
-      const novo = caso(`novo-${++w.novos}`, corpo.pedido_marketplace, { ...corpo, status_bling: corpo.status_bling || null, meli_status: {} })
+      // M-1086: a janela não manda mais o nº antigo; o servidor (M-1074) acha pelo nº da plataforma,
+      // e os TESTE-000x não existem em pedido nenhum: nascem sem ele.
+      const novo = caso(`novo-${++w.novos}`, corpo.pedido_marketplace, { ...corpo, pedido_bling: corpo.pedido_bling ?? null, status_bling: corpo.status_bling || null, meli_status: {} })
       w.casos.push(novo)
       return structuredClone(novo)
+    }
+    // M-1087: o "Aplicar situação" do Raio-X (prévia e aplicar), como o servidor de hoje
+    const situacao = /^\/api\/logistica\/([^/]+)\/alterar-status-bling(\/preview)?$/.exec(url)
+    if (situacao && metodo === 'POST') {
+      const c = w.casos.find((x) => x.id === situacao[1])
+      if (situacao[2]) return { situacao_de: 'Em aberto', situacao_alvo: 'Em andamento', situacao_atual_nome: c.status_bling, ja_no_alvo: false, override_humano: false, aplicavel: true }
+      c.status_bling = 'Em andamento'
+      return { ok: true }
+    }
+    const umCaso = /^\/api\/logistica\/([^/?]+)$/.exec(url)
+    if (umCaso && metodo === 'PATCH') {
+      const c = w.casos.find((x) => x.id === umCaso[1])
+      if (!c) throw recusa(404, { code: 'logistica_not_found' })
+      Object.assign(c, corpo) // exclude_unset: só o que veio muda
+      return structuredClone(c)
     }
     if (url === '/api/logistica/excluir-varios' && metodo === 'POST') {
       if (!pode()) throw recusa(403, { code: 'forbidden' })
@@ -319,10 +344,10 @@ async function incluir(t, numero) {
   const modal = [...document.querySelectorAll('h2')].find((h) => texto(h) === 'Novo caso').closest('.fixed')
   const campos = modal.querySelectorAll('input')
   await t.digitar(campos[0], '2026-12-05') // Data
-  await t.digitar(campos[2], numero) // Pedido Marketplace
+  await t.digitar(campos[1], numero) // Pedido Marketplace (M-1086: o "Pedido Bling" saiu)
   // M-767: a Plataforma do caso é lista; a opção "ML" grava "Mercado Livre", como hoje.
   await t.escolher(modal.querySelector('[data-campo="caso-plataforma"]'), 'Mercado Livre') // Plataforma
-  await t.digitar(campos[3], 'teste') // Conta
+  await t.digitar(campos[2], 'teste') // Conta
   await t.clicar([...modal.querySelectorAll('button')].find((b) => texto(b) === 'Salvar'))
   assert.equal(tituloModal(), null, 'o "Novo caso" fechou')
 }
@@ -358,8 +383,15 @@ async function incluirOsTres(t) {
     assert.equal(ths[0].getAttribute('aria-label'), 'Seleção', 'a 1ª coluna é a da caixinha')
     assert.equal(ths[0].getAttribute('rowspan'), '2')
     assert.equal(texto(ths[0]), '', 'cabeçalho vazio')
-    assert.equal(t.$$('table thead tr:last-child th').length, 11, 'as 11 colunas de hoje (aba Mercado Livre)')
-    assert.equal(t.linhas()[0].children.length, 12, 'caixinha + as 11 colunas')
+    // M-1086 (Prévia 185): saem as colunas "Bling" (nº antigo) e "Status Bling"
+    assert.equal(t.$$('table thead tr:last-child th').length, 9, 'as 9 colunas (aba Mercado Livre)')
+    assert.equal(t.linhas()[0].children.length, 10, 'caixinha + as 9 colunas')
+    assert.deepEqual(t.$$('table thead tr:first-child th').map(texto), ['', 'Pedido', 'Plataforma', 'Caso'], 'sem o grupo "Bling"')
+    assert.equal(t.$$('table thead tr:first-child th')[1].getAttribute('colspan'), '5', 'Pedido: Data · Nº na plataforma · Conta · SKU · Produto')
+    assert.deepEqual(t.$$('table thead tr:last-child th').slice(0, 3).map(texto), ['Data', 'Nº na plataforma', 'Conta'])
+    assert.equal(t.filtro('Status Bling'), undefined, 'sem o filtro "Status Bling"')
+    assert.ok(!/Status Bling/.test(texto(t.el)), 'sem "Status Bling" na tela (filtro, etiquetas, coluna, Raio-X)')
+    assert.ok(!/Pedido Bling/.test(texto(t.el)), 'sem "Pedido Bling"')
     assert.equal(t.$('table colgroup col').getAttribute('data-coluna'), 'selecao')
     assert.equal(t.cartoes().length, 6, 'os cartões do celular, cada um com a caixinha')
     assert.equal(t.contador(), '6 casos · 0 selecionados')
@@ -375,7 +407,7 @@ async function incluirOsTres(t) {
     await t.clicar(t.chip('A acompanhar'))
     // a janela do caso (Raio-X › Editar caso) sem o "remover"
     await t.clicar(t.linha('MLB-1').children[2])
-    assert.equal(t.raioX(), 'Raio-X · B-MLB-1')
+    assert.equal(t.raioX(), 'Raio-X · MLB-1', 'M-1087: o título do Raio-X com o nº da plataforma')
     await t.clicar(t.$$('button').find((b) => texto(b) === 'Editar caso'))
     assert.equal(tituloModal(), 'Editar caso')
     const modal = [...document.querySelectorAll('h2')].find((h) => texto(h) === 'Editar caso').closest('.fixed')
@@ -527,12 +559,11 @@ async function incluirOsTres(t) {
     await limpa('o Mostrar', () => t.escolher(t.filtro('Mostrar'), 'tudo'))
     assert.equal(t.contador(), '11 casos · 0 selecionados', 'Mostrar tudo: os resolvidos também')
     await t.escolher(t.filtro('Mostrar'), 'acompanhar')
-    await limpa('o Status Bling', () => t.escolher(t.filtro('Status Bling'), 'Em aberto'))
-    await t.escolher(t.filtro('Status Bling'), 'all')
     const periodo = t.$$('label').find((l) => texto(l).startsWith('Período')).querySelector('input')
     await limpa('o Período', () => t.digitar(periodo, '2026-12-01'))
     await t.digitar(periodo, '')
-    await limpa('a etiqueta do Status Bling', () => t.clicar(t.$$('button').find((b) => texto(b) === '1 Problemas')))
+    // M-1086: as etiquetas do Status Bling saíram; o cartão "Problemas" filtra no lugar delas
+    await limpa('o cartão Problemas', () => t.clicar(t.chip('Problemas')))
     await t.clicar(t.$$('button').find((b) => texto(b) === 'limpar'))
     const leituras = () => w.chamadas.filter(([m, u]) => m === 'GET' && u === '/api/logistica?plataforma=ml').length
     const antes = leituras()
@@ -632,7 +663,7 @@ async function incluirOsTres(t) {
     assert.equal(w.casos.length, 10)
     // a linha continua abrindo o Raio-X e o caso só para ver
     await t.clicar(t.linha('MLB-1').children[2])
-    assert.equal(t.raioX(), 'Raio-X · B-MLB-1')
+    assert.equal(t.raioX(), 'Raio-X · MLB-1')
     assert.ok(t.$$('button').some((b) => texto(b) === 'Ver caso'))
     t.fechar()
   }
@@ -649,6 +680,85 @@ async function incluirOsTres(t) {
     assert.equal(texto(t.$('[data-texto="resultado"]')), '1 removido.')
     assert.equal(t.contador(), '6 casos · 0 selecionados')
     assert.equal(w.casos.length, 10)
+    t.fechar()
+  }
+
+  // M-1086 (Prévia 185): a janela do caso sem os campos do Bling; o POST e o PATCH sem as chaves
+  // pedido_bling e status_bling (o servidor acha o nº antigo; o gravado fica); o caso feito à mão sem o
+  // nº da plataforma mostra o nº que tem na coluna "Nº na plataforma".
+  {
+    const w = mundo({ user: ADMIN, casos: [...BASE(), caso('m1', 'X', { pedido_marketplace: null, pedido_bling: '9107401', conta: 'manual' })] })
+    const t = await montar(w)
+    await t.clicar('[data-acao="incluir"]')
+    const modal = [...document.querySelectorAll('h2')].find((h) => texto(h) === 'Novo caso').closest('.fixed')
+    assert.ok(!/Bling/.test(texto(modal)), 'a janela "Novo caso" sem "Bling" (nem o campo, nem a sugestão)')
+    assert.deepEqual([...modal.querySelectorAll('label')].map(texto).slice(0, 3), ['Data', 'Pedido Marketplace', 'Plataforma'])
+    await t.clicar([...modal.querySelectorAll('button')].find((b) => texto(b) === 'cancelar'))
+    await incluir(t, 'TESTE-0009')
+    const post = w.chamadas.find(([m, u]) => m === 'POST' && u === '/api/logistica')[2]
+    assert.ok(!('pedido_bling' in post) && !('status_bling' in post), 'o POST sem pedido_bling e sem status_bling')
+    assert.equal(post.pedido_marketplace, 'TESTE-0009')
+    // Editar caso: o PATCH também não manda as chaves (o nº e a situação gravados ficam)
+    await t.clicar(t.cartao('MLB-5'))
+    assert.equal(tituloModal(), 'Editar caso')
+    const me = [...document.querySelectorAll('h2')].find((h) => texto(h) === 'Editar caso').closest('.fixed')
+    assert.ok(!/Bling/.test(texto(me)), 'a janela "Editar caso" sem "Bling"')
+    await t.clicar([...me.querySelectorAll('button')].find((b) => texto(b) === 'Salvar'))
+    const patch = w.chamadas.find(([m, u]) => m === 'PATCH' && u === '/api/logistica/c5')
+    assert.ok(patch, 'o PATCH saiu')
+    assert.ok(!('pedido_bling' in patch[2]) && !('status_bling' in patch[2]), 'o PATCH sem pedido_bling e sem status_bling')
+    const c5 = w.casos.find((x) => x.id === 'c5')
+    assert.equal(c5.pedido_bling, 'B-MLB-5', 'o nº antigo gravado fica')
+    assert.equal(c5.status_bling, 'Problemas', 'a situação gravada fica')
+    // o caso sem nº da plataforma: a coluna mostra o nº que ele tem, com o mesmo "selecionar para copiar"
+    const tr = t.linhas().find((l) => texto(l).includes('9107401'))
+    assert.ok(tr, 'a linha do caso feito à mão')
+    const cel = tr.children[2]
+    assert.equal(texto(cel), '9107401')
+    assert.ok(cel.querySelector('span.select-all'), 'clique seleciona para copiar')
+    assert.equal(texto(t.linha('MLB-1').children[2]), 'MLB-1', 'com o nº da plataforma, ele')
+    t.fechar()
+  }
+
+  // M-1087 (Prévia 185): Raio-X, cartão do celular, Onde agir, link do Chamados e avisos com o nº da
+  // plataforma e sem a palavra Bling (fora a aba Status); os botões continuam (mesmas rotas).
+  {
+    const casos = BASE()
+    Object.assign(casos.find((c) => c.id === 'c1'), { acao_resumo: ['Status Bling → Em andamento', 'Mensagem Bling'] })
+    Object.assign(casos.find((c) => c.id === 'c5'), { chamado: null }) // Problemas sem chamado aberto
+    const w = mundo({ user: ADMIN, casos })
+    const t = await montar(w)
+    const semBling = (no, onde) => {
+      assert.ok(!/Bling/.test(texto(no)), `${onde}: sem "Bling" no texto`)
+      for (const el of no.querySelectorAll('[title], [placeholder]')) {
+        assert.ok(!/Bling/.test(el.getAttribute('title') || ''), `${onde}: sem "Bling" na dica ${el.getAttribute('title')}`)
+        assert.ok(!/Bling/.test(el.getAttribute('placeholder') || ''), `${onde}: sem "Bling" no campo`)
+      }
+    }
+    assert.equal(t.cartao('MLB-1').querySelector('.font-medium.truncate').textContent.trim(), 'MLB-1', 'o cartão do celular com o nº da plataforma')
+    assert.ok(t.chip('Problemas'), 'o cartão "Problemas" (era "Problemas no Bling")')
+    assert.ok(!t.chip('Problemas no Bling'))
+    // Onde agir: "Problemas sem chamado" com o nº da plataforma
+    const onde = t.$$('button, div').map(texto).find((x) => x.startsWith('Problemas sem chamado · 1'))
+    assert.ok(onde && onde.includes('MLB-5') && !onde.includes('B-MLB-5'), `Onde agir com o nº da plataforma (${onde})`)
+    semBling(t.el, 'a tela')
+    // Raio-X: os botões com os nomes novos e a regra traduzida só na exibição
+    await t.clicar(t.linha('MLB-1').children[2])
+    assert.equal(t.raioX(), 'Raio-X · MLB-1')
+    const botoes = t.$$('button').map(texto)
+    assert.ok(botoes.includes('Aplicar situação') && botoes.includes('Mensagem no pedido'), 'os botões continuam, com os nomes novos')
+    assert.ok(texto(t.el).includes('Regra da aba Status: Situação → Em andamento · Mensagem no pedido'), 'a regra sem "Bling" na exibição')
+    semBling(t.el, 'a tela com o Raio-X')
+    await t.clicar(t.$$('button').find((b) => texto(b) === 'Aplicar situação'))
+    assert.ok(w.chamadas.some(([m, u]) => m === 'POST' && u === '/api/logistica/c1/alterar-status-bling'), 'a mesma rota de hoje')
+    assert.ok(w.confirmacoes.some((m) => m.startsWith('Vai mudar a situação do pedido:\n')), 'a pergunta sem "no Bling"')
+    assert.deepEqual(w.avisos.at(-1), ['success', 'Situação alterada', 'ML MLB-1 → Em andamento'], 'o aviso com a plataforma e o nº dela')
+    assert.ok(!w.confirmacoes.some((m) => /Bling/.test(m)), 'nenhuma pergunta cita o Bling')
+    // o link "Ver na aba Chamados" procura pelo nº da plataforma
+    await t.clicar(t.linha('MLB-4').children[2])
+    const link = t.$$('a').find((a) => texto(a) === 'Ver na aba Chamados')
+    assert.ok(link, 'o link do Chamados')
+    assert.equal(link.getAttribute('href'), '/chamados?search=MLB-4')
     t.fechar()
   }
 

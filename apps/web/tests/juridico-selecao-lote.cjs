@@ -25,6 +25,8 @@
 //      servidor que recusa no meio: "Sem permissão." e seguem marcados); sem a de editar: + Incluir
 //      desligado;
 //  e o limite: 1.001 marcados, a janela avisa e o Excluir não liga.
+// M-1085 (17/12/2026): Pedido / Ref. com o nº da plataforma, dica e placeholders sem "Bling" e a
+// busca pelos dois números (pedido_antigo do servidor, que não aparece).
 const assert = require('node:assert/strict')
 const fs = require('node:fs')
 const path = require('node:path')
@@ -524,6 +526,71 @@ async function incluir(t, pedido) {
     assert.equal(w.conferidos.length, 0, 'nem confere acima do limite')
     assert.equal(w.lotes.length, 0)
     await t.clicar(naJanela('[data-acao="cancelar-selecao"]'))
+    t.fechar()
+  }
+
+  // M-1085 (Prévia 185, 17/12/2026): a coluna Pedido / Ref. mostra o nº da plataforma que o servidor
+  // manda (M-1073) e, sem ele, o nº que o pedido já tem; dica e placeholders sem a palavra do sistema
+  // de fora; a busca acha pelo nº da plataforma e pelo nº antigo (pedido_antigo, que não aparece).
+  // Só números fictícios.
+  {
+    const w = mundo({
+      user: ADMIN,
+      extras: [
+        processo(401, { origem: 'logistica', chamado_id: 'c-teste-1085', numero: null, situacao: 'aguardando_numero', pedido: 'PLAT-TESTE-1085', pedido_antigo: '399085' }),
+        processo(402, { origem: 'logistica', numero: null, situacao: 'aguardando_numero', pedido: '399086', pedido_antigo: null }),
+      ],
+    })
+    const t = await montar(w)
+    const [, colunas] = t.$$('thead tr')
+    const th = [...colunas.children].find((c) => texto(c) === 'Pedido / Ref.')
+    assert.ok(th, 'a coluna Pedido / Ref. continua')
+    assert.equal(th.title, 'Denúncia: o caso · Logística: o nº do pedido na plataforma · Manual: a referência que digitarem')
+    assert.equal(texto(t.linha(401).children[3]), 'PLAT-TESTE-1085', 'a célula mostra o nº da plataforma')
+    assert.equal(texto(t.linha(402).children[3]), '399086', 'sem o nº da plataforma, o nº que o pedido já tem')
+    assert.ok(!t.el.innerHTML.includes('399085'), 'o nº antigo não aparece na tela')
+    const busca = t.$('[data-filtros] input')
+    await t.mudar(busca, '399085')
+    assert.deepEqual(t.linhas(), [401], 'a busca pelo nº antigo acha o processo')
+    await t.mudar(busca, 'PLAT-TESTE-1085')
+    assert.deepEqual(t.linhas(), [401], 'a busca pelo nº da plataforma acha o processo')
+    await t.mudar(busca, 'plat-teste-1085')
+    assert.deepEqual(t.linhas(), [401], 'sem diferença de maiúscula')
+    await t.mudar(busca, '399086')
+    assert.deepEqual(t.linhas(), [402])
+    await t.mudar(busca, '')
+    assert.equal(t.linhas().length, 14)
+    // Sem a palavra em nenhum texto, dica ou placeholder (tabela, janela Novo e ficha).
+    const semBling = (onde) => {
+      const raiz = document.body
+      assert.doesNotMatch(raiz.textContent, /bling/i, `${onde}: texto`)
+      for (const no of raiz.querySelectorAll('[title], [placeholder], [aria-label]')) {
+        for (const a of ['title', 'placeholder', 'aria-label']) assert.doesNotMatch(no.getAttribute(a) || '', /bling/i, `${onde}: ${a}`)
+      }
+    }
+    semBling('tabela')
+    // Janela Novo, Origem Logística: o placeholder do Pedido / Ref.
+    await t.clicar('[data-acao="incluir"]')
+    const form = document.querySelector('.fixed.inset-0')
+    const phs = () => [...document.querySelectorAll('.fixed.inset-0 input')].map((i) => i.getAttribute('placeholder'))
+    assert.ok(phs().includes('nº de referência'), 'Manual: nº de referência')
+    await t.mudar(form.querySelector('select'), 'logistica')
+    assert.ok(phs().includes('nº do pedido na plataforma'), 'Logística: nº do pedido na plataforma')
+    semBling('janela Novo')
+    await t.clicar(document.querySelector('.fixed.inset-0 [title="fechar (Esc)"]'))
+    // Ficha do processo da Logística: o mesmo placeholder; o do chamado segue travado com o nº da plataforma.
+    await t.clicar(t.linha(402).children[5])
+    assert.equal(t.janelaProcesso(), 'Processo')
+    const campoPedido = () => [...document.querySelectorAll('.fixed.inset-0 input')].find((i) => i.getAttribute('placeholder') === 'nº do pedido na plataforma')
+    assert.ok(campoPedido(), 'ficha: nº do pedido na plataforma')
+    assert.equal(campoPedido().value, '399086')
+    semBling('ficha')
+    await t.clicar(document.querySelector('.fixed.inset-0 [title="fechar (Esc)"]'))
+    await t.clicar(t.linha(401).children[5])
+    assert.equal(campoPedido().value, 'PLAT-TESTE-1085')
+    assert.equal(campoPedido().disabled, true, 'veio de chamado: travado')
+    assert.ok(!document.body.innerHTML.includes('399085'), 'o nº antigo não aparece na ficha')
+    await t.clicar(document.querySelector('.fixed.inset-0 [title="fechar (Esc)"]'))
     t.fechar()
   }
 
