@@ -31,6 +31,8 @@ READ_POSTS = (
     # Pedidos 2 (M-175): the list with its filters and its Excel only read what the ERP has.
     "/api/erp-local/store-sales/lista",
     "/api/erp-local/store-sales/excel",
+    # M-1063 (17/12/2026): a soma por hora da Valuation do DaVinci, só lida.
+    "/api/erp-local/store-sales/por-hora",
     "/api/erp-local/reference-refresh",
     # Produtos 2 › Anúncios › Atualizar (M-161 item 6): asks the worker to read DaVinci's copy
     # again; the screen only records the request in the ERP's own base.

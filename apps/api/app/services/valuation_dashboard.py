@@ -41,7 +41,7 @@ from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import get_settings
-from app.services import centro_custo_acesso, custo_do_estoque
+from app.services import centro_custo_acesso, custo_do_estoque, pedidos_consulta
 from app.services.plataformas import (
     codigo_da_plataforma,
     nome_da_plataforma,
@@ -610,4 +610,130 @@ async def dashboard(session: AsyncSession, f: Filtros) -> dict[str, Any]:
             f.meses,
         ),
         "series": saida_series,
+    }
+
+
+# ------------------------------------------------------------------ M-1063: as vendas por hora
+
+
+class ErpForaError(Exception):
+    """O ERP não respondeu a soma por hora: a rota responde 503, nunca zeros."""
+
+
+HORAS = range(24)
+FORTES = 6
+FRACAS = 5
+MELHORES = 3
+
+
+def _horas(valor: dict[int, Decimal], pedidos: dict[int, int]) -> list[dict[str, Any]]:
+    total = sum(valor.values(), Decimal(0))
+    return [
+        {
+            "hora": h,
+            "valor": _r2(valor.get(h, Decimal(0))),
+            "pedidos": pedidos.get(h, 0),
+            "pct": _r2(valor.get(h, Decimal(0)) / total * 100) if total else 0.0,
+        }
+        for h in HORAS
+    ]
+
+
+def _maiores(valor: dict[int, Decimal], n: int) -> list[int]:
+    """As `n` horas de maior valor (empate: a mais cedo), em ordem de hora; só as que venderam."""
+    com_venda = [h for h in HORAS if valor.get(h, Decimal(0)) > 0]
+    return sorted(sorted(com_venda, key=lambda h: (-valor[h], h))[:n])
+
+
+def _menores(valor: dict[int, Decimal], n: int) -> list[int]:
+    """As `n` horas de menor valor (empate: a mais cedo), em ordem de hora."""
+    return sorted(sorted(HORAS, key=lambda h: (valor.get(h, Decimal(0)), h))[:n])
+
+
+async def horario(session: AsyncSession, f: Filtros) -> dict[str, Any]:
+    """A soma das vendas por hora do dia (M-1063), com as MESMAS séries do Dashboard (a mesma
+    chave e o mesmo nome, de `series_do_periodo`; a venda de série fora das 5 vai para "Outros").
+    Só as vendas que o ERP lê direto das contas têm a hora (desde 09/11/2026)."""
+    try:
+        dados = await pedidos_consulta._postar(
+            ROTA_POR_HORA, {"data_de": f.inicio.isoformat(), "data_ate": f.fim.isoformat()}
+        )
+    except (pedidos_consulta.ErpForaError, pedidos_consulta.FiltroInvalidoError):
+        raise ErpForaError from None
+    vendas = dados.get("vendas")
+    if not isinstance(vendas, list):
+        raise ErpForaError
+    plataformas = await plataformas_do_cadastro(session)
+    itens = await itens_do_periodo(session, f, plataformas)
+    escolhidas = series_do_periodo(itens, f)
+    nomes_series = dict(escolhidas)
+    codigos = (
+        str(i.get("sku") or "")
+        for v in vendas
+        if isinstance(v, dict)
+        for i in (v.get("itens") or [])
+        if isinstance(i, dict)
+    )
+    nomes, centros = await dimensoes_dos_codigos(session, codigos)
+    por_serie: dict[str, tuple[dict[int, Decimal], dict[int, int]]] = {}
+    geral_valor: dict[int, Decimal] = defaultdict(Decimal)
+    geral_pedidos: dict[int, int] = defaultdict(int)
+    for v in vendas:
+        if not isinstance(v, dict):
+            continue
+        try:
+            hora = int(v.get("hora"))
+            valor = Decimal(str(v.get("valor") or 0))
+        except (TypeError, ValueError, ArithmeticError):
+            continue
+        if hora not in HORAS:
+            continue
+        lista = [i for i in v.get("itens") or [] if isinstance(i, dict)]
+        principal = next((i for i in lista if not acessorio(i.get("categoria"))), None)
+        principal = principal or (lista[0] if lista else {})
+        dims = dimensoes(
+            v.get("channel"),
+            principal.get("sku"),
+            principal.get("descricao"),
+            nomes,
+            centros,
+            plataformas,
+        )
+        if not passa(f, dims):
+            continue
+        chave, _ = chave_e_nome(f, dims)
+        if chave not in nomes_series:
+            chave = CHAVE_OUTROS
+            nomes_series.setdefault(CHAVE_OUTROS, "Outros")
+        valores_s, pedidos_s = por_serie.setdefault(chave, (defaultdict(Decimal), defaultdict(int)))
+        valores_s[hora] += valor
+        pedidos_s[hora] += 1
+        geral_valor[hora] += valor
+        geral_pedidos[hora] += 1
+    ordem = [c for c, _ in escolhidas]
+    if CHAVE_OUTROS in nomes_series and CHAVE_OUTROS not in ordem:
+        ordem.append(CHAVE_OUTROS)
+    series = []
+    for chave in ordem:
+        valores_s, pedidos_s = por_serie.get(chave, ({}, {}))
+        series.append(
+            {
+                "chave": chave,
+                "nome": nomes_series[chave],
+                "horas": _horas(valores_s, pedidos_s),
+                "melhores": _maiores(valores_s, MELHORES),
+            }
+        )
+    total = sum(geral_valor.values(), Decimal(0))
+    com_venda = sum(geral_pedidos.values())
+    fortes = _maiores(geral_valor, FORTES)
+    return {
+        "series": series,
+        "pedidos": com_venda,
+        "horas": _horas(geral_valor, geral_pedidos),
+        "fortes": fortes,
+        "pct_fortes": _r2(sum((geral_valor[h] for h in fortes), Decimal(0)) / total * 100)
+        if total
+        else 0.0,
+        "fracas": _menores(geral_valor, FRACAS) if com_venda else [],
     }

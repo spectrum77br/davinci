@@ -368,6 +368,8 @@ def create_app(database: str | Path, *, reference_source=None, refresh_seconds=3
             elif request.url.path in {
                 "/api/erp-local/store-sales/lista",
                 "/api/erp-local/store-sales/excel",
+                # M-1063: só o período ({"data_de", "data_ate"}); o mesmo teto das irmãs.
+                "/api/erp-local/store-sales/por-hora",
             }:
                 # Data > "Dia do envio": the numbers of the orders shipped in the period come in
                 # the body (store_sales_filtros.MAX_ENVIADOS, about 1 MB of them). With the
@@ -1299,6 +1301,16 @@ def create_app(database: str | Path, *, reference_source=None, refresh_seconds=3
         with erp.connection() as db:
             db.execute("BEGIN")
             return store_sales_filtros.lista(db, body)
+
+    @app.post("/api/erp-local/store-sales/por-hora")
+    def store_sales_por_hora(body: dict | None = Body(None)):
+        """M-1063 (17/12/2026): as vendas do período por hora do dia, para a Valuation do DaVinci
+        (Dashboard › Vendas por horário). Only reads (consulta.READ_POSTS)."""
+        from app.erp_local import store_sales_filtros
+
+        with erp.connection() as db:
+            db.execute("BEGIN")
+            return store_sales_filtros.por_hora(db, body)
 
     @app.post("/api/erp-local/store-sales/excel")
     def store_sales_excel(body: dict | None = Body(None)):

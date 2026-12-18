@@ -270,6 +270,21 @@ def _day(moment):
     return parsed.astimezone(ZONE).date().isoformat()
 
 
+def _hora(moment):
+    """The sale's hour (0-23) in Brasília, by the same reading as `_day` (a moment without zone is
+    UTC). None when it has no time of day (a bare date or nothing). M-1063, 17/12/2026."""
+    texto = str(moment or "")
+    if len(texto) <= 10:
+        return None
+    try:
+        parsed = datetime.fromisoformat(texto.replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    if parsed.tzinfo is None:
+        parsed = parsed.replace(tzinfo=UTC)
+    return parsed.astimezone(ZONE).hour
+
+
 def _cep(value):
     digits = re.sub(r"\D", "", str(value or ""))
     return f"{digits[:5]}-{digits[5:]}" if len(digits) == 8 else digits
@@ -2032,6 +2047,61 @@ def filtered(db, body=None):
     built = rows(db)
     f = contas_inteiras(f, built)
     return _chosen(scoped_rows(built["rows"], f["cerca"]), f)[0]
+
+
+# M-1063 (Prévia 156, 17/12/2026): a soma das vendas por hora do dia, para a Valuation do DaVinci
+# (aba Dashboard, "Vendas por horário": o dono escolhe o horário dos Ads). Só as vendas lidas direto
+# das contas têm a hora da compra (desde 09/11/2026); as cópias (do Bling ou do UpSeller, Temu),
+# as presenciais e os pedidos antigos só têm o dia e ficam de fora.
+NOT_VALID_FOR_HOUR = native_ingest.CANCELLED | stock_check.UNPAID
+
+
+def por_hora(db, body=None):
+    """POST /api/erp-local/store-sales/por-hora: as vendas do período (`data_de`/`data_ate`, o dia
+    da compra em Brasília, como a lista), sem página. Por venda lida direto da conta: a hora (0-23,
+    Brasília), a plataforma (`channel`), o valor e os itens (sku, descricao, categoria). Na venda
+    contam só os pedidos fora de cancelado e de não pago (native_ingest.CANCELLED,
+    stock_check.UNPAID); sem nenhum, a venda sai. O valor soma o total só desses (o "total" da
+    linha soma os cancelados). Só lê."""
+    if body is not None and not isinstance(body, dict):
+        raise _fail("corpo")
+    body = body or {}
+    chosen = filtered(db, {"data_de": body.get("data_de"), "data_ate": body.get("data_ate")})
+    vendas = []
+    for row in chosen:
+        unit = row.get("_unit")
+        if row.get("copia") or not unit:
+            continue
+        hora = _hora(row.get("created_at"))
+        if hora is None:
+            continue
+        validos = [
+            o
+            for o in unit.values()
+            if str(o.get("status") or "").upper() not in NOT_VALID_FOR_HOUR
+        ]
+        if not validos:
+            continue
+        valor = sum(
+            (_decimal((o.get("total") or {}).get("amount") or 0) or Decimal(0) for o in validos),
+            Decimal(0),
+        )
+        vendas.append(
+            {
+                "hora": hora,
+                "channel": row["channel"],
+                "valor": f"{valor:.2f}",
+                "itens": [
+                    {
+                        "sku": item.get("sku") or "",
+                        "descricao": item.get("descricao") or item.get("nome") or "",
+                        "categoria": item.get("categoria") or "",
+                    }
+                    for item in row.get("itens") or []
+                ],
+            }
+        )
+    return {"vendas": vendas}
 
 
 def old_listing(db, query="", offset=0, limit=50, situation=None):

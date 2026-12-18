@@ -73,6 +73,7 @@ from app.schemas.financeiro import (
     SuprimentosOut,
     SuprimentosPatch,
     ValuationDashboardOut,
+    ValuationHorarioOut,
     ValuationMesOut,
     ValuationReportOut,
     ValuationUnlockIn,
@@ -2110,6 +2111,38 @@ async def valuation_dashboard_rota(
         logger.warning("valuation_dashboard.centro_fora", erro=str(e))
         raise _centro_fora() from None
     return ValuationDashboardOut.model_validate(dados)
+
+
+@router.get("/valuation/dashboard/horario", response_model=ValuationHorarioOut)
+async def valuation_dashboard_horario(
+    session: Annotated[AsyncSession, Depends(get_session)],
+    _u: Annotated[User, Depends(require_admin)],
+    _unlocked: Annotated[None, Depends(require_valuation_unlock)] = None,
+    inicio: Annotated[str | None, Query(max_length=10)] = None,
+    fim: Annotated[str | None, Query(max_length=10)] = None,
+    comparar: Annotated[list[str] | None, Query()] = None,
+    plataformas: Annotated[list[str] | None, Query()] = None,
+    centros: Annotated[list[str] | None, Query()] = None,
+    produtos: Annotated[list[str] | None, Query()] = None,
+) -> ValuationHorarioOut:
+    """M-1063: a soma das vendas por hora do dia (para escolher o horário dos Ads), com os MESMOS
+    parâmetros e as MESMAS séries do Dashboard, menos o `agrupar`. Só as vendas que o ERP lê
+    direto das contas têm a hora. ERP fora do ar: 503 (nunca zeros)."""
+    f = _filtros_do_dashboard(inicio, fim, "dia", comparar, plataformas, centros, produtos)
+    try:
+        dados = await valuation_dashboard.horario(session, f)
+    except valuation_dashboard.ErpForaError:
+        raise HTTPException(
+            status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail={
+                "code": "erp_fora",
+                "message": "Não deu para ler as vendas por horário agora. Tente de novo.",
+            },
+        ) from None
+    except valuation_dashboard.CentroIndisponivelError as e:
+        logger.warning("valuation_dashboard.centro_fora", erro=str(e))
+        raise _centro_fora() from None
+    return ValuationHorarioOut.model_validate(dados)
 
 
 # Ordem fixa dos locais na resposta (mesma do snapshot e da rotina antiga).

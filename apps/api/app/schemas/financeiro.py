@@ -541,6 +541,33 @@ class ValuationDashboardOut(BaseModel):
     series: list[DashboardSerieOut]
 
 
+# M-1063: a soma das vendas por hora do dia (GET /api/financeiro/valuation/dashboard/horario), das
+# vendas que o ERP lê direto das contas (a hora existe desde 09/11/2026).
+
+
+class HorarioHoraOut(BaseModel):
+    hora: int  # 0-23, São Paulo
+    valor: float
+    pedidos: int
+    pct: float  # valor da hora ÷ valor da série com hora × 100
+
+
+class HorarioSerieOut(BaseModel):
+    chave: str  # a mesma da série do Dashboard
+    nome: str
+    horas: list[HorarioHoraOut]
+    melhores: list[int]  # as 3 horas de maior valor, em ordem de hora
+
+
+class ValuationHorarioOut(BaseModel):
+    series: list[HorarioSerieOut]
+    pedidos: int  # vendas com hora no conjunto
+    horas: list[HorarioHoraOut]
+    fortes: list[int]  # as 6 de maior valor
+    pct_fortes: float  # quanto do valor as 6 somam (%)
+    fracas: list[int]  # as 5 de menor valor
+
+
 # ── Estoque Bling (aba "Estoque Bling" da página Valuation) ──────────────
 
 
