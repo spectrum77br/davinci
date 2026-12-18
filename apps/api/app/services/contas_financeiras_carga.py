@@ -28,6 +28,7 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models import Banco, Company, StoreInfo
+from app.services.bancos import _onde_em_uso
 from app.services.pedido_transicoes import chave_az
 
 # Código da plataforma em store_info -> (como vai no nome, a plataforma da carteira).
@@ -111,6 +112,9 @@ async def carga(session: AsyncSession, *, gravar: bool = False) -> Relatorio:
     ).all()
     if len(mps) > 1:
         r.avisos.append(f"{len(mps)} linhas MP da Barbosa: nenhuma mexida (confira à mão)")
+    elif mps and mps[0].tipo != "carteira" and (onde := await _onde_em_uso(session, mps[0].id)):
+        # Em uso nas Contas ou no Consórcio: a tela também recusa mudar o tipo (16/12: sem uso).
+        r.avisos.append(f"linha MP da Barbosa em uso em {onde}: nada mexido (confira à mão)")
     elif mps and mps[0].tipo != "carteira":
         mp = mps[0]
         r.mp = f'"{mp.nome}" vira carteira Mercado Pago, nome "{NOME_MP}"'

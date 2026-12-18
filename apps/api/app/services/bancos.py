@@ -24,7 +24,7 @@ from uuid import UUID
 
 import structlog
 from fastapi import HTTPException
-from sqlalchemy import ColumnElement, func, select
+from sqlalchemy import ColumnElement, and_, func, select
 from sqlalchemy.exc import DBAPIError, IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import InstrumentedAttribute, aliased
@@ -59,6 +59,7 @@ MSG_SO_CARTEIRA = "Plataforma e conta de marketplace só na carteira"
 MSG_CONCILIACAO_SEM_SALDO = "A carteira lida pela Conciliação não tem saldo inicial digitado"
 MSG_CONTA_MKT = "Escolha uma conta de Cadastros › Contas"
 MSG_CONTA_MKT_REPETIDA = "Essa conta de marketplace já tem carteira"
+MSG_CARTEIRA_DA_CONTA = "Carteira ligada a uma conta de marketplace; o tipo não pode mudar"
 SENHA_OBRIGATORIA = "senha_obrigatoria"
 SENHA_ERRADA = "senha_errada"
 MUITAS_TENTATIVAS = "muitas_tentativas"
@@ -105,9 +106,10 @@ async def listar(
     )
 
 
-# M-1067: as listas de escolha das Contas e do Consórcio são de quem tem banco (as de hoje); as
-# carteiras novas (sem banco) não entram.
-COM_BANCO = Banco.banco.is_not(None)
+# M-1067: as listas de escolha das Contas e do Consórcio são só das contas financeiras do tipo banco
+# (as de hoje); caixa e carteira não entram, mesmo com o texto do banco guardado (a linha MP que a
+# carga faz carteira, um banco sem uso que virou caixa).
+COM_BANCO = and_(Banco.tipo == "banco", Banco.banco.is_not(None))
 
 
 async def opcoes_de_escolha(session: AsyncSession) -> list[tuple[Banco, str | None]]:
@@ -364,6 +366,13 @@ async def gravar(
     data_saldo = _data(campos["data_saldo"]) if "data_saldo" in campos else banco.data_saldo
 
     store_info_id = await _conta_de_marketplace(session, banco, campos)
+    if not novo and banco.tipo == "carteira" and tipo != "carteira":
+        # Saindo da carteira pelo menu do Tipo (só o tipo vem): a plataforma sai junto; a
+        # carteira de uma conta de marketplace (a da Conciliação) não muda de tipo.
+        if store_info_id and "store_info_id" not in campos:
+            raise HTTPException(409, MSG_CARTEIRA_DA_CONTA)
+        if "plataforma" not in campos:
+            plataforma = None
     if tipo != "carteira" and (plataforma or store_info_id):
         raise HTTPException(400, MSG_SO_CARTEIRA)
     if store_info_id and (saldo is not None or data_saldo is not None):

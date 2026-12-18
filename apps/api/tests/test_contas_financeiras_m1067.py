@@ -171,6 +171,53 @@ async def test_tipo_do_banco_em_uso_nao_muda(client, db, admin, empresas):
     )
 
 
+async def test_saindo_da_carteira_e_as_listas_de_escolha(client, db, admin, empresas):
+    """Revisão de 18/12: o menu do Tipo manda só o tipo; caixa e carteira fora das escolhas."""
+    carteira = await _criar(
+        client,
+        tipo="carteira",
+        nome="mp · solta",
+        plataforma="Mercado Pago",
+        company_id=empresas["atlas"],
+    )
+    r = await client.patch(f"{BASE}/{carteira['id']}", json={"tipo": "caixa"})
+    assert r.status_code == 200, r.text
+    assert (r.json()["tipo"], r.json()["plataforma"]) == ("caixa", None), "a plataforma sai junto"
+    # A carteira de uma conta de marketplace (a da Conciliação) não muda de tipo.
+    conta = StoreInfo(user_id=admin.id, platform="shopee", account_name="teste")
+    db.add(conta)
+    await db.commit()
+    ligada = await _criar(
+        client,
+        tipo="carteira",
+        nome="shopee · teste",
+        store_info_id=str(conta.id),
+        company_id=empresas["atlas"],
+    )
+    await _recusa(
+        await client.patch(f"{BASE}/{ligada['id']}", json={"tipo": "caixa"}),
+        409,
+        "Carteira ligada a uma conta de marketplace; o tipo não pode mudar",
+    )
+    # As listas de escolha (Contas e Consórcio): só o tipo banco, mesmo com o banco guardado.
+    banco = await _criar(
+        client, company_id=empresas["atlas"], banco="Inter", agencia="1", conta="2"
+    )
+    virou = await _criar(
+        client, company_id=empresas["atlas"], banco="Stone", agencia="1", conta="3"
+    )
+    r = await client.patch(f"{BASE}/{virou['id']}", json={"tipo": "caixa"})
+    assert (r.status_code, r.json()["banco"]) == (200, "Stone"), r.text
+    opcoes = (await client.get(f"{BASE}/opcoes", params={"para": "consorcio"})).json()
+    assert [o["id"] for o in opcoes] == [banco["id"]]
+    # E o Consórcio não aceita caixa nem carteira como banco da cota.
+    for outro in (virou["id"], ligada["id"]):
+        r = await client.post("/api/financeiro/consorcio", json={"emp": "x", "banco_id": outro})
+        await _recusa(r, 400, "Esse banco não está cadastrado na aba Banco")
+    r = await client.post("/api/financeiro/consorcio", json={"emp": "x", "banco_id": banco["id"]})
+    assert r.status_code == 201, r.text
+
+
 async def test_saldo_inicial_pede_a_senha_extra_e_fica_no_historico(
     client, db, make_user, empresas, senha
 ):
@@ -342,6 +389,25 @@ async def test_carga_simula_e_grava(db, make_user):
     # De novo: nada a fazer.
     r = await carga(db, gravar=True)
     assert (r.inativar, r.mp, r.carteiras, r.ja_tinham) == ([], None, [], 4)
+
+
+async def test_carga_nao_mexe_na_linha_mp_em_uso(db, make_user):
+    """Revisão de 18/12: a linha MP em uso (Contas ou Consórcio) fica como está, com o aviso."""
+    dono = await make_user(role=UserRole.ADMIN)
+    barbosa = Company(razao_social="B", apelido="Barbosa")
+    db.add(barbosa)
+    await db.flush()
+    mp = Banco(company_id=barbosa.id, banco="MP", agencia="1", conta="9", nome="barbosa · mp")
+    db.add(mp)
+    await db.flush()
+    db.add(StoreInfo(user_id=dono.id, platform="magalu", account_name="fora", banco_id=mp.id))
+    await db.commit()
+    mp_id = mp.id
+    r = await carga(db, gravar=True)
+    assert r.mp is None
+    assert r.avisos == ["linha MP da Barbosa em uso em 1 conta: nada mexido (confira à mão)"]
+    db.expire_all()
+    assert (await db.scalar(select(Banco.tipo).where(Banco.id == mp_id))) == "banco"
 
 
 # ─────────────────────────────────────────────── a migration 0698
