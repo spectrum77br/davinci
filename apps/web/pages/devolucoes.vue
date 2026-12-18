@@ -478,7 +478,7 @@ function pedidos(rows: Item[]): number {
   return new Set(rows.map((i) => i.pedido_bling)).size
 }
 // Com o filtro Etapa aplicado: é o que a lista mostra antes de qualquer
-// recorte. Etiquetas e "Onde agir" contam daqui — o número do botão é o
+// recorte. "Onde agir" conta daqui — o número do botão é o
 // número de linhas que o clique lista (quem cuida só da Fraude vê só a Fraude).
 const comEtapa = computed(() =>
   etapaFilter.value === 'all' ? base.value : base.value.filter((i) => i.etapa === etapaFilter.value),
@@ -516,27 +516,10 @@ function clicarCartao(k: string) {
   recorte.value = ''
   etapaFilter.value = k === 'all' || etapaFilter.value === k ? 'all' : (k as Etapa)
 }
-const SITUACAO_DOT: Record<string, string> = {
-  'aguardando devolução': 'bg-amber-500', manutenção: 'bg-indigo-600', problemas: 'bg-red-600',
-  resolvido: 'bg-emerald-600', extraviado: 'bg-red-600', perdimento: 'bg-slate-500',
-}
-const statusPills = computed(() => {
-  const m = new Map<string, Set<string | null>>()
-  for (const i of comEtapa.value) {
-    const nome = i.situacao_bling_nome || 'sem situação'
-    if (!m.has(nome)) m.set(nome, new Set())
-    m.get(nome)!.add(i.pedido_bling)
-  }
-  return [...m.entries()]
-    .map(([nome, s]) => ({ nome, n: s.size, dot: SITUACAO_DOT[nome.toLowerCase()] || 'bg-slate-400' }))
-    .sort((a, b) => b.n - a.n)
-})
-
 const filtrados = computed(() => {
   let rows = comEtapa.value
   const r = recorte.value
   if (r === 'falta_lancar') rows = rows.filter((i) => !i.resolvido && i.falta_lancar)
-  else if (r.startsWith('bling:')) rows = rows.filter((i) => (i.situacao_bling_nome || 'sem situação') === r.slice(6))
   else if (r.startsWith('agir:')) {
     const a = AGIR.find((x) => x.chave === r.slice(5))
     if (a) rows = rows.filter((i) => !i.resolvido && a.teste(i))
@@ -801,11 +784,6 @@ function tituloLanc(l: Lancamento): string {
   const estoque = l.sku_lancado ? ` · entrou no estoque em ${l.sku_lancado}` : ''
   return `${l.sku || ''}: ${rotuloLanc(l)}${estoque}${l.motivo ? ` · ${l.motivo}` : ''}`
 }
-// "Aguardando Devolução" não cabe numa linha: 1ª palavra em cima, o resto embaixo.
-function duasLinhas(nome: string): [string, string] {
-  const k = nome.indexOf(' ')
-  return k < 0 ? [nome, ''] : [nome.slice(0, k), nome.slice(k + 1)]
-}
 function alternarRecorte(k: string) {
   recorte.value = recorte.value === k ? '' : k
 }
@@ -833,18 +811,18 @@ watch(dataIni, () => { if (mostrar.value !== 'abertas') void load() })
 // ── Excel (csv que o Excel abre) ────────────────────────────────────────
 function exportar() {
   const cab = [
-    'Data', 'Bling', 'Nº na plataforma', 'Plataforma', 'Conta', 'Cliente', 'SKU', 'Produto', 'Etapa', 'Dias', 'Prazo',
+    'Data', 'Nº na plataforma', 'Plataforma', 'Conta', 'Cliente', 'SKU', 'Produto', 'Etapa', 'Dias', 'Prazo',
     'Prazo de', 'Reemb. cliente', 'Valor reemb. cliente', 'Localização', 'Rastreio', 'Vídeo envio',
-    'Vídeo abertura', 'Foto', 'Condição', 'SKU lançado', 'Chamado', 'Status Bling', 'Observação',
+    'Vídeo abertura', 'Foto', 'Condição', 'SKU lançado', 'Chamado', 'Observação',
   ]
   const linhas = filtrados.value.map((i) => [
-    ddmmaaaa(i.data), i.pedido_bling, i.pedido_marketplace, nomePlataforma(i.plataforma),
+    ddmmaaaa(i.data), i.pedido_marketplace || i.pedido_bling, nomePlataforma(i.plataforma),
     contaDe(i), i.cliente, i.sku, i.produto, etapaRotulo(i), i.dias_em_devolucao ?? '', i.prazo_em ? ddmmaaaa(i.prazo_em) : '',
     i.prazo_tipo, i.reembolso == null ? '' : i.reembolso ? 'Sim' : 'Não',
     i.reembolso_valor != null ? i.reembolso_valor.toFixed(2).replace('.', ',') : '', i.localizacao, i.rastreio,
     i.video_link ? 'Sim' : i.video_status === 'pendente' ? 'pedido' : '', temAbertura(i) ? 'Sim' : '',
     temFoto(i) ? 'Sim' : '', i.lancamentos.map(rotuloLanc).join(' / '), i.lancamentos.map((l) => l.sku_lancado || l.sku || '').join(' / '),
-    i.chamado ? (i.tem_chamado_aberto ? 'Aberto' : 'Encerrado') : '', i.situacao_bling_nome, obsDaLinha(i),
+    i.chamado ? (i.tem_chamado_aberto ? 'Aberto' : 'Encerrado') : '', obsDaLinha(i),
   ])
   const csv = [cab, ...linhas]
     .map((l) => l.map((c) => `"${String(c ?? '').replace(/"/g, '""')}"`).join(';'))
@@ -1511,23 +1489,6 @@ const lidoHa = computed(() => {
       </button>
     </div>
 
-    <!-- Status Bling -->
-    <div v-if="statusPills.length" class="flex flex-wrap items-center gap-3 rounded-md border bg-card px-3 py-1.5 text-xs">
-      <span class="text-[13px]">Status Bling dos pedidos</span>
-      <button
-        v-for="sp in statusPills"
-        :key="sp.nome"
-        type="button"
-        class="inline-flex items-center gap-1.5 rounded bg-muted px-2 py-0.5 focus:outline-none focus-visible:ring-2 focus-visible:ring-primary"
-        :class="recorte === `bling:${sp.nome}` ? 'ring-2 ring-primary' : ''"
-        @click="alternarRecorte(`bling:${sp.nome}`)"
-      >
-        <span class="size-[7px] rounded-full" :class="sp.dot" />
-        {{ sp.n }} {{ sp.nome }}
-      </button>
-      <span class="ml-auto hidden text-[11px] text-muted-foreground lg:inline">clique numa etiqueta ou num cartão para filtrar</span>
-    </div>
-
     <div v-if="error" class="text-sm text-red-500">erro: {{ error }}</div>
 
     <!-- "Onde agir hoje" do lado da lista a partir de xl, igual Logística e Chamados
@@ -1550,25 +1511,24 @@ const lidoHa = computed(() => {
                  recolhido cabe tudo. O mínimo = soma das larguras fixas + ~120 px pra
                  Localização (16/11: a coluna Cliente entrou com 130 px e a Localização,
                  sem esse acréscimo, ficou com zero e os títulos encavalaram). -->
-            <table class="w-full table-fixed border-collapse text-[11.5px]" :class="veCusto ? 'min-w-[1904px]' : 'min-w-[1820px]'">
+            <table class="w-full table-fixed border-collapse text-[11.5px]" :class="veCusto ? 'min-w-[1754px]' : 'min-w-[1670px]'">
               <colgroup>
-                <col class="w-8" data-coluna="selecao"><col class="w-[42px]"><col class="w-[58px]"><col class="w-[148px]"><col class="w-[88px]"><col class="w-[130px]"><col class="w-[112px]"><col class="w-[168px]">
+                <col class="w-8" data-coluna="selecao"><col class="w-[42px]"><col class="w-[148px]"><col class="w-[88px]"><col class="w-[130px]"><col class="w-[112px]"><col class="w-[168px]">
                 <col class="w-[90px]"><col class="w-[36px]"><col class="w-[90px]"><col class="w-[70px]"><col>
                 <col class="w-[40px]"><col class="w-[60px]"><col class="w-[36px]">
-                <col class="w-[150px]"><col class="w-[96px]"><col class="w-[92px]"><col v-if="veCusto" class="w-[84px]"><col class="w-[160px]">
+                <col class="w-[150px]"><col class="w-[96px]"><col v-if="veCusto" class="w-[84px]"><col class="w-[160px]">
               </colgroup>
               <thead class="sticky top-0 z-10 bg-muted text-[10px] uppercase tracking-wide text-muted-foreground">
                 <tr>
                   <th class="border-b px-2 py-1" rowspan="2" aria-label="Seleção" data-coluna="selecao" />
-                  <th class="border-b px-1.5 py-1 text-center font-semibold" colspan="7">Pedido</th>
+                  <th class="border-b px-1.5 py-1 text-center font-semibold" colspan="6">Pedido</th>
                   <th class="border-b border-l border-l-slate-300 px-1.5 py-1 text-center font-semibold dark:border-l-slate-600" colspan="5">Devolução</th>
                   <th class="border-b border-l border-l-slate-300 px-1.5 py-1 text-center font-semibold dark:border-l-slate-600" colspan="3">Provas</th>
-                  <th class="border-b border-l border-l-slate-300 px-1.5 py-1 text-center font-semibold dark:border-l-slate-600" :colspan="veCusto ? 5 : 4">Lançamento</th>
+                  <th class="border-b border-l border-l-slate-300 px-1.5 py-1 text-center font-semibold dark:border-l-slate-600" :colspan="veCusto ? 4 : 3">Lançamento</th>
                 </tr>
                 <tr>
                   <th v-if="periodoPor === 'fechamento'" class="border-b px-1.5 py-1 text-center font-semibold text-emerald-700 dark:text-emerald-400" title="Data de fechamento: o dia em que a peça entrou no estoque ou foi lançada como Perdimento / Extraviado / Não devolvido (a data do pedido fica no passar do mouse)">Fechou</th>
                   <th v-else class="border-b px-1.5 py-1 text-center font-semibold" title="Data do pedido">Data</th>
-                  <th class="border-b px-1.5 py-1 text-center font-semibold" title="Número do pedido no Bling">Bling</th>
                   <th class="border-b px-1.5 py-1 text-center font-semibold" title="Número do pedido na plataforma (um clique seleciona para copiar)">Nº na plataforma</th>
                   <th class="border-b px-1.5 py-1 text-center font-semibold">Conta</th>
                   <th class="border-b px-1.5 py-1 text-left font-semibold" title="Nome do cliente (cidade/UF no passar do mouse)">Cliente</th>
@@ -1584,14 +1544,13 @@ const lidoHa = computed(() => {
                   <th class="border-b px-1.5 py-1 text-center font-semibold" title="Fotos da devolução">Foto</th>
                   <th class="border-b border-l border-l-slate-300 px-1.5 py-1 text-center font-semibold dark:border-l-slate-600" title="Uma linha por peça lançada: como ficou (Novo, Usado, Perdimento, no técnico) e o SKU em que entrou no estoque">Condição</th>
                   <th class="border-b px-1.5 py-1 text-center font-semibold" title="Chamado mais recente do pedido. O botãozinho abre na aba Chamados.">Chamado</th>
-                  <th class="border-b px-1.5 py-1 text-center font-semibold" title="Situação do pedido no Bling">Status Bling</th>
                   <th v-if="veCusto" class="border-b px-1.5 py-1 text-center font-semibold" title="A conta da devolução, por pedido: o que o chamado ganhou menos o custo (produto perdido ou conserto)">Reembolso</th>
                   <th class="border-b px-1.5 py-1 text-left font-semibold" title="Observação do pedido">Obs.</th>
                 </tr>
               </thead>
               <tbody>
                 <tr v-if="loading && !items.length">
-                  <td :colspan="veCusto ? 21 : 20" class="py-8 text-center text-muted-foreground"><RefreshCw class="mr-1.5 inline size-4 animate-spin" /> carregando…</td>
+                  <td :colspan="veCusto ? 19 : 18" class="py-8 text-center text-muted-foreground"><RefreshCw class="mr-1.5 inline size-4 animate-spin" /> carregando…</td>
                 </tr>
                 <tr
                   v-for="(i, n) in filtrados"
@@ -1613,11 +1572,13 @@ const lidoHa = computed(() => {
                     <span v-else class="text-muted-foreground">—</span>
                   </td>
                   <td v-else class="px-1.5 py-1.5 text-center text-muted-foreground" :title="ddmmaaaa(i.data)">{{ ddmm(i.data) }}</td>
-                  <td class="px-1.5 py-1.5 text-center font-mono font-bold" :class="primeiraVisivel(n) ? '' : 'text-muted-foreground'">{{ i.pedido_bling || '—' }}</td>
                   <!-- 16/11: sem cortar ("o número do pedido na plataforma tá cortando") — cabe
-                       numa linha até 19 caracteres (TikTok, Amazon); mais que isso quebra. -->
-                  <td class="break-all px-1.5 py-1.5 text-center font-mono text-[10.5px] leading-tight" :title="i.pedido_marketplace || undefined">
-                    <span v-if="i.pedido_marketplace" class="cursor-text select-all" @click.stop>{{ i.pedido_marketplace }}</span><span v-else class="text-muted-foreground">—</span>
+                       numa linha até 19 caracteres (TikTok, Amazon); mais que isso quebra.
+                       Prévia 185 (M-1089, 17/12/2026): a coluna "Bling" saiu; o negrito da 1ª linha
+                       do pedido passou para cá e, sem nº da plataforma (balcão, interno), aparece
+                       o nº que o pedido já tem. -->
+                  <td class="break-all px-1.5 py-1.5 text-center font-mono text-[10.5px] font-bold leading-tight" :class="primeiraVisivel(n) ? '' : 'text-muted-foreground'" :title="i.pedido_marketplace || i.pedido_bling || undefined" data-numero-pedido>
+                    <span v-if="i.pedido_marketplace || i.pedido_bling" class="cursor-text select-all" @click.stop>{{ i.pedido_marketplace || i.pedido_bling }}</span><span v-else class="text-muted-foreground">—</span>
                   </td>
                   <td class="px-1.5 py-1.5 text-center leading-tight" :title="i.loja || ''">
                     <div class="line-clamp-2 break-words">{{ contaDe(i) }}</div>
@@ -1691,13 +1652,6 @@ const lidoHa = computed(() => {
                     </span>
                     <span v-else class="text-muted-foreground">—</span>
                   </td>
-                  <td class="px-1.5 py-1.5 text-center text-[11px] leading-tight" :title="i.situacao_bling_nome || ''">
-                    <template v-if="i.situacao_bling_nome">
-                      <div>{{ duasLinhas(i.situacao_bling_nome)[0] }}</div>
-                      <div v-if="duasLinhas(i.situacao_bling_nome)[1]" class="text-[10px] text-muted-foreground">{{ duasLinhas(i.situacao_bling_nome)[1] }}</div>
-                    </template>
-                    <span v-else class="text-muted-foreground">—</span>
-                  </td>
                   <td v-if="veCusto" class="overflow-hidden whitespace-nowrap px-1.5 py-1.5 text-center leading-tight" :title="contaDaLinha(i, n) ? `recebido ${brl(contaDaLinha(i, n)!.recebido)} − custo ${brl(contaDaLinha(i, n)!.custo_produto + contaDaLinha(i, n)!.custo_manutencao)}` : ''">
                     <template v-if="contaDaLinha(i, n)">
                       <div class="font-semibold" :class="contaDaLinha(i, n)!.resultado < 0 ? 'text-red-700 dark:text-red-400' : 'text-emerald-700 dark:text-emerald-400'">{{ sinal(contaDaLinha(i, n)!.resultado) }}</div>
@@ -1735,7 +1689,7 @@ const lidoHa = computed(() => {
                   </td>
                 </tr>
                 <tr v-if="!loading && !filtrados.length">
-                  <td :colspan="veCusto ? 21 : 20" class="px-3 py-6 text-center text-muted-foreground">
+                  <td :colspan="veCusto ? 19 : 18" class="px-3 py-6 text-center text-muted-foreground">
                     {{ items.length ? 'nenhuma devolução com esses filtros' : 'nenhuma devolução aqui' }}
                     <template v-if="search.trim()">
                       · <button type="button" class="font-semibold text-primary underline disabled:opacity-50" :disabled="procurando" title="Procura o pedido no histórico inteiro: resolvidas, antigas e pedidos que ainda não caíram em Aguardando Devolução" @click="abrirPedido(search)">{{ procurando ? 'procurando…' : `procurar “${search.trim()}” no histórico` }}</button>

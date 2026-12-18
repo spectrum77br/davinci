@@ -586,7 +586,8 @@ const AIRFRYER = 'MK700003 · e010 · Airfryer'
     await t.clicar(aba('Outras'))
     assert.equal(t.contador(), '1 produto · 0 selecionados')
     await t.clicar(aba('Todas'))
-    // O Excel: o Nome do cadastro; não reconhecida, o texto gravado.
+    // O Excel: o Nome do cadastro; não reconhecida, o texto gravado. M-1089: sem a coluna 'Bling',
+    // Plataforma é a [2] e Conta a [3].
     let blob = null
     const criar = URL.createObjectURL
     URL.createObjectURL = (b) => { blob = b; return 'blob:teste' }
@@ -595,10 +596,10 @@ const AIRFRYER = 'MK700003 · e010 · Airfryer'
     URL.createObjectURL = criar
     const csv = await blob.text()
     const linhaCsv = (pedido) => csv.split('\r\n').find((l) => l.includes(`"${pedido}"`)).split(';')
-    assert.equal(linhaCsv('A1')[3], '"ML"')
-    assert.equal(linhaCsv('A1')[4], '"Jlas 2"')
-    assert.equal(linhaCsv('A3')[3], '"Temu"')
-    assert.equal(linhaCsv('A5')[3], '"Melhor Envio"')
+    assert.equal(linhaCsv('A1')[2], '"ML"')
+    assert.equal(linhaCsv('A1')[3], '"Jlas 2"')
+    assert.equal(linhaCsv('A3')[2], '"Temu"')
+    assert.equal(linhaCsv('A5')[2], '"Melhor Envio"')
     // A janela: Nome no topo; o bloco Chamado recebe o MESMO valor de antes ("Mercado Livre").
     await t.clicar(t.linha('A1 · s1 · P1'))
     assert.ok(texto(t.el).includes('Jlas 2 · ML'), 'topo da janela com o Nome do cadastro')
@@ -612,6 +613,58 @@ const AIRFRYER = 'MK700003 · e010 · Airfryer'
     await esperar()
     t.fim()
   }
+  // ---------------------------------------------------------------- M-1089 (Prévia 185): sem "Bling" e "Status Bling"
+  {
+    const M1089 = () => ({
+      ...painel(false),
+      items: [
+        ...painel(false).items,
+        // Balcão: sem nº da plataforma, a célula mostra o nº que o pedido já tem.
+        item({ pedido_bling: '313800', pedido_marketplace: null, plataforma: null, loja: 'Balcão', sku: 'x9', produto: 'Fone', situacao_bling_nome: 'Atendido' }),
+      ],
+      total_pedidos: 4,
+    })
+    const t = await montar({ lista: M1089 })
+    const cabecalho = [...t.el.querySelectorAll('thead tr:nth-child(2) th')].map(texto)
+    assert.deepEqual(cabecalho.slice(0, 7), ['Data', 'Nº na plataforma', 'Conta', 'Cliente', 'SKU', 'Produto', 'Etapa'], 'a coluna Bling saiu')
+    assert.ok(!cabecalho.includes('Bling') && !cabecalho.includes('Status Bling'), 'sem "Bling" e sem "Status Bling"')
+    assert.equal(cabecalho[cabecalho.length - 2], 'Chamado', 'depois do Chamado vem a Obs. (o Status Bling saiu)')
+    assert.doesNotMatch(texto(t.el), /Status Bling/, 'a faixa "Status Bling dos pedidos" saiu')
+    assert.doesNotMatch(texto(t.el), /clique numa etiqueta/)
+    // As larguras: cada <col> casa com uma coluna, e os grupos de cima somam o mesmo.
+    const cols = t.el.querySelectorAll('colgroup col').length
+    const grupos = [...t.el.querySelectorAll('thead tr:first-child th')].reduce((s, th) => s + Number(th.getAttribute('colspan') || 1), 0)
+    assert.equal(cols, 18, '18 colunas sem custo (eram 20)')
+    assert.equal(grupos, cols)
+    assert.equal([...t.linha(MALA18).children].length, cols)
+    assert.deepEqual([...t.el.querySelectorAll('thead tr:first-child th')].map((th) => th.getAttribute('colspan')), [null, '6', '5', '3', '3'])
+    assert.match(t.el.querySelector('table').className, /min-w-\[1670px\]/)
+    // A célula do nº: negrito na 1ª linha do pedido e apagada na 2ª; o balcão com o nº de hoje.
+    const numero = (nome) => t.linha(nome).querySelector('[data-numero-pedido]')
+    assert.equal(texto(numero(MALA18)), 'MK700001')
+    assert.match(numero(MALA18).className, /font-bold/)
+    assert.doesNotMatch(numero(MALA18).className, /text-muted-foreground/)
+    assert.match(numero(MALA24).className, /text-muted-foreground/, '2ª linha do mesmo pedido apagada')
+    assert.equal(texto(numero('313800 · x9 · Fone')), '313800', 'sem nº da plataforma: o nº de hoje')
+    assert.doesNotMatch(texto(t.linha('313800 · x9 · Fone')), /Atendido/, 'a situação não aparece na linha')
+    // O Excel: sem 'Bling' e sem 'Status Bling'; o balcão leva o nº de hoje em 'Nº na plataforma'.
+    let blob = null
+    const criar = URL.createObjectURL
+    URL.createObjectURL = (b) => { blob = b; return 'blob:teste' }
+    window.HTMLAnchorElement.prototype.click = function () {}
+    await t.clicar([...t.el.querySelectorAll('button')].find((b) => (b.title || '').startsWith('Baixa as')))
+    URL.createObjectURL = criar
+    const csv = (await blob.text()).replace(/^﻿/, '')
+    const [cab, ...linhas] = csv.split('\r\n').map((l) => l.split(';').map((c) => c.replace(/^"|"$/g, '')))
+    assert.deepEqual(cab.slice(0, 3), ['Data', 'Nº na plataforma', 'Plataforma'])
+    assert.ok(!cab.includes('Bling') && !cab.includes('Status Bling'), 'o Excel sem as duas colunas')
+    assert.equal(cab[cab.length - 1], 'Observação')
+    assert.equal(cab[cab.length - 2], 'Chamado')
+    assert.ok(linhas.every((l) => l.length === cab.length), 'cada linha com o mesmo nº de colunas do cabeçalho')
+    assert.ok(linhas.some((l) => l[1] === '313800'), 'balcão: o nº de hoje na coluna do nº da plataforma')
+    assert.ok(!csv.includes('Aguardando Devolução') && !csv.includes('Atendido'), 'a situação não vai pro Excel')
+    t.fim()
+  }
   // O filtro guardado aceita qualquer código do cadastro ('temu'), 'outras' e 'todas'; o resto não.
   for (const [p, esperado] of [['temu', 'Temu'], ['outras', 'Outras'], ['todas', 'Todas'], ['xyz', 'Todas']]) {
     const t = await montar({ filtroSalvo: { p, c: 'all', e: 'all' } })
@@ -623,6 +676,8 @@ const AIRFRYER = 'MK700003 · e010 · Airfryer'
   // O servidor desenha com a reserva; depois de montar, as abas são redesenhadas (a :key muda), para a aba
   // marcada não ficar no lugar errado depois de reordenar o cadastro (a hidratação não acerta a classe).
   const fonteDev = ler('../pages/devolucoes.vue')
+  // M-1089: a faixa da situação e as funções que só ela usava saíram (o recorte 'bling:' também).
+  assert.doesNotMatch(fonteDev, /statusPills|SITUACAO_DOT|duasLinhas|'bling:'/)
   assert.match(fonteDev, /<div :key="montado \? 'abas' : 'abas-servidor'" class="flex flex-wrap gap-0\.5 text-xs font-semibold">\s*<button\s+v-for="t in PLATAFORMAS"/)
   assert.match(fonteDev, /onMounted\(\(\) => \{ montado\.value = true \}\)/)
 
