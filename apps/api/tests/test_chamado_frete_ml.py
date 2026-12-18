@@ -430,8 +430,15 @@ async def test_vigia_consulta_que_nao_abriu_e_fecha_quando_abre(db):
     ).scalar_one()
     assert oc.chave == f"refund:{ref.id}"
     assert oc.fechada_em is None
-    assert "297991" in oc.titulo
+    # Prévia 185 (M-1078): o pedido com o Nome do ml no cadastro (a reserva: "ML") + nº da venda;
+    # o "(venda …)" sai do detalhe. A chave e o link seguem pelo pedido_bling.
+    assert oc.titulo == (
+        "Frete do ML sem consulta aberta: pedido ML 2000015092875717 (ML Velasco, R$ 8,17)"
+    )
+    assert "no pedido ML 2000015092875717: " in (oc.detalhe or "")
+    assert "(venda" not in (oc.detalhe or "") and "297991" not in (oc.detalhe or "")
     assert "não conseguiu abrir" in (oc.detalhe or "")
+    assert oc.link == "/chamados?search=297991"
 
     # a pessoa abriu a consulta e ligou o nº: some do vigia
     ch.chamado = "485099999"
@@ -455,3 +462,34 @@ def test_link_do_anuncio():
     assert cf.link_anuncio("MLB4803162551") == "https://produto.mercadolivre.com.br/MLB-4803162551"
     assert cf.link_anuncio("MLB-4803162551") == "https://produto.mercadolivre.com.br/MLB-4803162551"
     assert cf.link_anuncio(None) is None
+
+
+async def test_vigia_sem_o_numero_da_venda_usa_o_de_hoje(db, monkeypatch):
+    """Prévia 185 (M-1078): sem o nº da venda no reembolso, o texto leva o nº de hoje."""
+    await _config(db, horas_parado=24)
+    ref = await _refund(db)
+    await cf.chamado_frete_ml_run(db, agora=AGORA)
+    (ch,) = await _chamados(db)
+    ab = await _abertura(db, ch)
+    ab.status = "falhou"
+    ab.erro = "humano: sem venda"
+    await db.commit()
+    parados_de_verdade = cf._parados
+
+    async def _sem_venda(session, **kw):
+        out = await parados_de_verdade(session, **kw)
+        for refund, *_ in out:
+            refund.pedido_marketplace = None  # só na memória: o texto lê daqui
+        return out
+
+    monkeypatch.setattr(cf, "_parados", _sem_venda)
+    out = await cf.chamado_frete_ml_run(db, agora=AGORA + timedelta(hours=30))
+    assert out["parados"] == 1
+    oc = (
+        await db.execute(
+            select(OuvidoriaOcorrencia).where(OuvidoriaOcorrencia.robo_chave == cf.ROBO)
+        )
+    ).scalar_one()
+    assert oc.chave == f"refund:{ref.id}"
+    assert oc.titulo.startswith("Frete do ML sem consulta aberta: pedido 297991 (ML Velasco")
+    assert "no pedido 297991: " in (oc.detalhe or "") and "(venda" not in (oc.detalhe or "")

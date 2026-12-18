@@ -260,7 +260,9 @@ async def test_atualizar_prazos_tiktok_grava_e_avisa(db, tiktok, threema):
     await db.refresh(dev)
     assert dev.prazo_contestacao == tiktok.prazos["vigia"]
     assert dev.aviso_prazo_at is not None
-    assert "Pedido 290845 (injox)" in threema.enviados[0][0]
+    # Prévia 185 (M-1078): nome do cadastro (a reserva: "TikTok") + nº da plataforma.
+    assert f"Pedido TikTok {OID_TT} (injox)" in threema.enviados[0][0]
+    assert "290845" not in threema.enviados[0][0]
 
 
 class _FakeThreema:
@@ -296,21 +298,31 @@ def threema(monkeypatch):
 async def test_avisar_prazos_so_motivo_vazio_perto_do_prazo_uma_vez(db, threema):
     agora = datetime.now(UTC)
     perto = agora + timedelta(hours=10)
+    # Prévia 185 (M-1078): com o nº da plataforma (e sem loja no espelho: sem o nome), ele; sem
+    # o nº da plataforma, o nº de hoje.
     alvo = await _dev(db, prazo_contestacao=perto)
-    vazio_str = await _dev(db, pedido_bling="2", motivo_devolucao="", prazo_contestacao=perto)
-    com_motivo = await _dev(
-        db, pedido_bling="3", motivo_devolucao="Item faltando", prazo_contestacao=perto
+    vazio_str = await _dev(
+        db, pedido_bling="2", pedido_marketplace=None, motivo_devolucao="", prazo_contestacao=perto
     )
-    longe = await _dev(db, pedido_bling="4", prazo_contestacao=agora + timedelta(days=3))
-    vencida = await _dev(db, pedido_bling="5", prazo_contestacao=agora - timedelta(hours=1))
-    sem_prazo = await _dev(db, pedido_bling="6")
+    com_motivo = await _dev(
+        db, pedido_bling="3", pedido_marketplace="MK3", motivo_devolucao="Item faltando",
+        prazo_contestacao=perto,
+    )
+    longe = await _dev(
+        db, pedido_bling="4", pedido_marketplace="MK4", prazo_contestacao=agora + timedelta(days=3)
+    )
+    vencida = await _dev(
+        db, pedido_bling="5", pedido_marketplace="MK5", prazo_contestacao=agora - timedelta(hours=1)
+    )
+    sem_prazo = await _dev(db, pedido_bling="6", pedido_marketplace="MK6")
 
     assert await svc.avisar_prazos(db) == 2
     assert len(threema.enviados) == 1
     texto, destinos = threema.enviados[0]
     assert destinos == ["ABCDEFGH"]
-    assert "SEM MOTIVO" in texto and "Pedido 291835 (barbosa)" in texto and "Pedido 2 (" in texto
-    assert "Pedido 3" not in texto and "Pedido 4" not in texto and "Pedido 5" not in texto
+    assert "SEM MOTIVO" in texto and "Pedido 2509X (barbosa)" in texto and "Pedido 2 (" in texto
+    assert "291835" not in texto
+    assert "MK3" not in texto and "MK4" not in texto and "MK5" not in texto
     assert perto.astimezone(svc.BRT).strftime("%d/%m %H:%M") in texto
 
     for d in (alvo, vazio_str, com_motivo, longe, vencida, sem_prazo):
@@ -342,17 +354,26 @@ async def test_avisar_prazos_ignora_novo_e_junta_o_kit(db, threema):
     motivo em outra peça também avisava."""
     agora = datetime.now(UTC)
     cedo, tarde = agora + timedelta(hours=5), agora + timedelta(hours=9)
-    novo = await _dev(db, pedido_bling="10", condicao_produto="Novo", prazo_contestacao=cedo)
+    # Sem o nº da plataforma (M-1078): o texto leva o nº de hoje.
+    sem_mk = {"pedido_marketplace": None}
+    novo = await _dev(
+        db, pedido_bling="10", condicao_produto="Novo", prazo_contestacao=cedo, **sem_mk
+    )
     kit = [
         await _dev(
-            db, pedido_bling="11", sku=f"k{i}", condicao_produto="Manutenção", prazo_contestacao=p
+            db, pedido_bling="11", sku=f"k{i}", condicao_produto="Manutenção", prazo_contestacao=p,
+            **sem_mk,
         )
         for i, p in enumerate((tarde, cedo, tarde))
     ]
-    fone = await _dev(db, pedido_bling="12", sku="fone", prazo_contestacao=cedo)
-    await _dev(db, pedido_bling="12", sku="cel", motivo_devolucao="Dano funcional / Não funciona")
-    misto = await _dev(db, pedido_bling="13", condicao_produto="Novo", prazo_contestacao=cedo)
-    misto_sem_cond = await _dev(db, pedido_bling="13", sku="b2", prazo_contestacao=cedo)
+    fone = await _dev(db, pedido_bling="12", sku="fone", prazo_contestacao=cedo, **sem_mk)
+    await _dev(
+        db, pedido_bling="12", sku="cel", motivo_devolucao="Dano funcional / Não funciona", **sem_mk
+    )
+    misto = await _dev(
+        db, pedido_bling="13", condicao_produto="Novo", prazo_contestacao=cedo, **sem_mk
+    )
+    misto_sem_cond = await _dev(db, pedido_bling="13", sku="b2", prazo_contestacao=cedo, **sem_mk)
 
     assert await svc.avisar_prazos(db) == 2  # 11 (kit) e 13 (uma peça sem condição)
     texto = threema.enviados[0][0]
@@ -385,3 +406,32 @@ async def test_run_junta_os_dois(db, threema, monkeypatch):
     resumo = await svc.run(db)
     assert resumo["com_prazo"] == 1 and resumo["avisadas"] == 1
     assert len(threema.enviados) == 1
+
+
+async def test_aviso_com_plataforma_da_loja_e_sem_ela(db, threema, make_user):
+    """Prévia 185 (M-1078): a plataforma vem da loja do pedido (BlingOrder → StoreInfo), numa
+    consulta só; pedido sem loja no espelho leva só o nº da plataforma."""
+    user = await make_user()
+    db.add(
+        StoreInfo(user_id=user.id, platform="Shopee", account_name="oliveira", bling_store_id="88")
+    )
+    db.add(
+        BlingOrder(
+            id=uuid4(), numero="314711", numeroloja="2612162AWPSD54", bling_id=654321,
+            situacao="83957", loja="88", data=datetime(2026, 12, 1, 12, 0, tzinfo=UTC),
+            item_index=0, item_codigo="b001.26", item_descricao="Mala", item_quantidade=1,
+        )
+    )
+    await db.commit()
+    perto = datetime.now(UTC) + timedelta(hours=3)
+    await _dev(
+        db, conta="oliveira", pedido_bling="314711", pedido_marketplace="2612162AWPSD54",
+        prazo_contestacao=perto,
+    )
+    await _dev(db, conta="vortan", pedido_bling="314800", pedido_marketplace="MKSOLTO",
+               prazo_contestacao=perto)
+    assert await svc.avisar_prazos(db) == 2
+    texto = threema.enviados[0][0]
+    assert "• Pedido Shopee 2612162AWPSD54 (oliveira) — prazo" in texto
+    assert "• Pedido MKSOLTO (vortan) — prazo" in texto
+    assert "314711" not in texto and "314800" not in texto

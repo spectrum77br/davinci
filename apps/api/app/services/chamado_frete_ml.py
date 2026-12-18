@@ -69,6 +69,8 @@ from app.services import chamados as chamados_svc
 from app.services import ouvidoria
 from app.services.advisory_lock import SYNC_NAMESPACE
 from app.services.logistica_meli import _ML_PLATAFORMAS
+from app.services.pedido_texto import pedido_rotulo
+from app.services.plataformas import plataformas_do_cadastro
 from app.services.refunds_freight_sync import _MIN_PREJUIZO, ML_VENDA_MINIMA
 
 logger = structlog.get_logger()
@@ -485,22 +487,29 @@ async def chamado_frete_ml_run(session: AsyncSession, *, agora: datetime | None 
                 r.contadores["criados"] += 1
 
         # 2) vigia: consulta que não abriu
-        for refund, ch, abertura in await _parados(
+        parados = await _parados(
             session, agora=agora, janela_dias=janela, horas_parado=horas_parado
-        ):
+        )
+        # Prévia 185 (M-1078): o pedido no texto com o Nome do ml no cadastro + nº da venda; sem
+        # ele, o nº de hoje. A chave e o link seguem pelo pedido_bling.
+        plataformas = await plataformas_do_cadastro(session) if parados else None
+        for refund, ch, abertura in parados:
             r.contadores["parados"] += 1
             motivo = _por_que(ch, abertura, agora)
+            pedido = pedido_rotulo(
+                "ml", refund.pedido_marketplace, refund.pedido_bling, plataformas
+            )
             row = await r.registrar(
                 chave=f"refund:{refund.id}",
                 titulo=(
-                    f"Frete do ML sem consulta aberta: pedido {refund.pedido_bling} "
+                    f"Frete do ML sem consulta aberta: pedido {pedido} "
                     f"({refund.conta}, {_moeda(refund.prejuizo)})"
                 )[:200],
                 plataforma="ml",
                 conta=refund.conta,
                 detalhe=(
                     f"Diferença de frete de {_moeda(refund.prejuizo)} no pedido "
-                    f"{refund.pedido_bling} (venda {refund.pedido_marketplace or '—'}): {motivo}. "
+                    f"{pedido}: {motivo}. "
                     f"O ML não aceita a cobrança depois de 30 dias da venda."
                 ),
                 acao=(

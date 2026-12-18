@@ -340,3 +340,24 @@ async def test_reembolso_rapido_sem_a_ia_continua_avisando(db, monkeypatch):
     assert r["humano"] == 1 and r["novo"] == 1
     assert any(svc.MARCA in n and "Precisa de gente" in n for n in await _notas(db, ch))
     assert enviados and "307730" in enviados[0] and "reembolso rápido" in enviados[0]
+
+
+async def test_aviso_com_o_nome_e_o_numero_da_plataforma(db, monkeypatch):
+    """Prévia 185 (M-1078, 17/12/2026): com o nº da plataforma, nome + nº e a loja só com a
+    conta; sem ele, como antes (nº de hoje e "plataforma conta"); sem pedido nenhum, "—"."""
+    enviados = _sem_threema(monkeypatch)
+    com = await _caso(db, pedido="314711", erro="devolucao_sem_foto")
+    com.pedido_marketplace = "2612162AWPSD54"
+    await _caso(db, pedido="314712", erro="devolucao_sem_foto")
+    await _caso(db, pedido=None, erro="devolucao_sem_foto")
+    await db.commit()
+
+    r = await svc.varrer(db)
+
+    assert r["humano"] == 3 and len(enviados) == 1
+    texto = enviados[0]
+    assert "• Shopee 2612162AWPSD54 (Shopee Marquezini) — R$ 6.700,00, parado há 2 dia(s)" in texto
+    assert "314711" not in texto
+    assert "• 314712 (Shopee Shopee Marquezini) — R$ 6.700,00" in texto
+    assert "• — (Shopee Shopee Marquezini) — R$ 6.700,00" in texto
+    assert "None" not in texto
