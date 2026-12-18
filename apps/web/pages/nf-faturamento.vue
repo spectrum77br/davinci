@@ -10,8 +10,10 @@ import { isoDateBrt, isoToday } from '~/lib/date'
 
 // M-807 (11/12/2026, Prévia 146, 1 de 3): o Faturamento NF recebe as colunas da Logística › Notas
 // fiscais, UMA linha por pedido (casando pelo número do pedido), sem as colunas de Etiqueta, e a
-// barra da Pedidos: busca | Plataforma | Contas | Situação | Faturamento | Notas | Data | Conferir
+// barra da Pedidos: busca | Plataforma | Contas | Faturamento | Notas | Data | Conferir
 // frete | Enfileirar | Gerar planilha | Layout | Excel | Atualizar e o contador à direita.
+// M-1084 (17/12/2026, Prévia 185 lote 2): saem as colunas Pedido e Situação (e o filtro Situação);
+// o pedido aparece pelo nº da plataforma (sem ele, o nº que o pedido já tem).
 // É tela de NF: só lê e mostra. Duas leituras, cada uma com a cerca de sempre:
 //   - /api/nf-cadastro/faturamento (permissão do Faturamento NF): os pedidos das contas com cadastro
 //     de NF, as etapas e, desde a M-807, SKU/Produto/Valor do pedido e o dia do envio;
@@ -88,7 +90,7 @@ type NotaLinha = {
   pedido_cancelado: boolean
 }
 // A linha da tela: a do Faturamento com as notas; `soNotas` = enviado que só a Notas fiscais tem
-// (sem etapa nem Situação: "—").
+// (sem etapa: "—").
 type Linha = Row & {
   nf_embalagem: Nf | null
   nf_produto: Nf | null
@@ -356,7 +358,6 @@ function atualizar() {
 const search = ref('')
 const plataformasDesmarcadas = ref<string[]>([])
 const contasDesmarcadas = ref<string[]>([])
-const situacoesDesmarcadas = ref<string[]>([])
 const faturamentosDesmarcados = ref<string[]>([])
 const notasDesmarcadas = ref<string[]>([])
 const buscaContas = ref('')
@@ -404,32 +405,28 @@ const plataformasPresentes = computed<Opcao[]>(() => {
   return sem ? [...lista, { valor: SEM, rotulo: SEM }] : lista
 })
 const contasPresentes = computed(() => opcoesDe(rows.value.map((r) => r.conta)))
-const situacoesPresentes = computed(() => opcoesDe(rows.value.map((r) => r.status_bling)))
 const faturamentosPresentes = computed(() => opcoesDe(rows.value.map(rotuloFaturamento)))
 const contasBuscadas = computed(() => {
   const q = buscaContas.value.trim().toLowerCase()
   return q ? contasPresentes.value.filter((o) => o.rotulo.toLowerCase().includes(q)) : contasPresentes.value
 })
 
-type ChaveFiltro = 'plataforma' | 'contas' | 'situacao' | 'faturamento' | 'notas'
+type ChaveFiltro = 'plataforma' | 'contas' | 'faturamento' | 'notas'
 const FILTROS: { chave: ChaveFiltro; rotulo: string }[] = [
   { chave: 'plataforma', rotulo: 'Plataforma' },
   { chave: 'contas', rotulo: 'Contas' },
-  { chave: 'situacao', rotulo: 'Situação' },
   { chave: 'faturamento', rotulo: 'Faturamento' },
   { chave: 'notas', rotulo: 'Notas' },
 ]
 const desmarcadosDe: Record<ChaveFiltro, typeof plataformasDesmarcadas> = {
   plataforma: plataformasDesmarcadas,
   contas: contasDesmarcadas,
-  situacao: situacoesDesmarcadas,
   faturamento: faturamentosDesmarcados,
   notas: notasDesmarcadas,
 }
 const presentesDe = computed<Record<ChaveFiltro, Opcao[]>>(() => ({
   plataforma: plataformasPresentes.value,
   contas: contasBuscadas.value,
-  situacao: situacoesPresentes.value,
   faturamento: faturamentosPresentes.value,
   notas: OPCOES_NOTAS,
 }))
@@ -460,7 +457,6 @@ const filteredRows = computed(() => {
   const fora = {
     plataforma: new Set(plataformasDesmarcadas.value),
     contas: new Set(contasDesmarcadas.value),
-    situacao: new Set(situacoesDesmarcadas.value),
     faturamento: new Set(faturamentosDesmarcados.value),
     notas: new Set(notasDesmarcadas.value),
   }
@@ -468,7 +464,6 @@ const filteredRows = computed(() => {
   return rows.value.filter((r) => {
     if (fora.plataforma.has(ou(codigoDe(r)))) return false
     if (fora.contas.has(ou(r.conta))) return false
-    if (fora.situacao.has(ou(r.status_bling))) return false
     if (fora.faturamento.has(rotuloFaturamento(r))) return false
     if (fora.notas.has(notasDe(r))) return false
     if (q) {
@@ -552,6 +547,16 @@ function abrirFaixa(destino: 'fila' | 'planilha', pulados: Pulado[]) {
   const itens = pulados.filter((p) => p.bloqueado === true)
   faixa.value = itens.length ? { destino, itens } : null
 }
+// M-1084: o pedido dos avisos e da faixa pelo nº da plataforma ("Shopee 2612162AWPSD54"), lido da
+// linha carregada; sem a linha ou sem o nº da plataforma, o número como veio. A seleção e o corpo do
+// Enfileirar/Gerar planilha seguem pelo nº de hoje.
+function pedidoDoAviso(numero: string): string {
+  const r = rows.value.find((x) => x.pedido_bling === String(numero))
+  const na = r?.pedido_marketplace?.trim()
+  if (!r || !na) return String(numero)
+  const nome = (r.plataforma || '').trim()
+  return nome ? `${nome} ${na}` : na
+}
 function semPontoFinal(s: string): string {
   return String(s ?? '').trim().replace(/[.\s]+$/, '')
 }
@@ -586,7 +591,7 @@ function avisarPedidos(avisos: AvisoPedido[] | undefined) {
       {
         kind: 'warning',
         title: `${avisos.length} aviso(s) — o pedido saiu`,
-        lines: avisos.map((d) => `${d.numero}: ${d.motivo}`),
+        lines: avisos.map((d) => `${pedidoDoAviso(d.numero)}: ${d.motivo}`),
       },
       15000,
     )
@@ -645,7 +650,7 @@ async function gerarPlanilha() {
     if (Number(pulados) > 0) {
       toasts.warning(
         `${ok} pedido(s) na planilha · ${pulados} pulado(s)`,
-        detalhe.map((d) => `${d.numero}: ${d.motivo}`),
+        detalhe.map((d) => `${pedidoDoAviso(d.numero)}: ${d.motivo}`),
       )
     } else {
       toasts.success(`Planilha gerada com ${ok} pedido(s)`)
@@ -668,7 +673,7 @@ async function enfileirar() {
     toasts.warning('Selecione ao menos um pedido')
     return
   }
-  if (!confirm(`Enfileirar a importação de ${numeros.length} pedido(s)? A marionete vai importar no destino (Bling/Upseller) de cada faturador.`)) {
+  if (!confirm(`Enfileirar a importação de ${numeros.length} pedido(s)? A marionete vai importar no sistema de destino de cada faturador.`)) {
     return
   }
   enfileirando.value = true
@@ -681,7 +686,7 @@ async function enfileirar() {
     if (res.pulados.length > 0) {
       toasts.warning(
         `${res.comandos} comando(s) · ${res.pedidos_ok} pedido(s) · ${res.pulados.length} pulado(s)`,
-        res.pulados.map((d) => `${d.numero}: ${d.motivo}`),
+        res.pulados.map((d) => `${pedidoDoAviso(d.numero)}: ${d.motivo}`),
       )
     } else {
       toasts.success(`${res.comandos} comando(s) enfileirado(s) com ${res.pedidos_ok} pedido(s)`)
@@ -802,7 +807,7 @@ async function prefillDoPedido() {
   } catch (e: any) {
     const code = e?.data?.detail?.code || e?.message || 'erro'
     confereErro.value = code === 'nf_pedido_nao_encontrado'
-      ? 'Pedido não encontrado no Bling'
+      ? 'Pedido não encontrado'
       : code === 'nf_origem_cep_missing'
         ? 'CEP de origem não configurado (NF_ORIGEM_CEP)'
         : code
@@ -846,7 +851,7 @@ async function cotarDoPedido() {
   } catch (e: any) {
     const code = e?.data?.detail?.code || e?.message || 'erro'
     confereErro.value = code === 'nf_pedido_nao_encontrado'
-      ? 'Pedido não encontrado no Bling'
+      ? 'Pedido não encontrado'
       : code === 'nf_origem_cep_missing'
         ? 'CEP de origem não configurado (NF_ORIGEM_CEP)'
         : code === 'melhor_envio_token_missing'
@@ -946,11 +951,9 @@ const GRUPOS: { id: GrupoId; nome: string }[] = [
 ]
 const COLUNAS: Coluna[] = [
   { chave: 'data', rotulo: 'Data', grupo: 'pedido' },
-  { chave: 'pedido', rotulo: 'Pedido', grupo: 'pedido' },
   { chave: 'pedido_marketplace', rotulo: 'Nº na plataforma', grupo: 'pedido' },
   { chave: 'plataforma', rotulo: 'Plataforma', grupo: 'pedido' },
   { chave: 'conta', rotulo: 'Conta', grupo: 'pedido' },
-  { chave: 'situacao', rotulo: 'Situação', grupo: 'pedido' },
   { chave: 'sku', rotulo: 'SKU', grupo: 'anuncio' },
   { chave: 'produto', rotulo: 'Produto', grupo: 'anuncio' },
   { chave: 'valor', rotulo: 'Valor', grupo: 'anuncio' },
@@ -1002,12 +1005,26 @@ function marcarGrupo(g: GrupoId, sim: boolean) {
   colunasOcultas.value = sim ? resto : [...resto, ...dele]
   guardarOcultas()
 }
+// M-1084: a coluna Pedido saiu e o nº do pedido (com o selo de cancelado) foi para "Nº na plataforma".
+// Quem tinha escondido "Nº na plataforma" com o Pedido à mostra continua vendo o pedido: na primeira
+// visita depois da troca ela volta (uma vez só; depois vale o que a pessoa marcar).
+const CHAVE_OCULTAS_M1084 = 'nf-faturamento.colunasOcultas.m1084'
 onMounted(() => {
   try {
     const v = JSON.parse(localStorage.getItem(CHAVE_OCULTAS) || 'null')
-    if (Array.isArray(v) && v.every((x) => typeof x === 'string')) colunasOcultas.value = v
+    if (Array.isArray(v) && v.every((x) => typeof x === 'string')) {
+      colunasOcultas.value = v
+      if (!localStorage.getItem(CHAVE_OCULTAS_M1084) && v.includes('pedido_marketplace') && !v.includes('pedido')) {
+        mostrarColuna('pedido_marketplace', true)
+      }
+    }
   } catch {
     /* guardado estragado: fica o de fábrica */
+  }
+  try {
+    localStorage.setItem(CHAVE_OCULTAS_M1084, '1')
+  } catch {
+    /* navegador sem armazenamento */
   }
 })
 
@@ -1071,11 +1088,9 @@ function celulaExcel(r: Linha, c: Coluna): CelulaPlanilha {
   const nf = nfDe(r, c.chave)
   switch (c.chave) {
     case 'data': { const d = dataDaLinha(r); return d ? { data: d.slice(0, 10) } : null }
-    case 'pedido': return r.pedido_bling
-    case 'pedido_marketplace': return r.pedido_marketplace
+    case 'pedido_marketplace': return r.pedido_marketplace || r.pedido_bling
     case 'plataforma': return r.plataforma
     case 'conta': return r.conta
-    case 'situacao': return r.status_bling
     case 'sku': return r.sku
     case 'produto': return r.produto
     case 'valor': return r.valor ?? null
@@ -1111,7 +1126,7 @@ function goToPage(p: number) {
   page.value = Math.min(Math.max(1, p), totalPages.value)
 }
 watch(
-  [search, plataformasDesmarcadas, contasDesmarcadas, situacoesDesmarcadas, faturamentosDesmarcados, notasDesmarcadas, porData, intervalo],
+  [search, plataformasDesmarcadas, contasDesmarcadas, faturamentosDesmarcados, notasDesmarcadas, porData, intervalo],
   () => {
     page.value = 1
   },
@@ -1429,7 +1444,7 @@ function badgeLabel(status: string): string {
       role="alert"
       data-faixa-bloqueio
     >
-      <p class="min-w-0 flex-1" data-faixa-texto>{{ faixaTitulo }} <template v-for="(p, i) in faixaItens" :key="i">{{ i ? '; ' : '' }}<strong>{{ p.numero }}</strong>: {{ semPontoFinal(p.motivo) }}</template>{{ faixaFim }}</p>
+      <p class="min-w-0 flex-1" data-faixa-texto>{{ faixaTitulo }} <template v-for="(p, i) in faixaItens" :key="i">{{ i ? '; ' : '' }}<strong>{{ pedidoDoAviso(p.numero) }}</strong>: {{ semPontoFinal(p.motivo) }}</template>{{ faixaFim }}</p>
       <button
         type="button"
         class="-mr-1 shrink-0 rounded p-0.5 hover:bg-[rgb(254,226,226)]"
@@ -1509,20 +1524,20 @@ function badgeLabel(status: string): string {
             </td>
             <td v-for="c in colunasVisiveis" :key="c.chave" class="px-3 py-2" :data-col="c.chave" v-bind="c.chave === 'faturamento' ? { 'data-celula-faturamento': '' } : {}">
               <template v-if="c.chave === 'data'"><span class="whitespace-nowrap">{{ fmtData(dataDaLinha(r)) }}</span></template>
-              <template v-else-if="c.chave === 'pedido'">
-                <span class="whitespace-nowrap">{{ r.pedido_bling }}</span>
-                <!-- O pedido está Cancelado no Bling e a nota pode não estar (igual à Notas fiscais). -->
+              <template v-else-if="c.chave === 'pedido_marketplace'">
+                <!-- M-1084: o nº da plataforma (sem ele, o nº que o pedido já tem); sem símbolo, a
+                     tabela tem a coluna Plataforma. -->
+                <span class="whitespace-nowrap">{{ r.pedido_marketplace || r.pedido_bling }}</span>
+                <!-- O pedido está cancelado e a nota pode não estar (igual à Notas fiscais). -->
                 <span
                   v-if="conferirCancelado(r)"
                   class="mx-auto mt-0.5 block w-fit whitespace-nowrap rounded bg-red-100 px-1 text-[10px] font-semibold leading-4 text-red-700"
-                  title="O pedido está Cancelado no Bling. O DaVinci não sabe se a NF também foi cancelada: confira no Bling/SEFAZ."
+                  title="O pedido está cancelado. O DaVinci não sabe se a NF também foi cancelada: confira na SEFAZ."
                   data-pedido-cancelado
                 >Pedido cancelado — conferir NF</span>
               </template>
-              <template v-else-if="c.chave === 'pedido_marketplace'"><span class="whitespace-nowrap">{{ r.pedido_marketplace || '—' }}</span></template>
               <template v-else-if="c.chave === 'plataforma'"><span class="whitespace-nowrap">{{ r.plataforma || '—' }}</span></template>
               <template v-else-if="c.chave === 'conta'"><span class="whitespace-nowrap">{{ r.conta || '—' }}</span></template>
-              <template v-else-if="c.chave === 'situacao'"><span class="whitespace-nowrap">{{ r.status_bling || '—' }}</span></template>
               <template v-else-if="c.chave === 'sku'">
                 <span class="mx-auto line-clamp-2 block min-w-[90px] max-w-[160px] break-words" :title="r.sku || undefined">{{ r.sku || '—' }}</span>
               </template>
@@ -1645,7 +1660,7 @@ function badgeLabel(status: string): string {
             <input
               v-model="pedidoAuto"
               class="w-full rounded-md border bg-background px-2 py-1.5 text-sm"
-              placeholder="Nº do pedido no Bling"
+              placeholder="Nº do pedido na plataforma"
               @keyup.enter="prefillDoPedido"
             />
             <button

@@ -115,6 +115,7 @@ from app.services.melhor_envio import (
 )
 from app.services.nf_etiqueta_declaracao import ItemDeclaracao, reescrever_declaracao
 from app.services.nf_etiqueta_itens import itens_para_declaracao
+from app.services.nf_etiqueta_nome import nome_da_etiqueta, nome_do_arquivo, numeros_da_plataforma
 from app.services.nf_etiqueta_picking import PickingRodape, escrever_picking, ler_picking
 from app.services.nf_etiqueta_transform import (
     EtiquetaTransformError,
@@ -1263,7 +1264,8 @@ async def conferir_frete_pedido(
 
     res = melhor_envio.conferir_frete(cotacoes, pref.frete_projetado)
     return ConferirFretePedidoOut(
-        pedido_bling=body.pedido_bling,
+        # O nº de hoje achado (o digitado pode ter sido o nº da plataforma).
+        pedido_bling=pref.numero or body.pedido_bling,
         from_cep=origem_cep,
         to_cep=pref.to_cep,
         plataforma=pref.plataforma,
@@ -3729,7 +3731,8 @@ async def nf_agent_etiqueta(
         )
     transformado = _picking_do_bling(transformado, pedido_bling, itens_pedido, rodape, "upload")
 
-    filename = f"etiqueta_{pedido_bling}.pdf"
+    # M-1072: o arquivo leva o nº do pedido na plataforma (sem ele, o de hoje).
+    filename = await nome_da_etiqueta(session, pedido_bling)
     row = (
         await session.execute(
             select(NfEtiquetaArquivo).where(
@@ -3976,6 +3979,8 @@ async def nf_agent_etiqueta_lote(
     # Pedidos Temu do lote — só consultado se alguma fatia vier sem declaração
     # (ou sem itens do Bling).
     temu_por_pedido: dict[str, nf_etiqueta_temu.PedidoTemu] | None = None
+    # M-1072: o nº na plataforma de todos os casados numa consulta só (nome do arquivo).
+    na_plataforma = await numeros_da_plataforma(session, [n for _f, n, _nm in casadas])
     so_produto = nf_emissao_gerar.regra_duimp_em_vigor().so_produto
     for fatia, numero, nome in casadas:
         rodape = ler_picking(fatia.pdf)  # na fatia CRUA, antes do transform
@@ -4029,7 +4034,7 @@ async def nf_agent_etiqueta_lote(
         if row is None:
             row = NfEtiquetaArquivo(pedido_bling=numero)
             session.add(row)
-        row.filename = f"etiqueta_{numero}.pdf"
+        row.filename = nome_do_arquivo(numero, na_plataforma.get(numero))
         row.content_type = "application/pdf"
         row.size_bytes = len(transformado)
         row.blob = transformado
@@ -4139,7 +4144,7 @@ async def _linha_etiqueta(session: AsyncSession, pedido_bling: str) -> NfEtiquet
     if row is None:
         row = NfEtiquetaArquivo(
             pedido_bling=pedido_bling,
-            filename=f"etiqueta_{pedido_bling}.pdf",
+            filename=await nome_da_etiqueta(session, pedido_bling),
             content_type="application/pdf",
             size_bytes=0,
             blob=b"",

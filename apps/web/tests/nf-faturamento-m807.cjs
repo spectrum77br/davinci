@@ -163,7 +163,8 @@ function cenario() {
   window.localStorage.clear()
 }
 
-const ORDEM_COMPLETA = ['Data', 'Pedido', 'Nº na plataforma', 'Plataforma', 'Conta', 'Situação', 'SKU', 'Produto', 'Valor', 'Faturamento',
+// M-1084 (17/12/2026): saem as colunas Pedido e Situação; o pedido vai pelo nº da plataforma.
+const ORDEM_COMPLETA = ['Data', 'Nº na plataforma', 'Plataforma', 'Conta', 'SKU', 'Produto', 'Valor', 'Faturamento',
   'Emitente embalagem', 'NF embalagem', 'CNPJ embalagem', 'Valor NF embalagem', 'XML · PDF embalagem',
   'Emitente produto', 'NF produto', 'CNPJ produto', 'Valor NF produto', 'XML · PDF produto']
 const DE_FABRICA = ORDEM_COMPLETA.filter((c) => !c.startsWith('CNPJ'))
@@ -187,11 +188,11 @@ async function colunasEExemplo() {
 
   // 313988 (Shopee kfa): SKU, Produto, Valor; NF embalagem 9748 com XML e PDF; Faturamento OK pela nota
   assert.equal(t.txt('313988', 'data'), '11/12/2026')
-  assert.equal(t.txt('313988', 'pedido'), '313988')
+  assert.equal(t.cel('313988', 'pedido'), null, 'M-1084: saiu a coluna Pedido')
   assert.equal(t.txt('313988', 'pedido_marketplace'), '261212N6U2QYYS')
   assert.equal(t.txt('313988', 'plataforma'), 'Shopee')
   assert.equal(t.txt('313988', 'conta'), 'kfa')
-  assert.equal(t.txt('313988', 'situacao'), 'Em andamento')
+  assert.equal(t.cel('313988', 'situacao'), null, 'M-1084: saiu a coluna Situação')
   assert.equal(t.txt('313988', 'sku'), 'b009.18')
   assert.equal(t.txt('313988', 'produto'), 'Mala Lisa M2 tamanho 18 - Preto')
   assert.equal(t.txt('313988', 'valor'), 'R$ 158,96')
@@ -219,8 +220,14 @@ async function colunasEExemplo() {
   assert.equal(t.txt('313991', 'prod_arquivos'), 'XML')
   assert.equal(t.cel('313992', 'faturamento').querySelector('[data-selo-faturamento]').textContent.trim(), 'Processando', 'sem NF embalagem: a etapa')
   assert.equal(t.txt('313992', 'prod_arquivos'), 'XML PDF')
-  assert.ok(t.cel('313992', 'pedido').querySelector('[data-pedido-cancelado]'), 'pedido cancelado com nota: conferir NF')
-  assert.equal(t.cel('313990', 'pedido').querySelector('[data-pedido-cancelado]'), null)
+  // M-1084: o selo vai para a célula do nº da plataforma, com a dica sem Bling
+  const cancelado = t.cel('313992', 'pedido_marketplace').querySelector('[data-pedido-cancelado]')
+  assert.ok(cancelado, 'pedido cancelado com nota: conferir NF')
+  assert.equal(limpo(t.cel('313992', 'pedido_marketplace').firstElementChild.textContent), 'MP313992')
+  assert.equal(limpo(cancelado.textContent), 'Pedido cancelado — conferir NF')
+  assert.equal(cancelado.getAttribute('title'), 'O pedido está cancelado. O DaVinci não sabe se a NF também foi cancelada: confira na SEFAZ.')
+  assert.equal(t.cel('313990', 'pedido_marketplace').querySelector('[data-pedido-cancelado]'), null)
+  assert.ok(!/bling/i.test(t.el.textContent), 'nunca "Bling" na tela')
 
   // XML e PDF pela rota da Notas fiscais
   await click(t.cel('313988', 'emb_arquivos').querySelector('[data-botao-xml]'))
@@ -264,10 +271,12 @@ async function barra() {
   }
   await escrever(busca, '')
 
-  // ordem dos botões: busca | Plataforma | Contas | Situação | Faturamento | Notas | Data | Conferir frete | Enfileirar | Gerar planilha | Layout | Excel | Atualizar
+  // ordem dos botões: busca | Plataforma | Contas | Faturamento | Notas | Data | Conferir frete | Enfileirar | Gerar planilha | Layout | Excel | Atualizar
+  // (M-1084: sai o filtro Situação)
   const barra = t.el.querySelector('[data-barra]')
   const nomes = [...barra.children].map((c) => c.matches('label') ? 'busca' : c.matches('[data-contador]') ? 'contador' : limpo(c.textContent).split(' ')[0])
-  assert.deepEqual(nomes.filter((n) => !/^Marcar|^Dia|^Hoje/.test(n)).slice(0, 14), ['busca', 'Plataforma', 'Contas', 'Situação', 'Faturamento', 'Notas', 'Data', 'Conferir', 'Enfileirar', 'Gerar', 'Layout', 'Excel', 'Atualizar', 'contador'])
+  assert.deepEqual(nomes.filter((n) => !/^Marcar|^Dia|^Hoje/.test(n)).slice(0, 13), ['busca', 'Plataforma', 'Contas', 'Faturamento', 'Notas', 'Data', 'Conferir', 'Enfileirar', 'Gerar', 'Layout', 'Excel', 'Atualizar', 'contador'])
+  assert.equal(t.filtro('situacao'), null, 'M-1084: saiu o filtro Situação')
 
   // Plataforma: Limpar e marcar uma
   assert.equal(t.filtro('plataforma').dataset.ligado, undefined)
@@ -293,11 +302,6 @@ async function barra() {
   assert.deepEqual(t.pedidos(), ['313991'])
   await escrever(bc, '')
   await click(t.menu('contas').querySelector('[data-acao="contas-marcar-todas"]'))
-
-  // Situação
-  await marcarCaixa(t.opcao('situacao', 'Em aberto'), false)
-  assert.deepEqual(t.pedidos(), ['313988', '313991', '313992'])
-  await click(t.menu('situacao').querySelector('[data-acao="situacao-marcar-todas"]'))
 
   // Faturamento: o OK pela nota é OK
   assert.deepEqual([...t.menu('faturamento').querySelectorAll('input')].map((i) => i.dataset.opcao), ['OK', 'Pendente', 'Processando'])
@@ -346,7 +350,6 @@ async function data() {
   // (a API de mentira devolve o 313990, sem envio, também: vai para o fim)
   assert.deepEqual(t.pedidos(), ['313988', '313991', '313992', '313999', '313990'], 'entra o enviado que só a Notas fiscais tem')
   assert.equal(t.txt('313999', 'faturamento'), '—')
-  assert.equal(t.txt('313999', 'situacao'), '—')
   assert.equal(t.txt('313999', 'plataforma'), 'Carrefour')
   assert.equal(t.txt('313999', 'conta'), 'sem-nf')
   assert.equal(t.txt('313999', 'data'), '10/12/2026', 'a Data é a do envio')
@@ -401,12 +404,12 @@ async function layoutEExcel() {
   const layout = t.menu('layout')
   assert.deepEqual([...layout.querySelectorAll('[data-layout-grupo]')].map((g) => g.getAttribute('aria-label')), ['Pedido', 'Anúncio', 'Faturamento', 'NF embalagem', 'NF produto'])
   assert.deepEqual([...layout.querySelectorAll('[data-acao^="layout-"]')].map((b) => b.textContent.trim()), ['Marcar todas', 'Limpar', 'Ordem original'])
-  assert.deepEqual([...layout.querySelectorAll('input[data-coluna]')].map((i) => limpo(i.parentElement.textContent)), ORDEM_COMPLETA, 'as 20, nos grupos')
+  assert.deepEqual([...layout.querySelectorAll('input[data-coluna]')].map((i) => limpo(i.parentElement.textContent)), ORDEM_COMPLETA, 'as 18, nos grupos')
   assert.deepEqual([...layout.querySelectorAll('input[data-coluna]')].filter((i) => !i.checked).map((i) => i.dataset.coluna), ['emb_cnpj', 'prod_cnpj'], 'os dois CNPJ desmarcados')
-  assert.ok(layout.querySelectorAll('.ordem-alca').length === 20, 'cada coluna com a alça de arrastar')
+  assert.ok(layout.querySelectorAll('.ordem-alca').length === 18, 'cada coluna com a alça de arrastar')
   // marcar o CNPJ embalagem: entra no lugar dele
   await marcarCaixa(layout.querySelector('input[data-coluna="emb_cnpj"]'), true)
-  assert.deepEqual(t.titulos().slice(10, 14), ['Emitente embalagem', 'NF embalagem', 'CNPJ embalagem', 'Valor NF embalagem'])
+  assert.deepEqual(t.titulos().slice(8, 12), ['Emitente embalagem', 'NF embalagem', 'CNPJ embalagem', 'Valor NF embalagem'])
   assert.equal(t.txt('313988', 'emb_cnpj'), '12.345.678/0001-99')
   // o título do grupo desmarca o grupo todo
   const grupoProd = layout.querySelector('input[data-grupo="nf_produto"]')
@@ -428,12 +431,12 @@ async function layoutEExcel() {
   assert.equal(planilhas.length, 1)
   const [cab, ...corpo] = planilhas[0].linhas
   assert.equal(planilhas[0].aba, 'Faturamento NF')
-  assert.deepEqual(cab, ['Data', 'Pedido', 'Nº na plataforma', 'Plataforma', 'Conta', 'Situação', 'Produto', 'Valor', 'Faturamento',
+  assert.deepEqual(cab, ['Data', 'Nº na plataforma', 'Plataforma', 'Conta', 'Produto', 'Valor', 'Faturamento',
     'Emitente embalagem', 'NF embalagem', 'Valor NF embalagem', 'Emitente produto', 'NF produto', 'CNPJ produto', 'Valor NF produto'])
-  assert.deepEqual(corpo.map((l) => l[1]), ['313988', '313990', '313992'], 'só as filtradas')
-  assert.deepEqual(corpo[0], [{ data: '2026-12-11' }, '313988', '261212N6U2QYYS', 'Shopee', 'kfa', 'Em andamento', 'Mala Lisa M2 tamanho 18 - Preto', 158.96, 'OK',
+  assert.deepEqual(corpo.map((l) => l[1]), ['261212N6U2QYYS', 'MP313990', 'MP313992'], 'só as filtradas, pelo nº da plataforma')
+  assert.deepEqual(corpo[0], [{ data: '2026-12-11' }, '261212N6U2QYYS', 'Shopee', 'kfa', 'Mala Lisa M2 tamanho 18 - Preto', 158.96, 'OK',
     'KFA COMERCIO VAREJISTA DE CALCADOS LTDA', '9748', 3.18, null, null, null, null])
-  assert.deepEqual(corpo[2].slice(12), ['COMERCIAL NASCIMENTO', '1356', '67.568.697/0001-72', 158.96])
+  assert.deepEqual(corpo[2].slice(10), ['COMERCIAL NASCIMENTO', '1356', '67.568.697/0001-72', 158.96])
   assert.deepEqual(baixados, ['faturamento-nf-2026-12-11.xlsx'])
   t.fim()
 
@@ -535,6 +538,62 @@ async function revisao() {
   t.fim()
 }
 
+// ── 7) M-1084 (17/12/2026): balcão sem nº da plataforma, busca pelos dois números, Layout guardado antigo
+async function m1084() {
+  cenario()
+  fat.push(linhaFat(313800, { data: '2026-12-08', pedido_marketplace: null, plataforma: null, plataforma_codigo: null, conta: 'balcao' }))
+  // o Layout guardado antes da M-1084 tinha 'pedido' e 'situacao': ignorados sem erro
+  window.localStorage.setItem('nf-faturamento.colunasOcultas', JSON.stringify(['pedido', 'situacao', 'emb_cnpj', 'prod_cnpj']))
+  window.localStorage.setItem('nf-faturamento.colunasOrdem.pedido', JSON.stringify(['situacao', 'pedido', 'conta', 'data', 'pedido_marketplace', 'plataforma']))
+  const t = await montar()
+  assert.deepEqual(t.titulos().slice(0, 4), ['Data', 'Nº na plataforma', 'Plataforma', 'Conta'], 'as ocultas guardadas antigas não dão erro')
+  assert.ok(!t.titulos().includes('Pedido') && !t.titulos().includes('Situação'))
+  // a ordem guardada antiga: o useOrdemColunas aplica a fábrica ao ler (lerOrdem), sem 'pedido' e 'situacao'
+  const libOrdem = {}
+  new Function('exports', 'require', transpile(fs.readFileSync(path.resolve(__dirname, '../lib/ordemColunas.ts'), 'utf8')))(libOrdem, require)
+  assert.deepEqual(
+    libOrdem.lerOrdem(window.localStorage.getItem('nf-faturamento.colunasOrdem.pedido'), ['data', 'pedido_marketplace', 'plataforma', 'conta']),
+    ['conta', 'data', 'pedido_marketplace', 'plataforma'],
+  )
+  assert.equal(t.txt('313800', 'pedido_marketplace'), '313800', 'sem nº da plataforma: o nº que o pedido já tem')
+  assert.equal(t.txt('313988', 'pedido_marketplace'), '261212N6U2QYYS')
+  assert.ok(!/bling/i.test(t.el.textContent))
+  // a busca acha pelos dois números
+  const busca = t.el.querySelector('input[data-busca]')
+  for (const [q, esperado] of [['313988', ['313988']], ['261212N6U2QYYS', ['313988']], ['313800', ['313800']]]) {
+    await escrever(busca, q)
+    assert.deepEqual(t.pedidos(), esperado, `busca "${q}"`)
+  }
+  // o Excel com a mesma reserva
+  await click(t.el.querySelector('[data-acao="excel"]'))
+  const [cab, ...corpo] = planilhas[0].linhas
+  assert.ok(!cab.includes('Pedido') && !cab.includes('Situação'))
+  assert.equal(corpo[0][cab.indexOf('Nº na plataforma')], '313800')
+  t.fim()
+
+  // Quem tinha escondido "Nº na plataforma" com o Pedido à mostra continua vendo o pedido (e o selo de
+  // cancelado): a coluna volta na primeira visita depois da troca, uma vez só.
+  const OCULTAS = 'nf-faturamento.colunasOcultas'
+  cenario()
+  window.localStorage.setItem(OCULTAS, JSON.stringify(['pedido_marketplace', 'emb_cnpj', 'prod_cnpj']))
+  let u = await montar()
+  assert.ok(u.titulos().includes('Nº na plataforma'), 'volta na primeira visita')
+  assert.ok(u.cel('313992', 'pedido_marketplace').querySelector('[data-pedido-cancelado]'), 'com o selo de cancelado')
+  assert.deepEqual(JSON.parse(window.localStorage.getItem(OCULTAS)), ['emb_cnpj', 'prod_cnpj'])
+  // depois vale o que a pessoa marcar: escondida de novo, fica escondida
+  await marcarCaixa(u.menu('layout').querySelector('input[data-coluna="pedido_marketplace"]'), false)
+  u.fim()
+  u = await montar()
+  assert.ok(!u.titulos().includes('Nº na plataforma'), 'escondida depois da troca: fica escondida')
+  u.fim()
+  // quem escondia também o Pedido (não queria ver o nº) continua sem ela
+  cenario()
+  window.localStorage.setItem(OCULTAS, JSON.stringify(['pedido', 'pedido_marketplace', 'emb_cnpj', 'prod_cnpj']))
+  u = await montar()
+  assert.ok(!u.titulos().includes('Nº na plataforma'))
+  u.fim()
+}
+
 ;(async () => {
   await colunasEExemplo()
   await cerca()
@@ -542,6 +601,8 @@ async function revisao() {
   await data()
   await layoutEExcel()
   await revisao()
+  await m1084()
+  console.log('ok — nf-faturamento (M-1084): sem as colunas Pedido e Situação nem o filtro Situação, nº da plataforma (ou o de hoje) na célula e no Excel, selo de cancelado na célula, Layout guardado antigo')
   console.log('ok — nf-faturamento (M-807): só-Notas sem caixinha, Faturamento fora do ar, OK pela nota (pendente/processando), dia de Brasília, Data marcada, Atualizar no dia seguinte, arrasto pelo cabeçalho')
   console.log('ok — nf-faturamento (M-807): colunas da Notas fiscais, Faturamento OK pela nota, XML/PDF, cerca, barra da Pedidos (filtros, Data, Layout em grupos, Excel, contador)')
 })().catch((e) => { console.error(e); process.exit(1) })

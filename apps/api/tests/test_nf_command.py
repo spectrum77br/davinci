@@ -916,6 +916,8 @@ async def test_agent_etiqueta_upsert_transformada(
     assert "Loja Origem" not in txt  # remetente virou destinatário
     assert "DANFE" not in txt  # bloco NF removido
     assert txt.count("Fulano") == 2
+    # M-1072: sem o pedido no espelho (sem nº da plataforma), o nome leva o nº de hoje
+    assert row.filename == "etiqueta_870001.pdf"
 
     # 2ª subida (upsert) não duplica e regrava
     r2 = await client.post(
@@ -1004,6 +1006,64 @@ async def test_agent_nf_cria_linha_quando_etiqueta_nao_chegou(
     ).scalar_one()
     assert row.blob == b""  # sem etiqueta ainda
     assert row.nf_pdf == b"%PDF-DANFE"
+    assert row.filename == "etiqueta_880002.pdf"  # M-1072: sem nº da plataforma, o de hoje
+
+
+@pytest.mark.asyncio
+async def test_m1072_etiqueta_com_o_numero_da_plataforma_no_nome(
+    db: AsyncSession, client: AsyncClient, monkeypatch: pytest.MonkeyPatch
+):
+    """M-1072: o arquivo da etiqueta leva o nº do pedido na plataforma (bling_orders.numeroloja),
+    com o que não cabe num nome de arquivo trocado por "-". A chave continua o nº de hoje. Vale
+    também para a linha criada pela NF que chega antes da etiqueta."""
+    from app.models import NfEtiquetaArquivo
+
+    monkeypatch.setattr(get_settings(), "nf_agent_token", _TOKEN)
+    await _seed_pedido(
+        db, numero="870101", loja="930001", sku="dg053.ci", nome="Capa", unit=10,
+        bling_id=870101, numeroloja="2612162AWPSD54",
+    )
+    await _seed_pedido(
+        db, numero="870102", loja="930001", sku="dg053.ci", nome="Capa", unit=10,
+        bling_id=870102, numeroloja='AB/12 3"x\\y',
+    )
+    await _seed_pedido(
+        db, numero="870103", loja="930001", sku="dg053.ci", nome="Capa", unit=10,
+        bling_id=870103, numeroloja="702-1234567-7654321",
+    )
+    await db.commit()
+    for numero in ("870101", "870102"):
+        r = await client.post(
+            "/api/nf-cadastro/agent/etiqueta",
+            data={"pedido_bling": numero},
+            files={"file": ("etq.pdf", _etiqueta_pdf(), "application/pdf")},
+            headers={"X-Agent-Token": _TOKEN},
+        )
+        assert r.status_code == 200, r.text
+        assert r.json()["pedido_bling"] == numero
+    # a NF que chega antes da etiqueta cria a linha já com o nome novo
+    r = await client.post(
+        "/api/nf-cadastro/agent/nf",
+        data={"pedido_bling": "870103"},
+        files={"file": ("danfe.pdf", b"%PDF-DANFE", "application/pdf")},
+        headers={"X-Agent-Token": _TOKEN},
+    )
+    assert r.status_code == 200, r.text
+    db.expire_all()
+    nomes = dict(
+        (
+            await db.execute(
+                select(NfEtiquetaArquivo.pedido_bling, NfEtiquetaArquivo.filename).where(
+                    NfEtiquetaArquivo.pedido_bling.in_(["870101", "870102", "870103"])
+                )
+            )
+        ).all()
+    )
+    assert nomes == {
+        "870101": "etiqueta_2612162AWPSD54.pdf",
+        "870102": "etiqueta_AB-12-3-x-y.pdf",
+        "870103": "etiqueta_702-1234567-7654321.pdf",
+    }
 
 
 @pytest.mark.asyncio
@@ -1784,6 +1844,9 @@ async def test_agent_etiqueta_lote_casa_grava_e_processa(
         select(NfEtiquetaArquivo).where(NfEtiquetaArquivo.pedido_bling == "890002")
     )).scalar_one()
     assert etq2.size_bytes == len(etq2.blob)
+    # M-1072: o nome leva o nº da plataforma (Shopee); sem ele (TikTok aqui), o nº de hoje
+    assert etq1.filename == "etiqueta_260808LOTE01.pdf"
+    assert etq2.filename == "etiqueta_890002.pdf"
 
     # status_etiqueta='ok' nos casados
     fats = (await db.execute(

@@ -49,6 +49,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.config import get_settings
 from app.models import Alert, AlertSeverity, AlertType, BlingOrder, StoreInfo
 from app.services import nf_falta_duimp_ncm as regra
+from app.services.plataformas import nome_da_plataforma
 
 logger = structlog.get_logger()
 _SCHEMA = get_settings().database_schema
@@ -79,11 +80,28 @@ def titulo_aviso(sku: str, tipos: Iterable[str]) -> str:
     return f"Nota parada: {_SINO[_tipos(tipos)][0]} do {sku}"
 
 
-def mensagem_aviso(numero: str, tipos: Iterable[str]) -> str:
+def _pedido_do_aviso(numero: str, numeroloja: str | None, plataforma: str | None) -> str:
+    """M-1072: o pedido pelo nº NA PLATAFORMA ("Shopee 2612162AWPSD54"; sem a plataforma, só o
+    nº); sem ele, o nº que o pedido já tem ("314711")."""
+    na_loja = (numeroloja or "").strip()
+    if not na_loja:
+        return numero
+    nome = nome_da_plataforma(plataforma).strip() if plataforma else ""
+    return f"{nome} {na_loja}" if nome else na_loja
+
+
+def mensagem_aviso(
+    numero: str,
+    tipos: Iterable[str],
+    numeroloja: str | None = None,
+    plataforma: str | None = None,
+) -> str:
     """ "Pedido 311870: cadastre o NCM no produto (Estoque) para faturar e mudar a situação. Ele
-    volta sozinho." (DUIMP: "cadastre a DUIMP"; os dois: "cadastre a DUIMP e o NCM")."""
+    volta sozinho." (DUIMP: "cadastre a DUIMP"; os dois: "cadastre a DUIMP e o NCM"). Com o nº da
+    plataforma (M-1072): "Pedido Shopee 2612162AWPSD54: cadastre…"."""
+    pedido = _pedido_do_aviso(numero, numeroloja, plataforma)
     return (
-        f"Pedido {numero}: cadastre {_SINO[_tipos(tipos)][1]} no produto (Estoque) para faturar "
+        f"Pedido {pedido}: cadastre {_SINO[_tipos(tipos)][1]} no produto (Estoque) para faturar "
         "e mudar a situação. Ele volta sozinho."
     )
 
@@ -340,7 +358,7 @@ async def avisar(session: AsyncSession, bloqueios: Mapping[str, regra.Bloqueio |
                     type=AlertType.GENERIC,
                     severity=AlertSeverity.WARNING,
                     title=titulo_aviso(sku, tipos),
-                    message=mensagem_aviso(numero, tipos),
+                    message=mensagem_aviso(numero, tipos, loja.numeroloja, loja.plataforma),
                     payload={
                         "origem": ORIGEM,
                         "pedido_bling": numero,

@@ -993,8 +993,9 @@ async def test_desligada_o_lote_de_etiquetas_e_o_de_antes(
     with _Comandos() as c:
         r = await subir()
     assert r.json()["casadas"] == ["95501"]
-    # os dois SAVEPOINTs (e os RELEASEs) que o lote já fazia antes da M-406
-    assert len([x for x in c if "savepoint" in x]) == 4
+    # os dois SAVEPOINTs (e os RELEASEs) que o lote já fazia antes da M-406, mais o da leitura do
+    # nº da plataforma para o nome do arquivo (M-1072, nf_etiqueta_nome): nenhum da M-406
+    assert len([x for x in c if "savepoint" in x]) == 6
 
 
 # ── revisão de 03/12: o kit sem "+" com a composição ainda não lida ───────────
