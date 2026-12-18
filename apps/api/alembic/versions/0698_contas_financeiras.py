@@ -26,7 +26,7 @@ carteiras da carga: apague-as antes); senão tira as colunas novas (o tipo, o no
 a data do saldo, a ativa, a plataforma e a conta de marketplace se perdem) e volta os NOT NULL.
 
 Revision ID: 0698_contas_financeiras
-Revises: 0687_pedidos_manutencao
+Revises: 0697_devolucao_sem_troca_sku
 Create Date: 2026-12-17
 """
 
@@ -39,7 +39,7 @@ from sqlalchemy.dialects import postgresql
 from alembic import op
 
 revision: str = "0698_contas_financeiras"
-down_revision: str | None = "0687_pedidos_manutencao"
+down_revision: str | None = "0697_devolucao_sem_troca_sku"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

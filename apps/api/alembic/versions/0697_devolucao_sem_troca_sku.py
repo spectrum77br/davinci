@@ -24,7 +24,7 @@ ANTES de subir, guardar uma cópia do que sai (ver o relatório da frente devolu
 DOWNGRADE: a coluna volta VAZIA (Text, nullable). O que havia não volta.
 
 Revision ID: 0697_devolucao_sem_troca_sku
-Revises: 0687_pedidos_manutencao
+Revises: 0696_estoque_sem_dia_finalizado
 Create Date: 2026-12-17
 """
 
@@ -35,7 +35,7 @@ import sqlalchemy as sa
 from alembic import op
 
 revision: str = "0697_devolucao_sem_troca_sku"
-down_revision: str | None = "0687_pedidos_manutencao"
+down_revision: str | None = "0696_estoque_sem_dia_finalizado"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

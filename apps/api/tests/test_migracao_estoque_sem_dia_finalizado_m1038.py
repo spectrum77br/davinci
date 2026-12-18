@@ -72,7 +72,7 @@ async def _tem_tabela(db) -> bool:
 def test_cabeca_da_migracao():
     mod = _carregar()
     assert mod.revision == "0696_estoque_sem_dia_finalizado"
-    assert mod.down_revision == "0687_pedidos_manutencao"
+    assert mod.down_revision == "0695_reembolso_sem_operacao"
 
 
 @pytest.mark.asyncio

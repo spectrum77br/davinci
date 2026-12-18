@@ -23,7 +23,7 @@ em 5 s.
 DOWNGRADE: a tabela e as 4 colunas voltam, VAZIAS (o que havia não volta).
 
 Revision ID: 0696_estoque_sem_dia_finalizado
-Revises: 0687_pedidos_manutencao
+Revises: 0695_reembolso_sem_operacao
 Create Date: 2026-12-17
 """
 
@@ -34,7 +34,7 @@ import sqlalchemy as sa
 from alembic import op
 
 revision: str = "0696_estoque_sem_dia_finalizado"
-down_revision: str | None = "0687_pedidos_manutencao"
+down_revision: str | None = "0695_reembolso_sem_operacao"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

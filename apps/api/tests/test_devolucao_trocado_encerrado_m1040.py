@@ -224,7 +224,7 @@ async def test_migracao_0697_tira_a_coluna_e_o_downgrade_recria_vazia(db):
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)
     mod.SCHEMA = TEST_SCHEMA
-    assert mod.down_revision == "0687_pedidos_manutencao"
+    assert mod.down_revision == "0696_estoque_sem_dia_finalizado"
 
     async def _rodar(passo: str) -> None:
         def _executar(conn) -> None:
