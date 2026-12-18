@@ -331,7 +331,7 @@ test('Pedidos Flex · "Não conseguiu entregar": the row and the Raio-X offer it
  // O clique no botão não abre o Raio-X; pede a prévia e mostra a janela.
  linha('l-3').querySelector('[data-fp-nao-entregue]').click();await settle();
  assert.equal(d.querySelector('tr.is-open'),null);assert.deepEqual(e.calls('/api/logistica/l-3/flex-nao-entregue').map(c=>c.method),['GET']);
- let j=janela(e,'fp-nao-entregue');assert.equal(semMarca(j.querySelector('h2')),'Não conseguiu entregar · 261129H3YNSY25');assert.equal(j.querySelector('h2 .store-mark').title,'Shopee');
+ let j=janela(e,'fp-nao-entregue');assert.equal(semMarca(j.querySelector('h2')),'Não conseguiu entregar · 261129H3YNSY25');assert.equal(j.getAttribute('aria-label'),'Não conseguiu entregar · Shopee 261129H3YNSY25','o nome da janela em texto');assert.equal(j.querySelector('h2 .store-mark').title,'Shopee');
  assert.match(j.querySelector('.fp-janela-topo').textContent,/^barbosa · Shopee · cliente Cliente TrêsTransportadora: cliente ausente · .* · 2 tentativas$/);
  assert.match(j.textContent,/Chamado na conta \(Shopee\)O chamado entra na aba Chamados e vai com uma instrução para a IA de Chamado abrir na Shopee pelo Assistente do Vendedor\./);
  const chamado=j.querySelector('[data-fp-ne-chamado]'),cliente=j.querySelector('[data-fp-ne-cliente]'),mandar=j.querySelector('[data-fp-ne-mandar]'),enviar=j.querySelector('[data-fp-ne-enviar]');
@@ -469,7 +469,7 @@ test('Pedidos Flex · the rule of the Status tab is applied from the Raio-X, alw
  for(const sel of ['[data-fp-regra-botoes]','[data-fp-nao-entregue]','[data-fp-chamado-ml]','[data-fp-localizacao]','[data-fp-motor]'])assert.equal(so.d.querySelector(sel),null,sel);
  // …e abre o caso só para LER ("Ver caso"): campos travados, sem Salvar nem Remover, nada é gravado.
  assert.equal(so.d.querySelector('[data-fp-editar]').textContent,'Ver caso');so.d.querySelector('[data-fp-editar]').click();await settle(20);
- const ver=so.d.getElementById('fp-editar');assert.equal(semMarca(ver.querySelector('h2')),'Ver caso · 261129H3YNSY25');assert.ok(ver.querySelector('h2 .store-mark'));assert.ok([...ver.querySelectorAll('input,select,textarea')].every(x=>x.disabled));
+ const ver=so.d.getElementById('fp-editar');assert.equal(semMarca(ver.querySelector('h2')),'Ver caso · 261129H3YNSY25');assert.equal(ver.getAttribute('aria-label'),'Ver caso · Shopee 261129H3YNSY25');assert.ok(ver.querySelector('h2 .store-mark'));assert.ok([...ver.querySelectorAll('input,select,textarea')].every(x=>x.disabled));
  assert.equal(ver.querySelector('[data-fp-ed-salvar]'),null);assert.equal(ver.querySelector('[data-fp-ed-remover]'),null);assert.deepEqual([...ver.querySelectorAll('.form-footer button')].map(b=>b.textContent),['Fechar']);
  ver.querySelector('[data-fp-janela-fechar]').click();assert.equal(so.d.getElementById('fp-editar'),null);assert.equal(mudancas(so).filter(m=>!/sugestao/.test(m[1])).length,0);
  // Rastreio dos Correios (raro no Flex): "Atualizar localização" no Envio do Raio-X, pelo 17track; sem código dos Correios o botão não existe.
@@ -551,7 +551,7 @@ test('M-1051: Raio-X and windows show the platform number (mark + number; in tex
  let raio=await abrir('l-1'),titulo=raio.querySelector('.fx-caixa-titulo');
  assert.equal(semMarca(titulo),'Raio-X · 2000019919593776×');assert.ok(titulo.querySelector('.store-mark:not(.generic) image'),'o símbolo do ML, não o carrinho');
  raio.querySelector('[data-fp-editar]').click();await settle(20);
- let j=d.getElementById('fp-editar');assert.equal(semMarca(j.querySelector('h2')),'Editar caso · 2000019919593776');
+ let j=d.getElementById('fp-editar');assert.equal(semMarca(j.querySelector('h2')),'Editar caso · 2000019919593776');assert.equal(j.getAttribute('aria-label'),'Editar caso · Mercado Livre 2000019919593776');
  j.querySelector('[data-fp-ed-salvar]').click();await settle(20);
  assert.equal(e.notice(),'Caso salvo · Mercado Livre 2000019919593776');
  assert.equal(Object.hasOwn(e.calls('/api/logistica/l-1','PATCH').at(-1).body,'pedido_bling'),false,'o PATCH não leva a chave pedido_bling');

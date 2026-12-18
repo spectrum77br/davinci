@@ -194,6 +194,8 @@ const FP_JANELA_FECHAR='<div class="form-footer"><button type="button" class="se
 async function fpAbrirNaoEntregue(id){
  const c=fpRows.find(x=>x.id===id);if(!c||!fpPodeNaoEntregue(c))return;
  const d=openProductDialog('fp-nao-entregue',`Não conseguiu entregar · ${fpNumeroHtml(c)}`,`<div class="fp-janela" data-fp-ne><p class="fx-nota">preparando os textos…</p>${FP_JANELA_FECHAR}</div>`);
+ // O título leva o símbolo da loja (HTML): o nome da janela, em texto.
+ d.setAttribute('aria-label',`Não conseguiu entregar · ${fpNumero(c)}`);
  d.addEventListener('click',e=>{if(e.target.closest('[data-fp-janela-fechar]'))fpFecharJanela(d);});
  const url=`/api/logistica/${encodeURIComponent(id)}/flex-nao-entregue`,caixa=d.querySelector('[data-fp-ne]');
  let p;
@@ -416,6 +418,7 @@ async function fpAbrirEditar(id){
   +`<fieldset class="fp-janela-bloco"><legend>Situação</legend><div class="fp-candidatos" data-fp-ed-candidatos></div><label class="fp-janela-campo"><span>Situação (final)</span><input data-fp-ed="status_bling" list="fp-ed-situacoes" value="${esc(c.status_bling||'')}" placeholder="clique num candidato ou digite"><datalist id="fp-ed-situacoes">${(op.status_bling_options||[]).map(s=>`<option value="${esc(s)}"></option>`).join('')}</datalist></label></fieldset>`
   +`<label class="fp-janela-campo"><span>Observação</span><textarea data-fp-ed="observacao" rows="2">${esc(c.observacao||'')}</textarea></label><p class="lst-erro" role="alert" data-fp-ed-erro hidden></p>`
   +(le?FP_JANELA_FECHAR:'<div class="form-footer"><button type="button" class="secondary fp-remover" data-fp-ed-remover>Remover</button><button type="button" class="secondary" data-fp-janela-fechar>Cancelar</button><button type="button" data-fp-ed-salvar>Salvar</button></div>')+'</div>');
+ d.setAttribute('aria-label',`${le?'Ver':'Editar'} caso · ${fpNumero(c)}`);
  const q=s=>d.querySelector(s),todos=s=>[...d.querySelectorAll(s)],situacao=q('[data-fp-ed="status_bling"]'),erro=q('[data-fp-ed-erro]'),salvar=q('[data-fp-ed-salvar]');
  const lerStatus=()=>{const m={};for(const s of todos('[data-fp-ed-status]')){const v=s.value.trim();if(v)m[s.dataset.fpEdStatus]=v;}return m;};
  let candidatos=[],seq=0,relogio=null,ocupado=false;
