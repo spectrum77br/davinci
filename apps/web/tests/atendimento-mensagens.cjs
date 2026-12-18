@@ -155,10 +155,10 @@ function montar({ respostas, usuario = { email: 'eu@davinci.test', atendimento_m
   const montados = []
   const baixados = []
   const responder = async (url, opts = {}) => {
-    chamadas.push({ url, method: opts.method || 'GET', body: opts.body === undefined ? undefined : structuredClone(opts.body) })
+    chamadas.push({ url, method: opts.method || 'GET', body: opts.body === undefined ? undefined : JSON.parse(JSON.stringify(opts.body)) })
     const chave = Object.keys(respostas).find((k) => {
       const [metodo, rota] = k.includes(' ') ? k.split(' ') : ['GET', k]
-      return metodo === (opts.method || 'GET') && (url === rota || url.startsWith(`${rota}?`))
+      return metodo === (opts.method || 'GET') && (url === rota || url.startsWith(`${rota}?`) || (metodo === 'PATCH' && url.startsWith(`${rota}/`)))
     })
     if (!chave) throw new Error(`rota inesperada: ${opts.method || 'GET'} ${url}`)
     const valor = typeof respostas[chave] === 'function' ? respostas[chave](url, opts) : respostas[chave]
@@ -286,6 +286,213 @@ async function principal() {
     await t.montar()
     assert.doesNotMatch(await t.html(), /data-aviso="amazon-desligada"/)
   }
+  // ── M-1061: a ficha da Amazon (PUT, teste com o texto GRAVADO, histórico)
+  {
+    const HIST = [
+      { data: '2026-12-17T13:00:00Z', conta: 'kia', pedido: '701-1111111-1111111', situacao: 'Enviada', tentativas: 1 },
+      { data: '2026-12-16T10:00:00Z', conta: 'vr', pedido: '701-2222222-2222222', situacao: 'Falhou', tentativas: 3 },
+    ]
+    const t = montar({
+      respostas: {
+        [M.ROTAS.lista()]: LISTA,
+        [M.ROTAS.historico('amazon_rastreio').split('?')[0]]: HIST,
+        [`PUT ${M.ROTAS.amazonGravar('rastreio')}`]: {},
+        [`POST ${M.ROTAS.amazonTestar('rastreio')}`]: { assunto: 'x', corpo: 'y', pedido: 'exemplo', cartao: false },
+      },
+    })
+    await t.montar()
+    t.estado.abrir(t.estado.naTela.find((l) => l.chave === 'amazon_rastreio'))
+    await esperar()
+    assert.equal(t.chamadas.at(-1).url, '/api/atendimento/mensagens/amazon_rastreio/historico?limite=20')
+    let html = await t.html()
+    const ficha = trecho(html, /<aside[^>]*data-ficha-mensagem[\s\S]*<\/aside>/)
+    assert.match(ficha, /class="fixed inset-y-0 right-0 z-\[60\] flex w-\[480px\]/, '480px à direita, sem fundo escuro')
+    assert.match(ficha, /data-ficha-titulo>Aviso de rastreio</)
+    assert.match(ficha, /data-ficha-sub>Amazon · e-mail ao comprador · 13 enviadas desde o início</)
+    assert.match(ficha, /data-ficha-situacao>Situação: Postado nos Correios</)
+    assert.match(ficha, /Sim \(vale para todas as contas Amazon\)/)
+    assert.match(ficha, /Campos que o texto pode usar/)
+    assert.match(ficha, /<code class="font-mono">\{pedido_amazon\}<\/code>/)
+    assert.match(ficha, /data-acao="fechar"[^>]*>× Fechar</)
+    // O histórico: Data | Conta | Pedido | Situação.
+    const hist = trecho(ficha, /<div[^>]*data-historico[\s\S]*<\/table>/)
+    assert.deepEqual([...hist.matchAll(/<th[^>]*>([^<]*)<\/th>/g)].map((m) => m[1]), ['Data', 'Conta', 'Pedido', 'Situação'])
+    assert.equal((hist.match(/data-historico-linha/g) || []).length, 2)
+    assert.match(hist, /701-2222222-2222222<\/td><td[^>]*text-red-600[^>]*>Falhou</)
+    // O e-mail do teste vem do usuário; sem mudança, o teste vai com o texto gravado.
+    assert.equal(t.estado.emailTeste, 'eu@davinci.test')
+    await t.estado.testarAmazon()
+    assert.deepEqual(t.chamadas.at(-1), { url: '/api/logistica/mensagens-cliente/rastreio/teste', method: 'POST', body: { email: 'eu@davinci.test' } })
+    assert.match(await t.html(), /data-ok>Teste enviado para eu@davinci\.test\.</)
+    // Mudança não gravada: o teste trava ("Grave antes de testar").
+    t.estado.formAmz.corpo = 'Pedido {pedido_amazon} a caminho.'
+    html = await t.html()
+    assert.match(html, /<button[^>]*disabled[^>]*data-acao="testar-amazon"/)
+    assert.match(html, /data-aviso="grave-antes">Grave antes de testar</)
+    const antes = t.chamadas.length
+    await t.estado.testarAmazon()
+    assert.equal(t.chamadas.length, antes, 'não testa texto não gravado')
+    // Gravar: PUT {assunto, corpo, ativo} e relê a lista.
+    t.estado.formAmz.ativo = false
+    await t.estado.gravarAmazon()
+    const put = t.chamadas.find((c) => c.method === 'PUT')
+    assert.deepEqual(put, { url: '/api/logistica/mensagens-cliente/rastreio', method: 'PUT', body: { assunto: 'Pedido {pedido_amazon}: Aviso de rastreio', corpo: 'Pedido {pedido_amazon} a caminho.', ativo: false } })
+    assert.equal(t.chamadas.filter((c) => c.url === M.ROTAS.lista()).length, 2, 'relê a lista depois de gravar')
+    // Os erros 422/502 com os textos de sempre.
+    const t2 = montar({
+      respostas: {
+        [M.ROTAS.lista()]: LISTA,
+        [M.ROTAS.historico('amazon_rastreio').split('?')[0]]: [],
+        [`PUT ${M.ROTAS.amazonGravar('rastreio')}`]: Object.assign(new Error('HTTP 422'), { statusCode: 422, data: { detail: { code: 'mensagem_sem_pedido' } } }),
+        [`POST ${M.ROTAS.amazonTestar('rastreio')}`]: Object.assign(new Error('HTTP 502'), { statusCode: 502, data: { detail: { code: 'email_falhou' } } }),
+      },
+    })
+    await t2.montar()
+    t2.estado.abrir(t2.estado.naTela.find((l) => l.chave === 'amazon_rastreio'))
+    await t2.estado.testarAmazon()
+    assert.match(await t2.html(), /O servidor de e-mail não respondeu/)
+    t2.estado.formAmz.corpo = 'sem número'
+    await t2.estado.gravarAmazon()
+    assert.match(await t2.html(), /O corpo precisa conter \{pedido_amazon\}/)
+    assert.match(await t2.html(), /Nenhuma enviada ainda\./)
+    // Esc e Fechar fecham.
+    t2.estado.fechar()
+    assert.doesNotMatch(await t2.html(), /data-ficha-mensagem/)
+  }
+
+  // ── M-1061: a ficha do chat (PATCH só das contas mudadas, as partes de cada uma, o Duoke ao ligar)
+  {
+    const cartao = { tipo: 'cartao_pedido' }
+    const fig = { tipo: 'figurinha', figurinha: '0007', pacote: 'br_shoppito' }
+    const lojaX = (id, nome, modo, partes, extra = {}) => ({ integration_id: id, loja: nome, modo, partes, pode_enviar: true, por_que_nao_enviar: [], pode_trocar: true, ...extra })
+    const ENTREGUE = chat('shopee_entregue', 'Shopee', 'Entregue', 'Entregue → das 9h às 20h', [
+      lojaX('s-atlas', 'Atlas', 'simular', [cartao, { tipo: 'texto', texto: 'Seu celular chegou!' }]),
+      lojaX('s-bela', 'Bela', 'desligado', [cartao, { tipo: 'texto', texto: 'Sua mala chegou!' }, fig]),
+      lojaX('s-kia', 'Kia', 'enviar', [{ tipo: 'texto', texto: 'Sua mala chegou!' }], { pode_trocar: false }),
+      lojaX('s-luz', 'Luz', 'desligado', [cartao, { tipo: 'texto', texto: 'Sua mala chegou!' }], { por_que_nao_enviar: ['loja_sem_acesso'] }),
+      lojaX('s-mega', 'Mega', 'desligado', [cartao, { tipo: 'texto', texto: 'Sua mala chegou!' }]),
+    ])
+    ENTREGUE.detalhe.textos_iguais = false
+    const respostas = (lista) => ({
+      [M.ROTAS.lista()]: lista,
+      [M.ROTAS.historico('shopee_entregue').split('?')[0]]: [{ data: '2026-12-17T12:00:00Z', conta: 'Kia', pedido: '251217ABC', situacao: 'Enviada', tentativas: 1 }],
+      'PATCH /api/atendimento/automacoes/shopee_entregue': {},
+      [`POST ${M.ROTAS.previa()}`]: (_u, o) => ({ partes: o.body.partes.map((p) => ({ ...p, texto: (p.texto || '').replace('{comprador}', 'maria.silva') })), motivos: [] }),
+    })
+    const t = montar({ respostas: respostas({ ...LISTA, linhas: [ENTREGUE] }) })
+    await t.montar()
+    t.estado.abrir(t.estado.naTela[0])
+    await esperar()
+    let html = await t.html()
+    let ficha = trecho(html, /<aside[^>]*data-ficha-mensagem[\s\S]*<\/aside>/)
+    assert.match(ficha, /data-ficha-sub>Shopee · chat da loja · liga e desliga por conta</)
+    // Uma caixinha por conta (A–Z, duas colunas), marcada = enviar; a sem acesso não liga.
+    assert.match(ficha, /class="mt-1 grid grid-cols-2/)
+    assert.deepEqual([...ficha.matchAll(/data-conta="([^"]+)"/g)].map((m) => m[1]), ['s-atlas', 's-bela', 's-kia', 's-luz', 's-mega'])
+    assert.match(trecho(ficha, /<label[^>]*data-conta="s-kia"[\s\S]*?<\/label>/), /checked/)
+    assert.match(trecho(ficha, /<label[^>]*data-conta="s-luz"[\s\S]*?<\/label>/), /disabled[\s\S]*data-motivo>conta sem acesso</)
+    // O texto mostrado é o da 1ª em enviar (Kia); o aviso dos textos diferentes, com os nomes.
+    assert.deepEqual(t.estado.editadas.map((p) => p.texto), ['Sua mala chegou!'])
+    assert.match(ficha, /data-aviso="textos-diferentes">\s*O texto não é igual em todas as contas\. Com outro texto: Atlas\./)
+    assert.match(ficha, /Campos: <code[^>]*>\{comprador\}<\/code>/)
+    // O histórico desenhado.
+    assert.match(ficha, /data-historico-linha>[\s\S]*251217ABC[\s\S]*Enviada/)
+    // Nada mudou: Gravar travado.
+    assert.equal(t.estado.plano.length, 0)
+    assert.match(ficha, /<button[^>]*disabled[^>]*data-acao="gravar-chat"/)
+
+    // Liga a Mega e muda o texto: pede o Duoke; o PATCH só das mudadas.
+    t.estado.marcarConta(t.estado.det.lojas.find((l) => l.integration_id === 's-mega'), true)
+    t.estado.mudarTexto(0, 'Sua mala chegou, {comprador}!')
+    html = await t.html()
+    assert.match(html, /data-confirmar-ligar[\s\S]*Desliguei estas contas no Duoke: Mega/)
+    assert.doesNotMatch(html, /data-campo="troca-sem-criterio"/, 'a Mega passa no critério')
+    assert.match(html, /<button[^>]*disabled[^>]*data-acao="gravar-chat"/, 'sem o Duoke marcado, não grava')
+    // A prévia com as partes em edição.
+    await t.estado.verPrevia()
+    assert.deepEqual(t.chamadas.at(-1).body, { automacao: 'shopee_entregue', integration_id: 's-kia', partes: [{ tipo: 'texto', texto: 'Sua mala chegou, {comprador}!' }] })
+    assert.match(await t.html(), /data-previa[\s\S]*Sua mala chegou, maria\.silva!/)
+    t.estado.desligueiNoDuoke = true
+    await t.estado.gravarChat()
+    const patches = t.chamadas.filter((c) => c.method === 'PATCH')
+    assert.deepEqual(patches.map((c) => c.url.split('/').at(-1)), ['s-bela', 's-kia', 's-luz', 's-mega'], 'só as que mudaram (a Atlas, de outro texto, não)')
+    const corpo = Object.fromEntries(patches.map((c) => [c.url.split('/').at(-1), c.body]))
+    // A Bela (desligada, mesmo texto): só as partes DELA com o texto trocado (cartão e figurinha ficam).
+    assert.deepEqual(corpo['s-bela'], { partes: [cartao, { tipo: 'texto', texto: 'Sua mala chegou, {comprador}!' }, fig] })
+    assert.deepEqual(corpo['s-kia'], { partes: [{ tipo: 'texto', texto: 'Sua mala chegou, {comprador}!' }] })
+    assert.deepEqual(corpo['s-mega'], { modo: 'enviar', partes: [cartao, { tipo: 'texto', texto: 'Sua mala chegou, {comprador}!' }], desliguei_no_duoke: true })
+    assert.equal(t.chamadas.filter((c) => c.url === M.ROTAS.lista()).length, 2, 'gravou: relê a lista')
+    assert.match(await t.html(), /data-ok>Gravado em 4 contas\.</)
+
+    // Desmarcar a conta em enviar: o aviso de hoje; cancelou, fica marcada.
+    const avisos = []
+    const t2 = montar({ respostas: respostas({ ...LISTA, linhas: [ENTREGUE] }), confirmar: (m) => { avisos.push(m); return false } })
+    await t2.montar()
+    t2.estado.abrir(t2.estado.naTela[0])
+    const kia = t2.estado.det.lojas.find((l) => l.integration_id === 's-kia')
+    t2.estado.marcarConta(kia, false)
+    assert.equal(avisos.length, 1)
+    assert.match(avisos[0], /^Tirar "Entregue" de ENVIAR em Kia\?/)
+    assert.equal(t2.estado.marcadas['s-kia'], true)
+    // A Kia não passa no critério: ligar de novo uma conta assim pede o "sei disso".
+    const t3 = montar({ respostas: respostas({ ...LISTA, linhas: [{ ...ENTREGUE, detalhe: { ...ENTREGUE.detalhe, lojas: ENTREGUE.detalhe.lojas.map((l) => (l.integration_id === 's-kia' ? { ...l, modo: 'desligado' } : l)) } }] }) })
+    await t3.montar()
+    t3.estado.abrir(t3.estado.naTela[0])
+    t3.estado.marcarConta(t3.estado.det.lojas.find((l) => l.integration_id === 's-kia'), true)
+    assert.match(await t3.html(), /data-campo="troca-sem-criterio"/)
+    t3.estado.desligueiNoDuoke = true
+    assert.equal(t3.estado.podeGravarChat, false)
+    t3.estado.trocaSemCriterio = true
+    await t3.estado.gravarChat()
+    assert.deepEqual(t3.chamadas.find((c) => c.method === 'PATCH').body, { modo: 'enviar', desliguei_no_duoke: true, troca_sem_criterio: true })
+
+    // O brinde (duoke_nao_manda): ligar não pede o Duoke.
+    const BRINDE = chat('shopee_nao_pago_brinde', 'Shopee', 'Pedido não pago, com brinde por faixa', 'Não pago → 3 h', [lojaX('s-kia', 'Kia', 'desligado', [cartao, { tipo: 'texto', texto: 'Ganhe um brinde!' }])])
+    BRINDE.detalhe.duoke_nao_manda = true
+    const t4 = montar({ respostas: { ...respostas({ ...LISTA, linhas: [BRINDE] }), [M.ROTAS.historico('shopee_nao_pago_brinde').split('?')[0]]: [], 'PATCH /api/atendimento/automacoes/shopee_nao_pago_brinde': {} } })
+    await t4.montar()
+    t4.estado.abrir(t4.estado.naTela[0])
+    t4.estado.marcarConta(t4.estado.det.lojas[0], true)
+    assert.doesNotMatch(await t4.html(), /data-confirmar-ligar/)
+    await t4.estado.gravarChat()
+    assert.deepEqual(t4.chamadas.find((c) => c.method === 'PATCH').body, { modo: 'enviar' })
+
+    // Sem atendimento_mexe: só leitura (caixinhas e texto travados, sem Gravar).
+    const t5 = montar({ respostas: respostas({ ...LISTA, linhas: [ENTREGUE] }), usuario: { email: 'eu@davinci.test', atendimento_mexe: false } })
+    await t5.montar()
+    t5.estado.abrir(t5.estado.naTela[0])
+    html = await t5.html()
+    ficha = trecho(html, /<aside[^>]*data-ficha-mensagem[\s\S]*<\/aside>/)
+    assert.match(ficha, /data-aviso="so-leitura"/)
+    assert.doesNotMatch(ficha, /data-acao="gravar-chat"/)
+    for (const m of ficha.matchAll(/<input type="checkbox"[^>]*>/g)) assert.match(m[0], /disabled/)
+    assert.match(ficha, /<textarea[^>]*disabled/)
+    // Sem "Bling" na ficha.
+    assert.doesNotMatch(ficha, /Bling/)
+
+    // Uma conta falhou no meio: o que foi gravado fica, e o que não foi continua marcado e
+    // editado na ficha, para tentar de novo (não volta ao que estava no servidor).
+    const recusou = Object.assign(new Error('HTTP 409'), { statusCode: 409, data: { detail: { code: 'loja_sem_acesso', motivos: ['loja_sem_acesso'] } } })
+    const t6 = montar({ respostas: { ...respostas({ ...LISTA, linhas: [ENTREGUE] }), 'PATCH /api/atendimento/automacoes/shopee_entregue': (url) => (url.endsWith('/s-kia') ? recusou : {}) } })
+    await t6.montar()
+    t6.estado.abrir(t6.estado.naTela[0])
+    t6.estado.marcarConta(t6.estado.det.lojas.find((l) => l.integration_id === 's-mega'), true)
+    t6.estado.mudarTexto(0, 'Sua mala chegou, {comprador}!')
+    t6.estado.desligueiNoDuoke = true
+    await t6.estado.gravarChat()
+    assert.deepEqual(t6.chamadas.filter((c) => c.method === 'PATCH').map((c) => c.url.split('/').at(-1)), ['s-bela', 's-kia'], 'parou na que falhou')
+    assert.equal(t6.chamadas.filter((c) => c.url === M.ROTAS.lista()).length, 2, 'releu a lista')
+    assert.equal(t6.estado.marcadas['s-mega'], true, 'a Mega continua marcada')
+    assert.deepEqual(t6.estado.editadas.map((p) => p.texto), ['Sua mala chegou, {comprador}!'], 'o texto editado fica')
+    assert.match(t6.estado.erroFicha.texto, /^Kia: /)
+    assert.equal(t6.estado.okFicha, null)
+    // Gravando, clicar em outra linha não troca a ficha (a resposta é desta).
+    t6.estado.ocupado = true
+    t6.estado.abrir({ ...ENTREGUE, chave: 'shopee_outra' })
+    assert.equal(t6.estado.selecionada, 'shopee_entregue')
+    t6.estado.ocupado = false
+  }
+
   // ── erro da API
   {
     const t = montar({ respostas: { [M.ROTAS.lista()]: Object.assign(new Error('HTTP 500'), { statusCode: 500 }) } })
