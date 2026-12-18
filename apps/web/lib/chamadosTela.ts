@@ -1,8 +1,9 @@
 // M-821 (12/12/2026, dono pelo Harry): a tela nova da aba Chamados — sem Concluído, sem Revisão,
 // sem cartões e sem meses. As regras da TABELA moram aqui (sem Vue), para a tela e os testes usarem
 // a mesma conta:
-//  - Status ▾: só Humano, Robô, Plataforma e Encerrado. Os códigos gravados (`status_aba`) não
-//    mudam; 'concluido' (fechado de vez, resolvido=True) também aparece como "Encerrado".
+//  - Status ▾: só Humano, Verificação (18/12/2026), Robô, Plataforma e Encerrado. Os códigos
+//    gravados (`status_aba`) não mudam; 'concluido' (fechado de vez, resolvido=True) também
+//    aparece como "Encerrado".
 //  - As 11 colunas, nesta ordem, sem cores: Pedido marketplace | Plataforma | Conta | Data | Cliente |
 //    Situação | Origem | Msgs | Protocolo | Status | Atualização.
 //  - Data ▾ (uma escolha: Todas, Hoje, Ontem, 7 dias, 30 dias, Período), o Filtrar do Layout e o
@@ -13,15 +14,26 @@ import { EM_BRANCO, ROTULO_EM_BRANCO, chaveNome, opcoesDeNomes, type OpcaoFiltro
 import type { CelulaPlanilha } from '~/lib/planilhaXlsx'
 
 // ---------------------------------------------------------------- Status ▾
-export type StatusTela = 'humano' | 'robo' | 'plataforma' | 'encerrado'
+// 18/12/2026 (Marco: "os do captcha da pra dxar diferet tipo precisa captcha algo assim?
+// verificacao ne?"): Verificação — o caso de gente em que o que falta é passar um captcha /
+// quebra-cabeça na loja (o servidor manda `verificacao`, services/chamados.py `pede_verificacao`).
+export type StatusTela = 'humano' | 'verificacao' | 'robo' | 'plataforma' | 'encerrado'
 export const STATUS_TELA: ReadonlyArray<{ valor: StatusTela; rotulo: string; codigos: readonly string[]; dica: string }> = [
   { valor: 'humano', rotulo: 'Humano', codigos: ['analise_humano'], dica: 'o robô não conseguiu — precisa de gente' },
+  { valor: 'verificacao', rotulo: 'Verificação', codigos: ['verificacao'], dica: 'captcha ou quebra-cabeça na loja — alguém passa a verificação e o robô segue' },
   { valor: 'robo', rotulo: 'Robô', codigos: ['analise_robo'], dica: 'a IA de Chamado ou o robô têm trabalho aqui (inclusive uma instrução sua)' },
   { valor: 'plataforma', rotulo: 'Plataforma', codigos: ['aguard_plataforma'], dica: 'a bola está com a plataforma' },
   { valor: 'encerrado', rotulo: 'Encerrado', codigos: ['encerrado', 'concluido'], dica: 'a plataforma encerrou o caso, ou ele já foi encerrado de vez' },
 ]
-// A tela abre com os 3 primeiros (Encerrado fora); chegando pelo link ?search=, com os 4.
-export const STATUS_AO_ABRIR: ReadonlyArray<StatusTela> = ['humano', 'robo', 'plataforma']
+// A tela abre com todos menos Encerrado; chegando pelo link ?search=, com todos.
+export const STATUS_AO_ABRIR: ReadonlyArray<StatusTela> = ['humano', 'verificacao', 'robo', 'plataforma']
+// O erro de um envio que falhou é de captcha? (a mesma conta do servidor, para a coluna
+// mudar na hora, sem recarregar). "verificação" sozinha não conta: o ML chama de
+// "em verificação" a análise dele.
+const RE_VERIFICACAO = /captcha|quebra[\s_-]?cabe[çc]a|verifica[çc][ãa]o de seguran[çc]a|c[óo]digo de verifica[çc][ãa]o|n[ãa]o sou (?:um )?rob[ôo]|puzzle/i
+export function erroDeVerificacao(erro: string | null | undefined): boolean {
+  return RE_VERIFICACAO.test(erro || '')
+}
 export const STATUS_TODOS: ReadonlyArray<StatusTela> = STATUS_TELA.map((s) => s.valor)
 
 type LinhaStatus = { status_aba?: string | null; resolvido?: boolean | null }

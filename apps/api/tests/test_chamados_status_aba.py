@@ -57,11 +57,65 @@ def test_bloqueio_que_o_robo_leu_e_decidiu_aguardar_e_aguard_plataforma():
     assert _status(_ch(), fala, velha, esperar=True)[0] == svc.ABA_ANALISE_ROBO
 
 
-def test_falta_foto_e_quebra_cabeca_pedem_humano():
+def test_falta_foto_pede_humano_e_quebra_cabeca_e_verificacao():
     cod, _, motivo = _status(_ch(), _msg("enviada", status="pendente", erro="devolucao_sem_foto"))
     assert (cod, motivo) == (svc.ABA_ANALISE_HUMANO, "falta foto na devolução")
-    cod, _, motivo = _status(_ch(), _msg("enviada", status="falhou", erro="shopee_captcha_humano", canal="robo"))
-    assert cod == svc.ABA_ANALISE_HUMANO and "quebra-cabeça" in motivo
+    # 18/12/2026 (Marco): o captcha tem status próprio, Verificação.
+    for st in ("falhou", "pendente", "registrada"):
+        fala = _msg("enviada", status=st, erro="shopee_captcha_humano", canal="robo")
+        cod, _, motivo = _status(_ch(), fala)
+        assert cod == svc.ABA_VERIFICACAO and "quebra-cabeça" in motivo, st
+
+
+def test_analise_que_pede_gente_por_captcha_e_verificacao():
+    """18/12/2026 (Marco: "os do captcha da pra dxar diferet tipo precisa captcha
+    algo assim? verificacao ne?"). Frases reais das análises do Gerente."""
+    fala = _msg("recebida", status="registrada")
+    captcha = [
+        "Análise da Gerente de Chamados [tiktok_bloqueado_conferir_quebra_cabeca]: Não saiu: a TikTok "
+        "Barbosa (perfil 131) abriu logada, mas com quebra-cabeça na página inicial → precisa de humano",
+        "Análise da Gerente de Chamados [x]: Não saiu: captcha na página inicial do TikTok Barbosa (131) "
+        "em 17/12 às 08:19 → precisa de humano",
+        "Análise [x]: a Shopee pediu o código de verificação enviado por SMS → precisa de humano",
+        "Análise [x]: tela de verificação de segurança (não sou um robô) → precisa de humano",
+    ]
+    for texto in captcha:
+        analise = _msg("sistema", tipo="analise", minutos=1, texto=texto)
+        cod, quando, motivo = _status(_ch(canal="robo"), fala, analise, humano=True)
+        assert cod == svc.ABA_VERIFICACAO and quando == analise.created_at, texto
+        assert "verificação" in motivo, texto
+    analise = _msg("sistema", tipo="analise", minutos=1, texto=captcha[0])
+    assert "perfil 131" in _status(_ch(canal="robo"), fala, analise, humano=True)[2]
+    gente = [
+        # "em verificação" do ML é a análise DELE — não é captcha (299483)
+        "Análise da Gerente de Chamados [ml_caixa_vazia_em_verificacao]: nada mudou → precisa de humano",
+        "Análise [x]: perfil abriu sem captcha, mas a loja pede a senha → precisa de humano",
+        "Análise [x]: não apareceu o quebra-cabeça; o canal está bloqueado → precisa de humano",
+        "Análise [x]: representante legal precisa assinar → precisa de humano",
+    ]
+    for texto in gente:
+        analise = _msg("sistema", tipo="analise", minutos=1, texto=texto)
+        cod, _, motivo = _status(_ch(canal="robo"), fala, analise, humano=True)
+        assert (cod, motivo) == (svc.ABA_ANALISE_HUMANO, "o robô pediu revisão humana"), texto
+    # Sem pedir gente, a palavra não muda nada (o robô segue).
+    analise = _msg("sistema", tipo="analise", minutos=1, texto=captcha[1])
+    assert _status(_ch(canal="robo"), fala, analise)[0] != svc.ABA_VERIFICACAO
+
+
+def test_erro_de_envio_com_captcha_e_verificacao():
+    ch = _ch(canal="robo")
+    for erro in ("humano: captcha na tela do ML", "captcha apareceu e não passou"):
+        cod, _, _ = _status(ch, _msg("enviada", status="falhou", erro=erro))
+        assert cod == svc.ABA_VERIFICACAO, erro
+    cod, _, _ = _status(ch, _msg("enviada", status="falhou", erro="humano: não achei o perfil da loja"))
+    assert cod == svc.ABA_ANALISE_HUMANO
+    # Ainda na fila (o robô tenta de novo): segue Robô.
+    fala = _msg("enviada", status="pendente", erro="captcha apareceu", tentativas=1)
+    assert _status(ch, fala)[0] == svc.ABA_ANALISE_ROBO
+    # A IA passou e mandou aguardar depois: Aguard. Plataforma, como os outros.
+    aguardar = _msg("sistema", tipo="analise", minutos=60, texto="Feito na tela … → aguardar a plataforma")
+    fala = _msg("enviada", status="falhou", erro="shopee_captcha_humano")
+    assert _status(ch, fala, aguardar, esperar=True)[0] == svc.ABA_AGUARD_PLATAFORMA
 
 
 def test_replica_com_foto_que_o_robo_do_ml_nao_anexa_pede_humano():

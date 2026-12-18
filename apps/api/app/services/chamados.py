@@ -275,8 +275,13 @@ def plataforma_canonica(
 #      Encerrado        — a plataforma encerrou o caso (ganhamos/perdemos/sem
 #                         decisão) e falta uma PESSOA fechar com lucro/prejuízo;
 #      Concluído        — fechado por pessoa (POST /{id}/resolver).
+#    18/12/2026 (Marco: "os do captcha da pra dxar diferet tipo precisa captcha
+#    algo assim? verificacao ne?"): o caso de gente em que o que falta é passar
+#    um captcha / quebra-cabeça / verificação de segurança na loja tem status
+#    próprio, Verificação (`ABA_VERIFICACAO`, `pede_verificacao`).
 #    Ver `status_e_motivo_da_aba`.
 ABA_ANALISE_HUMANO = "analise_humano"
+ABA_VERIFICACAO = "verificacao"
 ABA_ANALISE_ROBO = "analise_robo"
 ABA_AGUARD_PLATAFORMA = "aguard_plataforma"
 ABA_ENCERRADO = "encerrado"
@@ -394,6 +399,48 @@ def _erro_pede_humano(erro: str) -> bool:
     # o robô da página do ML grava a frase inteira ("tem foto anexada: …"); a IA
     # de Chamado, ao abrir no ML (30/09), escreve "humano: <o que viu>"
     return e in ERROS_PEDEM_HUMANO or e.startswith(("tem foto anexada", "humano:"))
+
+
+# 18/12/2026 — o que conta como Verificação (ver `ABA_VERIFICACAO`). "verificação"
+# sozinha NÃO conta: o ML chama de "em verificação" a análise dele (299483,
+# `ml_caixa_vazia_em_verificacao`). Frases reais: "abriu logada, mas com
+# quebra-cabeça na página inicial" (310252, 311351), "Não saiu: captcha na página
+# inicial do TikTok Barbosa (131)".
+_RE_VERIFICACAO = re.compile(
+    r"captcha|quebra[\s_-]?cabe[çc]a|verifica[çc][ãa]o de seguran[çc]a"
+    r"|c[óo]digo de verifica[çc][ãa]o|n[ãa]o sou (?:um )?rob[ôo]|puzzle",
+    re.IGNORECASE,
+)
+# "sem captcha", "não apareceu o quebra-cabeça": a palavra está lá, a verificação não.
+_RE_NEGA_VERIFICACAO = re.compile(
+    r"(?:\bsem|\bnenhum[ao]?|\bn[ãa]o (?:houve|teve|apareceu|pediu|h[áa]|tinha|veio|deu))"
+    r"(?:\s+(?:o|a|um|uma|mais))?\s*$",
+    re.IGNORECASE,
+)
+ERROS_DE_VERIFICACAO = frozenset({"shopee_captcha_humano"})
+_RE_PERFIL = re.compile(r"\bperfil\s*(\d{1,4})\b", re.IGNORECASE)
+
+
+def pede_verificacao(texto: str | None) -> bool:
+    """O texto (análise que pediu gente, ou erro do envio) diz que falta passar um
+    captcha / quebra-cabeça / verificação de segurança na loja."""
+    t = texto or ""
+    for m in _RE_VERIFICACAO.finditer(t):
+        if not _RE_NEGA_VERIFICACAO.search(t[max(0, m.start() - 30) : m.start()]):
+            return True
+    return False
+
+
+def _aba_de_gente(erro: str) -> str:
+    """Envio que pede gente: Verificação quando o que falta é o captcha."""
+    e = (erro or "").strip()
+    return ABA_VERIFICACAO if e in ERROS_DE_VERIFICACAO or pede_verificacao(e) else ABA_ANALISE_HUMANO
+
+
+def _motivo_verificacao(texto: str | None) -> str:
+    m = _RE_PERFIL.search(texto or "")
+    onde = f"no perfil {m.group(1)}" if m else "na loja"
+    return f"captcha / quebra-cabeça {onde} — alguém passa a verificação e o robô segue"
 
 
 def _robo_atende(ch: Chamado) -> bool:
@@ -1360,7 +1407,9 @@ def status_e_motivo_da_aba(
       3. status oficial FINAL sem pessoa fechar → Encerrado (+ sugestão do robô) —
          menos ganhamos/perdemos em que a IA seguiu o caso depois (recurso) e
          mandou aguardar (07/10, `caso_seguiu_apos_decisao`) → Aguard. Plataforma;
-      4. o cérebro pediu gente e ninguém falou depois → Análise Humano;
+      4. o cérebro pediu gente e ninguém falou depois → Análise Humano
+         (Verificação quando o que falta é captcha / quebra-cabeça na loja —
+         18/12/2026; vale também para o erro de envio da regra 6);
       5. Shopee pediu prova e ainda não mandamos NADA depois do pedido → Análise
          Humano (prova é humano — decisão do Vinicius); mandamos → cai na 7;
       6. a NOSSA última mensagem não saiu: o erro dela diz de quem é a vez —
@@ -1425,6 +1474,13 @@ def status_e_motivo_da_aba(
         ultima_analise is not None and (fala_em is None or ultima_analise.created_at >= fala_em)
     )
     if analise_pede_humano and analise_depois:
+        if pede_verificacao(ultima_analise.texto):
+            # 18/12/2026: o que falta é o captcha / quebra-cabeça na loja.
+            return (
+                ABA_VERIFICACAO,
+                ultima_analise.created_at,
+                _motivo_verificacao(ultima_analise.texto),
+            )
         return ABA_ANALISE_HUMANO, ultima_analise.created_at, "o robô pediu revisão humana"
     nossa_fala_depois_do_status = nossa_fala_apos_status or (
         ultima_fala is not None
@@ -1463,7 +1519,7 @@ def status_e_motivo_da_aba(
             if _erro_pede_humano(erro):
                 if ia_mandou_aguardar:
                     return aguardando_pela_ia
-                return ABA_ANALISE_HUMANO, fala_em, MOTIVO_DO_ERRO.get(erro, erro[:80])
+                return _aba_de_gente(erro), fala_em, MOTIVO_DO_ERRO.get(erro, erro[:80])
             quem = "na fila do robô" if (ultima_fala.canal or "") == "robo" else "saindo pela API"
             tentativas = ultima_fala.tentativas or 0
             if erro and tentativas:
@@ -1485,17 +1541,17 @@ def status_e_motivo_da_aba(
             if ia_mandou_aguardar and (_erro_pede_humano(erro) or erro not in ERROS_ACOMPANHADOS):
                 return aguardando_pela_ia
             if _erro_pede_humano(erro):
-                return ABA_ANALISE_HUMANO, fala_em, MOTIVO_DO_ERRO.get(erro, erro[:80])
+                return _aba_de_gente(erro), fala_em, MOTIVO_DO_ERRO.get(erro, erro[:80])
             if erro not in ERROS_ACOMPANHADOS:
                 return (
-                    ABA_ANALISE_HUMANO,
+                    _aba_de_gente(erro),
                     fala_em,
                     f"envio falhou: {erro[:80]}" if erro else "envio falhou",
                 )
         if st == "registrada" and _erro_pede_humano(erro):
             if ia_mandou_aguardar:
                 return aguardando_pela_ia
-            return ABA_ANALISE_HUMANO, fala_em, MOTIVO_DO_ERRO.get(erro, erro[:80])
+            return _aba_de_gente(erro), fala_em, MOTIVO_DO_ERRO.get(erro, erro[:80])
     if ch.status_plataforma:
         if (
             ultima_fala is not None

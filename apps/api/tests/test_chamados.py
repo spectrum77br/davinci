@@ -918,7 +918,10 @@ async def test_agent_lease_abrir_e_falha(client, make_user, auth_as, db, monkeyp
     await client.post("/api/chamados/agent/lease", headers=hdr, json={})
     falha = await falhar(m3["id"], "shopee_captcha_humano")
     assert falha["status"] == "falhou"
-    assert (await linha())["status_aba_motivo"] == "formulário pronto — falta o quebra-cabeça"
+    row = await linha()
+    assert row["status_aba_motivo"] == "formulário pronto — falta o quebra-cabeça"
+    # 18/12/2026 (Marco): captcha tem status próprio, Verificação
+    assert row["status_aba"] == "verificacao"
     assert (
         await client.post(
             "/api/chamados/agent/resultado",

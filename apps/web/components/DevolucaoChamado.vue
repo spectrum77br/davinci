@@ -177,6 +177,7 @@ const AZUL = 'bg-indigo-100 text-indigo-800 dark:bg-indigo-950/50 dark:text-indi
 // Os nomes do Status da aba Chamados (ChamadosPainel.vue, STATUS_ABA).
 const ABA_CHAMADOS: Record<string, string> = {
   analise_humano: 'Análise Humano',
+  verificacao: 'Verificação',
   analise_robo: 'Análise Robô',
   aguard_plataforma: 'Aguard. Plataforma',
   encerrado: 'Encerrado',

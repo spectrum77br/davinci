@@ -662,6 +662,16 @@ const SEM_IA = { ...EQUIPE, permissions: { chamados: EQUIPE.permissions.chamados
   {
     assert.equal(tela.mostrarDoStatus(['humano', 'robo', 'plataforma']), 'abertos')
     assert.equal(tela.mostrarDoStatus(['encerrado']), 'todos')
+    // 18/12/2026 (Marco): Verificação — captcha / quebra-cabeça na loja — tem Status próprio,
+    // aberto ao entrar na tela.
+    assert.equal(tela.statusDaLinha({ status_aba: 'verificacao' }), 'verificacao')
+    assert.equal(tela.rotuloStatus({ status_aba: 'verificacao' }), 'Verificação')
+    assert.equal(tela.statusDaLinha({ status_aba: 'verificacao', resolvido: true }), 'encerrado')
+    assert.ok(tela.STATUS_AO_ABRIR.includes('verificacao') && !tela.STATUS_AO_ABRIR.includes('encerrado'))
+    assert.equal(tela.mostrarDoStatus(tela.STATUS_AO_ABRIR), 'abertos')
+    assert.deepEqual(tela.STATUS_TELA.map((s) => s.rotulo), ['Humano', 'Verificação', 'Robô', 'Plataforma', 'Encerrado'])
+    for (const e of ['shopee_captcha_humano', 'humano: quebra-cabeça na página', 'código de verificação por SMS']) assert.ok(tela.erroDeVerificacao(e), e)
+    for (const e of ['formulário mudou', 'ml_caixa_vazia_em_verificacao', '', null]) assert.ok(!tela.erroDeVerificacao(e), String(e))
     assert.equal(tela.statusDaLinha({ status_aba: 'analise_humano', resolvido: true }), 'encerrado', 'fechado de vez = Encerrado')
     assert.equal(tela.rotuloStatus({ status_aba: 'concluido', resolvido: true }), 'Encerrado')
     assert.equal(tela.textoAtualizacao({ ultima_acao_at: '2026-12-04T10:05:00Z', ultima_acao_quem: 'humano' }), '04/12 07:05 | Humano')

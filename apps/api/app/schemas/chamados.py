@@ -140,7 +140,8 @@ class ChamadoOut(BaseModel):
     # Coluna "Status" da aba. `status_plataforma` é o OFICIAL gravado pela API
     # (services.chamados.STATUS_*, Vinicius 17/09) + desde quando; `status_aba` é
     # o que a linha mostra — 19/09: um dos cinco ABA_* (analise_humano /
-    # analise_robo / aguard_plataforma / encerrado / concluido), derivado na hora.
+    # analise_robo / aguard_plataforma / encerrado / concluido), derivado na hora;
+    # 18/12/2026: mais `verificacao` (captcha / quebra-cabeça na loja).
     status_plataforma: str | None = None
     status_plataforma_at: datetime | None = None
     status_aba: str | None = None

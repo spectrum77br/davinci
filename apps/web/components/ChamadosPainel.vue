@@ -31,6 +31,7 @@ import {
   STATUS_AO_ABRIR,
   STATUS_TELA,
   STATUS_TODOS,
+  erroDeVerificacao,
   intervaloDaData,
   linhasExcel,
   mostrarDoStatus,
@@ -1492,8 +1493,10 @@ async function enviarReplica() {
     // Atualiza a coluna Status sem recarregar (19/09, códigos novos): na fila do robô →
     // Análise Robô; falhou na hora → Análise Humano; saiu/registrada → Aguard. Plataforma.
     // Encerrado/Concluído não mudam por uma réplica — a decisão da plataforma manda.
-    if (!row.resolvido && (row.status_aba === 'analise_humano' || row.status_aba === 'analise_robo' || row.status_aba === 'aguard_plataforma')) {
-      row.status_aba = m.status === 'pendente' ? 'analise_robo' : m.status === 'falhou' ? 'analise_humano' : 'aguard_plataforma'
+    // 18/12/2026: falhou por captcha → Verificação (como o servidor).
+    if (!row.resolvido && ['analise_humano', 'verificacao', 'analise_robo', 'aguard_plataforma'].includes(row.status_aba || '')) {
+      const deGente = erroDeVerificacao(m.erro) ? 'verificacao' : 'analise_humano'
+      row.status_aba = m.status === 'pendente' ? 'analise_robo' : m.status === 'falhou' ? deGente : 'aguard_plataforma'
       row.status_aba_motivo = m.status === 'pendente' ? 'na fila do robô' : m.status === 'falhou' ? `envio falhou: ${ERROS[m.erro || ''] || m.erro || ''}` : null
       row.status_aba_at = m.enviada_at || m.created_at
     }
