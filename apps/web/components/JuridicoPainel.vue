@@ -5,7 +5,9 @@
 // mão), autor ("beneficiário"), réu ("contra quem"), advogado, última movimentação e Jusbrasil.
 // Escolheu a Opção B: + Assunto, Situação e o Raio-X à direita. No mesmo dia: "esse prazo pode
 // tirar" (saiu o Próximo prazo) e entrou o Pedido / referência — na Denúncia é o próprio caso (Caso 006:
-// "as denúncias não têm pedido, vai confundir"), na Logística o pedido do Bling, no Manual o que digitarem.
+// "as denúncias não têm pedido, vai confundir"), na Logística o nº do pedido na plataforma, no Manual o que digitarem.
+// M-1085 (Prévia 185, 17/12/2026): sem o nº da plataforma, o nº que o pedido já tem; a busca acha pelos dois
+// (pedido_antigo vem do servidor só para a busca, não aparece).
 // Os casos da Denúncia que foram ao advogado e os chamados encaminhados ao jurídico entram
 // sozinhos (backend: routers/juridico.py); o resto pelo "+ Incluir".
 // M-567 (Harry 06/12/2026, pedido do dono, regra 18): incluir e excluir como no Estoque › Produtos,
@@ -38,6 +40,9 @@ type Processo = {
   caso_codigo: string | null
   chamado_id: string | null
   pedido: string | null
+  // M-1085: o nº antigo do pedido (o do chamado), quando o Pedido / Ref. já está com o nº da
+  // plataforma — só para a busca achar pelos dois números; não aparece.
+  pedido_antigo?: string | null
   encaminhado_em: string | null
   numero: string | null
   lado: 'autor' | 'reu'
@@ -175,7 +180,7 @@ const visiveis = computed(() => {
     if (f !== 'all' && f !== 'andando' && p.situacao !== f) return false
     if (filtroLado.value !== 'all' && p.lado !== filtroLado.value) return false
     if (q) {
-      const alvo = [p.numero, p.autor, p.reu, p.advogado, p.caso_codigo, p.pedido, p.assunto, p.vara]
+      const alvo = [p.numero, p.autor, p.reu, p.advogado, p.caso_codigo, p.pedido, p.pedido_antigo, p.assunto, p.vara]
         .filter(Boolean).join(' ').toLowerCase()
       if (!alvo.includes(q)) return false
     }
@@ -640,7 +645,7 @@ const selectCls = 'h-7 w-full rounded-md border bg-background px-1.5 text-xs dis
                 <th class="px-2 py-1" aria-label="Seleção" data-coluna="selecao"></th>
                 <th class="px-1.5 py-1" title="Quando foi encaminhado ao jurídico">Data</th>
                 <th class="px-1.5 py-1">Nº do processo</th>
-                <th class="px-1.5 py-1" title="Denúncia: o caso · Logística: o pedido do Bling · Manual: a referência que digitarem">Pedido / Ref.</th>
+                <th class="px-1.5 py-1" title="Denúncia: o caso · Logística: o nº do pedido na plataforma · Manual: a referência que digitarem">Pedido / Ref.</th>
                 <th class="px-1.5 py-1">Origem</th>
                 <th class="py-1 pl-4 pr-1.5" title="Quem entra com o processo">Autor</th>
                 <th class="px-1.5 py-1" title="Contra quem é o processo">Réu</th>
@@ -764,7 +769,7 @@ const selectCls = 'h-7 w-full rounded-md border bg-background px-1.5 text-xs dis
                 <option value="logistica">Logística (de um pedido)</option>
               </select>
             </dd>
-            <dt class="text-muted-foreground">Pedido / Ref.</dt><dd><input v-model="novoForm.pedido" :class="[inputCls, 'font-mono']" :placeholder="novoForm.origem === 'logistica' ? 'nº do pedido no Bling' : 'nº de referência'"></dd>
+            <dt class="text-muted-foreground">Pedido / Ref.</dt><dd><input v-model="novoForm.pedido" :class="[inputCls, 'font-mono']" :placeholder="novoForm.origem === 'logistica' ? 'nº do pedido na plataforma' : 'nº de referência'"></dd>
             <dt class="text-muted-foreground">Nº do processo</dt><dd><input v-model="novoForm.numero" :class="[inputCls, 'font-mono']" placeholder="vazio = aguardando nº"></dd>
             <dt class="text-muted-foreground">Nós somos</dt>
             <dd>
@@ -802,7 +807,7 @@ const selectCls = 'h-7 w-full rounded-md border bg-background px-1.5 text-xs dis
               <dd><input :value="aberto.numero || ''" :disabled="!podeEditar" :class="[inputCls, 'font-mono']" placeholder="0000000-00.0000.0.00.0000" @change="(e) => salvar({ numero: valorDe(e) })"></dd>
               <dt class="text-muted-foreground">Pedido / Ref.</dt>
               <dd v-if="aberto.denuncia_caso_id" class="px-2"><a :href="casoUrl(aberto.denuncia_caso_id)" target="_blank" rel="noopener" class="font-medium text-primary hover:underline">{{ aberto.caso_codigo || 'abrir o caso' }} ↗</a></dd>
-              <dd v-else><input :value="aberto.pedido || ''" :disabled="!podeEditar || !!aberto.chamado_id" :class="[inputCls, 'font-mono']" :placeholder="aberto.origem === 'logistica' ? 'nº do pedido no Bling' : 'nº de referência'" @change="(e) => salvar({ pedido: valorDe(e) })"></dd>
+              <dd v-else><input :value="aberto.pedido || ''" :disabled="!podeEditar || !!aberto.chamado_id" :class="[inputCls, 'font-mono']" :placeholder="aberto.origem === 'logistica' ? 'nº do pedido na plataforma' : 'nº de referência'" @change="(e) => salvar({ pedido: valorDe(e) })"></dd>
               <dt class="text-muted-foreground">Situação</dt>
               <dd>
                 <select :value="aberto.situacao" :disabled="!podeEditar" :class="selectCls" @change="(e) => salvar({ situacao: valorDe(e) })">
