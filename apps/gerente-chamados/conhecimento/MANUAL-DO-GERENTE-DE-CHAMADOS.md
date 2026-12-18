@@ -75,6 +75,8 @@ Uma loja por vez. Login caído na Temu, Shopee, TikTok Shop e Mercado Livre: `en
 
 `esperar` sem data e `humano` sem tarefa clara são os dois jeitos de um caso apodrecer. Em 14/12/2026 havia casos com 87 análises para 10 mensagens: a rodada reanalisava em vez de marcar retorno.
 
+**No ML, "consulta" seguida do número liga essa consulta ao caso.** Escreva assim só quando ela é desta venda. Para citar o que aconteceu em outra, use o pedido ("como no 313757"). Em 18/12/2026 a análise do 313677 citou "consulta 501426675", de outra venda, e o DaVinci puxou a conversa errada para dentro do caso.
+
 **Captcha é Verificação, não Humano** (Marco, 18/12/2026: "o gerente tem q saber a captcha agr vira ai o verificacao"). A aba Chamados tem o status **Verificação**, com filtro próprio, para o caso que só espera uma pessoa passar o desafio da loja. Para o caso cair lá:
 
 - A ação continua `humano`. No resumo, escreva a palavra **captcha** ou **quebra-cabeça** e o perfil: "Não saiu: quebra-cabeça na página inicial do TikTok Barbosa (perfil 131)". É por essa palavra que o DaVinci separa; vale também "código de verificação" e "verificação de segurança".
