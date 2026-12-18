@@ -409,7 +409,12 @@ async def _so_do_erp_na_cerca(session: AsyncSession, sku: str, tags: list[str]) 
     Só lê: nada se grava no ERP, na cópia nem no Bling."""
     if not na_cerca(sku, tags, await z_do_centro(session)):
         return False
-    if await session.scalar(select(Product.id).where(Product.sku == sku).limit(1)) is not None:
+    # O que a cópia tem, em qualquer grafia (lower/btrim, como `_fora_da_copia` da Movimentação),
+    # segue a régua da cópia: o inativo "DG012.PI " da cópia não entra como dg012.pi pelo ERP.
+    na_copia = select(Product.id).where(
+        func.lower(func.btrim(Product.sku)) == func.lower(func.btrim(sku))
+    )
+    if await session.scalar(na_copia.limit(1)) is not None:
         return False
     try:
         achado = (await pedidos_estoque_catalogo.por_sku([sku])).get(sku)

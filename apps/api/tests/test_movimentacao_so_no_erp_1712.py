@@ -486,10 +486,23 @@ async def test_conferido_de_outro_dia_aceita_o_codigo_so_no_erp(
     assert marcados == {"a001.pi", "semsaldo.pi"}
 
     # Continuam fora: outra tag, armazém excluído no ERP, o que a cópia tira (inativo, com outra
-    # grafia), kit, serviço e o que nem existe.
-    for sku in ("dg053.ci", "dg073.pi", "dg012.pi", "kitx.pi", "frete.pi", "nada.pi"):
+    # grafia), serviço e o que nem existe.
+    for sku in ("dg053.ci", "dg073.pi", "dg012.pi", "frete.pi", "nada.pi"):
         r = await _conferir(client, sku, ontem)
         assert (r.status_code, r.json()["detail"]) == (403, {"code": "tag_not_allowed"}), sku
+    # Junção 2 (18/12/2026): o kit dentro da tag dela que o ERP tem entra pela outra régua do dia
+    # passado (`_so_do_erp_na_cerca`, frente conferido-dia-passado-erp: na_cerca, inclusive kit),
+    # como no ✓ de hoje pelo catálogo; o saldo congelado fica vazio. A lista continua sem ele.
+    assert (await _conferir(client, "kitx.pi", ontem)).status_code == 200
+    kit = await db.scalar(
+        select(StockCheck)
+        .where(StockCheck.user_id == paris.id, StockCheck.reference_id == "kitx.pi")
+        .execution_options(populate_existing=True)
+    )
+    assert (kit.conferido, kit.saldo_virtual, kit.reserved, kit.estoque_catalogo) == (
+        True, None, None, None
+    )
+    assert "kitx.pi" not in {x["sku"] for x in await _lista(client, ontem, ontem)}
 
     # Com a estoque-consulta do ERP fora: o código só no ERP fica recusado, como antes (nenhum
     # erro novo); o da cópia segue aceito.
