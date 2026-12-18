@@ -11019,7 +11019,7 @@ test('read sales can be picked and the Disponível label prints that sale; the R
 test('Temu sales from the Bling copy show without labels, tracking or detail',async()=>{
   const {dom,document:d}=await setup({});
   dom.window.fetch=async (url)=>{
-    if(url.includes('/store-sales'))return {ok:true,status:200,json:async()=>({total:1,offset:0,items:[{number:'PO-029-1',channel:'temu',store_id:'205925390',store:'Temu · loja 205925390 no Bling',created_at:'2026-11-09',status:'Cópia do Bling',total:'47.93',buyer:'',skus:['a076'],blocked:['Pela cópia do Bling'],bling_number:'303455',bling_situation:15,source:'bling_copy'}]})};
+    if(url.includes('/store-sales'))return {ok:true,status:200,json:async()=>({total:1,offset:0,items:[{number:'PO-029-1',channel:'temu',store_id:'205925390',store:'Temu · loja 205925390',created_at:'2026-11-09',status:'Cópia do Bling',total:'47.93',buyer:'',skus:['a076'],blocked:['Pela cópia do Bling'],bling_number:'303455',bling_situation:15,source:'bling_copy'}]})};
     return {ok:true,status:200,json:async()=>({})};
   };
   d.querySelector('[data-menu-target="orders"]')?.click();

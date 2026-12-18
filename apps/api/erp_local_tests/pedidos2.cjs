@@ -79,6 +79,10 @@ async function setup(opts={}){
 // A largura do Status como o jsdom a devolve (ele não resolve var(); o navegador dá 150 a 320px).
 // M-696 (10/12/2026): 1408px = as outras colunas padrão com o Reembolso (eram 1312). M-785 (11/12/2026): 1492px com a Plataforma (84).
 const PV_STATUS_LARGURA='clamp(150px,calc(100vw - var(--pv-outras,1492px) - 48px),320px)';
+// M-1045 (Prévia 185): o título do painel leva o símbolo da plataforma; o svg da Shopee e da Temu tem letra ("S", "T"),
+// que entra no textContent. O título sem o símbolo e o nº à parte (.pv-pedido-num).
+const semSimbolo=h=>{const c=h.cloneNode(true);c.querySelectorAll('.store-mark,.pv-plataforma-inicial').forEach(x=>x.remove());return c.textContent;};
+const tituloCom=(h,rotulo,numero)=>{assert.equal(semSimbolo(h),`${rotulo} ${numero}`);assert.equal(h.querySelector('.pv-pedido-num').textContent,numero);assert.ok(h.querySelector('.pv-pedido-marca .store-mark'),'o símbolo da plataforma no título');};
 test('Vendas presenciais distintas abrem e exportam pelo número do Bling, sem preencher Pedido marketplace',async()=>{
  const store='205975478',numeros=['812311','812312'];
  const e=await setup({prepara(f){
@@ -90,8 +94,12 @@ test('Vendas presenciais distintas abrem e exportam pelo número do Bling, sem p
  for(const n of numeros){
   const row=e.row(n);
   assert.equal(row.dataset.pvRow,chave(n));
-  assert.equal(e.cell(n,'Pedido marketplace').textContent,'Ver resumo');
-  assert.equal(row.querySelector('[data-copy],[data-pv-situacoes],[data-pv-imprimir]'),null);
+  // M-1045 (Prévia 185): o balcão mostra o nº que a venda já tem (antes "Ver resumo"), com o copiar, sem símbolo.
+  assert.equal(e.cell(n,'Pedido marketplace').textContent,n);
+  assert.equal(row.querySelector('[data-pv-situacoes],[data-pv-imprimir]'),null);
+  assert.equal(row.querySelector('[data-copy]').dataset.copy,n);
+  assert.equal(e.cell(n,'Pedido marketplace').querySelector('.store-mark,.pv-plataforma-inicial'),null);
+  assert.equal(row.querySelector('[data-pv-pick]').getAttribute('aria-label'),'Marcar o pedido '+n);
   e.change(row.querySelector('[data-pv-pick]'),true);
  }
  d.querySelector('[data-pv-excel]').click();await settle();
@@ -101,9 +109,10 @@ test('Vendas presenciais distintas abrem e exportam pelo número do Bling, sem p
   assert.deepEqual(e.calls('/api/erp-local/store-sales/resumo').at(-1).params,{channel:'presencial',store,number:n});
   assert.equal(d.querySelector('#pv-painel-titulo').textContent,'Pedido '+n);
   assert.equal(d.querySelector('#pv-painel-titulo [data-copy]').dataset.copy,n);
+  assert.equal(d.querySelector('#pv-painel-titulo .store-mark,#pv-painel-titulo .pv-plataforma-inicial'),null,'balcão: sem símbolo');
   const campos=Object.fromEntries([...d.querySelectorAll('#pv-painel .pv-campo')].map(el=>[el.querySelector('.pv-rotulo').textContent,el.querySelector('.pv-valor').textContent]));
-  // M-787: a ficha no painel; sem pedido na conta, o "Número do pedido" fica "—" (o número da venda está no título).
-  assert.equal(campos['Número do pedido'],'—');assert.equal(campos['Origem canal venda'],'Presencial');
+  // M-787: a ficha no painel. M-1045: sem pedido na conta, o "Número do pedido" é o nº que a venda já tem (antes "—").
+  assert.equal(campos['Número do pedido'],n);assert.equal(campos['Origem canal venda'],'Presencial');
   assert.equal(d.querySelector('[data-pv-alterar],[data-pv-incluir],[data-pv-tirar]'),null);
   d.querySelector('#pv-painel-fechar').click();
  }
@@ -1058,7 +1067,7 @@ test('M-177/M-180: a sale kept from a copy (Bling\'s or UpSeller\'s, no source) 
  assert.ok(e.cell('2000019863142634','Etiqueta').querySelector('[data-pv-label]'));
  // O resumo: a rota diz que pode, mas é cópia — sem "Alterar".
  e.cell('PO-211-123','Pedido marketplace').querySelector('[data-pv-resumo]').click();await settle();
- assert.equal(e.panel().querySelector('h2').textContent,'Pedido PO-211-123');
+ tituloCom(e.panel().querySelector('h2'),'Pedido','PO-211-123');
  assert.equal(e.panel().querySelectorAll('[data-pv-alterar]').length,0);
  assert.deepEqual(e.calls('/api/erp-local/store-sales/tracking'),[]);
 });
@@ -1074,6 +1083,8 @@ test('M-178: the Situação opens "Situações do pedido N" at the right (480px)
  e.cell('2000019863142634','Situação').querySelector('[data-pv-situacoes]').click();await settle(2);
  const p=e.panel();
  assert.equal(p.getAttribute('role'),'dialog');assert.equal(p.querySelector('h2').textContent,'Situações do pedido 2000019863142634');
+ // M-1045: o símbolo do ML (imagem, sem letra) antes do nº, com o nome para o leitor.
+ assert.equal(p.querySelector('h2 .pv-pedido-marca .store-mark svg').getAttribute('aria-label'),'ML');assert.equal(p.querySelector('h2 .pv-pedido-num').textContent,'2000019863142634');
  assert.equal(p.querySelector('.pv-painel-sub').textContent,'ML · forpaper');
  assert.equal(p.querySelector('[data-pv-painel-fechar]').textContent,'× Fechar');
  assert.equal(p.querySelector('.pv-painel-corpo').textContent,'Carregando…');
@@ -1260,7 +1271,7 @@ test('M-179 (M-787): the Pedido marketplace opens "Pedido N" (N = the order at t
  const davinci=e.f.calls.filter(c=>c.path.startsWith('/api/pedidos-venda/')).length;
  e.f.comprador=null;
  e.cell('2611SEMNUMERO','Pedido marketplace').querySelector('[data-pv-resumo]').click();await settle();
- assert.equal(e.panel().querySelector('h2').textContent,'Pedido 2611SEMNUMERO');
+ tituloCom(e.panel().querySelector('h2'),'Pedido','2611SEMNUMERO');
  assert.equal(e.f.calls.filter(c=>c.path.startsWith('/api/pedidos-venda/')).length,davinci);
  assert.equal(campo('Frete da plataforma'),'—');assert.equal(campo('Endereço'),'—');assert.equal(campo('Cidade'),'—');assert.equal(campo('CEP'),'—');
  assert.deepEqual([...e.panel().querySelectorAll('.pv-grupo-titulo')].map(h=>h.textContent),M787_TITULOS.filter(t=>t!=='Alterações'));
@@ -1376,7 +1387,7 @@ test('M-180/M-190: after each sold product\'s code, "estoque N" or "sem estoque"
  open('2000019863142634');await settle();assert.equal(e.panel().querySelectorAll('[data-pv-alterar]').length,0);assert.deepEqual(skus(),['b051.24']);
  // 30/11/2026: a tela diz por que não dá para alterar agora (antes só escondia o botão).
  assert.equal(e.panel().querySelector('[data-pv-sem-alterar]').textContent,'O pedido não está em aberto.');
- e.f.altResp=null;open('PO-029-1');await settle();assert.equal(e.panel().querySelector('h2').textContent,'Pedido PO-029-1');assert.equal(e.panel().querySelectorAll('[data-pv-alterar]').length,0);assert.equal(e.panel().querySelector('[data-pv-sem-alterar]'),null,'cópia: nem botão nem motivo');
+ e.f.altResp=null;open('PO-029-1');await settle();tituloCom(e.panel().querySelector('h2'),'Pedido','PO-029-1');assert.equal(e.panel().querySelectorAll('[data-pv-alterar]').length,0);assert.equal(e.panel().querySelector('[data-pv-sem-alterar]'),null,'cópia: nem botão nem motivo');
  // M-787: "Número loja virtual" é o rótulo da ficha aprovada pelo dono; fora ele, nada diz loja nem cita o Bling.
  assert.doesNotMatch(e.panel().textContent.replace('Número loja virtual',''),/\blojas?\b|Bling/i);
 });
@@ -2233,7 +2244,7 @@ test('03/12: clicking the Envio cell opens the side panel like the other cells: 
  assert.equal(e.row('2000019863142634').dataset.pvOpen,'envio');assert.equal(e.css(botao('2000019863142634')).fontWeight,'600');
  // Pelo cadastro da conta: o painel diz de onde veio.
  botao('PO-029-1').click();await settle();
- assert.match(d.querySelector('#pv-painel-titulo').textContent,/^Envio do pedido PO-029-1/);assert.equal(d.querySelector('[data-pv-envio-tipo] strong').textContent,'Agência');
+ assert.match(semSimbolo(d.querySelector('#pv-painel-titulo')),/^Envio do pedido PO-029-1/);assert.equal(d.querySelector('#pv-painel-titulo .pv-pedido-num').textContent,'PO-029-1');assert.ok(d.querySelector('#pv-painel-titulo .store-mark'));assert.equal(d.querySelector('[data-pv-envio-tipo] strong').textContent,'Agência');
  assert.equal(d.querySelector('[data-pv-envio-tipo] .pv-status-rodape').textContent,'Pelo cadastro da conta: a plataforma não informa o envio deste pedido.');
  assert.equal(e.row('2000019863142634').dataset.pvOpen,undefined);
  // Esc fecha e o foco volta para a célula.
@@ -2738,6 +2749,16 @@ const CORTE_ROTA='/api/pedidos-venda/cortes';
 const SO_PEDIDOS=[CONSULTA_ROTA,EXP_ROTA,LOTE_ROTA,CORTE_ROTA,'/api/auth/me'];
 const CLICAVEIS='[data-store-sale],[data-pv-resumo],[data-pv-situacoes],[data-pv-status],[data-pv-envio],[data-pv-label],[data-pv-rastreio],[data-pv-excel],[data-pv-dica]';
 
+test('M-1045: o balcão no modo consulta mostra o nº que a venda já tem, com o copiar (antes "—" sem copiar)',async()=>{
+ const e=await setupConsulta(EU_PEDIDOS,{prepara(f){
+  f.vendas=[{...f.vendas[0],channel:'presencial',store_id:'205975478',store:'Venda Presencial',plataforma:'Presencial',number:'',bling_number:'812311',source:'bling_copy',copia:true}];
+  f.total=1;
+ }});
+ const celula=e.cell('812311','Pedido marketplace');
+ assert.equal(celula.textContent,'812311');
+ assert.equal(celula.querySelector('[data-copy]').dataset.copy,'812311');
+ assert.equal(celula.querySelector('.store-mark,.pv-plataforma-inicial'),null);
+});
 test('09/12 consulta: with erp_pedidos the screen opens only the list, read from DaVinci inside the person\'s fence — no ERP route, no panel, no Excel, no label read at the account; the columns are the ones of the server registry; filters, Atualizar and the kept label (button and marked ones) work',async()=>{
  const e=await setupConsulta(EU_PEDIDOS,{expedicao:EXPEDICAO}),d=e.d,ML='2000019863142634',KIT='2000016301250687';
  assert.equal(e.n.nivel(),'movimentacao');
@@ -3441,7 +3462,7 @@ test('M-787: "Alterar cliente e endereço" at the top of the panel opens the ele
  assert.equal(e.notice(),'Nada mudou.');assert.equal(e.lists().length,listas+1);assert.equal(caixa(),null);
  // Clicar de novo no número do mesmo pedido fecha o painel; outro pedido troca o conteúdo.
  abrir();assert.equal(e.panel(),null);abrir();await settle();assert.equal(e.panel().querySelector('h2').textContent,`Pedido ${KIT}`);
- e.cell('261130KQCTTCRB','Pedido marketplace').querySelector('[data-pv-resumo]').click();await settle();assert.equal(e.panel().querySelector('h2').textContent,'Pedido 261130KQCTTCRB');
+ e.cell('261130KQCTTCRB','Pedido marketplace').querySelector('[data-pv-resumo]').click();await settle();tituloCom(e.panel().querySelector('h2'),'Pedido','261130KQCTTCRB');
  // Quem só acompanha (state.me.read_only) lê a ficha e não tem o botão.
  e.f.state.me={actor:'equipe@x.com',profile:'acompanhamento',admin:false,read_only:true,areas:['vendas']};await e.w.eval('refresh()');await settle();
  abrir();await settle();assert.equal(e.panel().querySelector('h2').textContent,`Pedido ${KIT}`);assert.equal(botao(),null);assert.equal(campoDe(e,'Cliente'),'Cliente Corrigido');
@@ -3535,14 +3556,14 @@ test('M-818: the client name opens the same summary as the number; a 2nd click c
  const e=await setup({cauda:';window.__painel=()=>pvPainel;'}),d=e.d,SHOPEE='261130KQCTTCRB',ML='2000019863142634',KIT='2000016301250687';
  const cliente=n=>e.cell(n,'Cliente').querySelector('button.pv-cliente[data-pv-resumo]');
  const numero=n=>e.cell(n,'Pedido marketplace').querySelector('[data-pv-resumo]');
- const titulo=()=>e.panel()?.querySelector('h2').textContent.trim()||null;
+ const titulo=()=>{const h=e.panel()?.querySelector('h2');return h?semSimbolo(h).trim():null;};
  // A aparência de sempre (pv-link pv-cliente) e a dica nova.
  assert.equal(cliente(SHOPEE).className,'pv-link pv-cliente');assert.equal(cliente(SHOPEE).textContent,'Alex Douglas Oliveira Pinto');
  assert.equal(cliente(ML).title,'Cliente Forpaper — clique para ver o resumo do pedido');
  assert.equal(e.cell('PO-029-1','Cliente').querySelector('button').title,'Clique para ver o resumo do pedido','sem o nome do cliente');
  // 1º clique abre o resumo do pedido; a linha fica marcada como aberta; o 2º fecha e o foco fica no nome.
  cliente(SHOPEE).focus();cliente(SHOPEE).click();await settle();
- assert.equal(titulo(),`Pedido ${SHOPEE}`);assert.ok(e.row(SHOPEE).classList.contains('is-open'));assert.equal(d.querySelectorAll('tr.is-open').length,1);
+ assert.equal(titulo(),`Pedido ${SHOPEE}`);assert.equal(e.panel().querySelector('#pv-painel-titulo .pv-pedido-num').textContent,SHOPEE);assert.ok(e.panel().querySelector('#pv-painel-titulo .store-mark'));assert.ok(e.row(SHOPEE).classList.contains('is-open'));assert.equal(d.querySelectorAll('tr.is-open').length,1);
  cliente(SHOPEE).click();await settle();
  assert.equal(e.panel(),null);assert.equal(e.row(SHOPEE).classList.contains('is-open'),false);assert.equal(d.activeElement,cliente(SHOPEE));
  // Aberto por um cliente, outro cliente troca o resumo; o número dele fecha (o foco fica no número).

@@ -1446,6 +1446,10 @@ body[data-screen=orders][data-orders-view=store][data-painel-lateral] #notice{ma
 .pv-painel-topo{display:flex;align-items:flex-start;justify-content:space-between;gap:12px;padding:16px 16px 12px}
 .pv-painel-titulos{min-width:0}
 .pv-painel h2{margin:0;font-size:16px;font-weight:600;line-height:24px;color:rgb(15,23,41);overflow-wrap:anywhere}
+/* M-1045 (Prévia 185): no título, o símbolo da plataforma colado ao nº do pedido. */
+.pv-pedido-marca{display:inline-flex;align-items:center;gap:6px;vertical-align:middle}
+.pv-pedido-marca .store-mark{margin-right:0}
+.pv-painel-num{display:inline-flex;align-items:center;white-space:nowrap;vertical-align:middle}
 .pv-painel .pv-painel-sub{margin:2px 0 0;font-size:12px;line-height:16px;color:rgb(107,114,128);overflow-wrap:anywhere}
 .pv-painel-corpo{flex:1 1 auto;min-height:0;overflow-y:auto;padding:0 16px 16px}
 /* M-888: as abas da ficha (Pedido | Produto | Cupom), no desenho das .fx-subtabs, sem a linha cinza. */
