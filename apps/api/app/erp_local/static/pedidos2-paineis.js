@@ -265,7 +265,7 @@ async function pvMudarConfirmar(){
   const r=await davinciPost(`/api/pedidos-venda/${encodeURIComponent(n)}/situacao`,corpo);
   // A lista acompanha sem ser relida: a venda aberta e a célula da Situação dela.
   const nova=pvMudarAplicar(p,r,destino);
-  message(alvo.peca?`Peça ${alvo.peca.codigo} do pedido ${p.venda.number||n} mudada para ${destino.nome||destino.id}.`:`Situação do pedido ${p.venda.number||n} mudada para ${nova.nome||nova.id}.`);
+  message(alvo.peca?`Peça ${alvo.peca.codigo} do pedido ${pvPedidoTexto(p.venda)||n} mudada para ${destino.nome||destino.id}.`:`Situação do pedido ${pvPedidoTexto(p.venda)||n} mudada para ${nova.nome||nova.id}.`);
   // O chamado da parte C deu erro no sistema: a frase dela (a peça ficou gravada).
   if(r?.chamado?.acao==='erro'&&r.chamado.texto)message(String(r.chamado.texto),true);
  }catch(e){
@@ -749,7 +749,7 @@ async function pvTrocarSalvar(){
   pvDepoisDeGravar(p,r);
   actionKeysDrop(t.escopo);p.trocar=null;
   if(pvPainel===p)pvPainelDesenhar();
-  message(`Produto trocado no pedido ${p.venda.number||n}.`);
+  message(`Produto trocado no pedido ${pvPedidoTexto(p.venda)||n}.`);
  }catch(e){
   t.enviando=false;
   if(pvPainel===p)pvPainelDesenhar();
@@ -782,7 +782,7 @@ async function pvIncluirSalvar(){
   actionKeysDrop(t.escopo);p.incluir=null;
   if(pvPainel===p)pvPainelDesenhar();
   // O pedido mudou, mas o total ou as parcelas não ficaram como o pago: o aviso no lugar do "feito".
-  message(r?.aviso||`Produto incluído no pedido ${p.venda.number||n}.`,!!r?.aviso);
+  message(r?.aviso||`Produto incluído no pedido ${pvPedidoTexto(p.venda)||n}.`,!!r?.aviso);
  }catch(e){
   t.enviando=false;
   if(pvPainel===p)pvPainelDesenhar();
@@ -823,7 +823,7 @@ async function pvTirarSalvar(){
   pvDepoisDeGravar(p,r);
   actionKeysDrop(t.escopo);p.tirar=null;
   if(pvPainel===p)pvPainelDesenhar();
-  message(r?.aviso||`Produto tirado do pedido ${p.venda.number||n}.`,!!r?.aviso);
+  message(r?.aviso||`Produto tirado do pedido ${pvPedidoTexto(p.venda)||n}.`,!!r?.aviso);
  }catch(e){
   t.enviando=false;
   if(pvPainel===p)pvPainelDesenhar();

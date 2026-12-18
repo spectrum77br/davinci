@@ -106,6 +106,8 @@ test('a caixa de busca fica à esquerda da barra, no molde da Pedidos, e o nome 
  const caixa=e.caixa();
  assert.equal(caixa.placeholder,'Buscar por número ou nome...');
  assert.equal(caixa.getAttribute('aria-label'),'Buscar por número ou nome');
+ // M-1047 (Prévia 185): a dica com a plataforma primeiro, sem "no sistema" (a busca segue achando os dois números).
+ assert.equal(caixa.title,'Número do pedido na plataforma (aceita também o número antigo), cliente, código ou produto');
  assert.equal(caixa.getAttribute('maxlength'),'300');assert.equal(caixa.value,'');
  // Os botões de antes continuam, na mesma ordem, depois dela.
  assert.deepEqual([...barra.querySelectorAll('.catalog-bar-button')].map(b=>b.textContent.trim()),['Plataforma','Contas','Data','Visualização: Expandida','Layout','Excel','Atualizar','Financeiro']);

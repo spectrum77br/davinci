@@ -124,7 +124,8 @@ test('M-176: Pedidos 2 opens on the new bar with Situação (1) and 197 pedidos;
  assert.equal(e.lists()[0].headers['X-ERP-Local'],'1');
  const search=d.querySelector('#pv-bar [name=query]');
  assert.equal(search.placeholder,'Buscar por número ou nome...');
- assert.equal(search.title,'Número do pedido no sistema ou no marketplace, cliente, conta, código ou produto');
+ // M-1047 (Prévia 185): a plataforma primeiro, sem "no sistema"; a busca segue achando os dois números.
+ assert.equal(search.title,'Número do pedido na plataforma (aceita também o número antigo), cliente, conta, código ou produto');
  // 03/12/2026: a Logística saiu da barra (foi para o Layout, coluna e "Filtrar").
  assert.deepEqual(e.bar(),['Plataforma','Contas','Equipes','Situação (1)','Corte','Etiqueta','Data','Layout','Excel','Atualizar']);
  assert.ok(d.querySelector('[data-pv-menu="situacao"]').classList.contains('is-filtered'));
@@ -1359,7 +1360,7 @@ test('M-180/M-190: after each sold product\'s code, "estoque N" or "sem estoque"
  assert.match(posts[1].headers['Idempotency-Key'],/^[0-9a-f-]{36}$/);
  // A linha: o produto novo com as composições do cadastro, a mesma Qtd e o mesmo valor e o estoque relido
  // no servidor, sem "Alterar"; ALTERAÇÕES no alto.
- assert.equal(caixa(),null);assert.equal(e.notice(),'Produto trocado no pedido 2000016301250687.');
+ assert.equal(caixa(),null);assert.equal(e.notice(),'Produto trocado no pedido ML 2000016301250687.');
  assert.deepEqual(linhasDosProdutos(e).slice(0,4),[
   ['pv-item','Kit Malas Onda P7 tamanho 16.20.24 Polegadas - Azul Clarob111.16.20.24 · estoque 4 · Alterar','1','639,73'],
   ['pv-comp','Mala Onda 16 Azul Clarob111.16','1','—'],['pv-comp','Mala Onda 20 Azul Clarob111.20','1','—'],['pv-comp','Mala Onda 24 Azul Clarob111.24','1','—']]);
@@ -1432,7 +1433,7 @@ test('M-188: "Incluir" at the right of PRODUTOS (only with pode_incluir); the bo
  salvar().click();await settle();
  const posts=e.calls('/api/pedidos-venda/310854/incluir-produto');
  assert.deepEqual(posts.map(c=>c.body),[{sku:'a001.pi'},{sku:'a001.pi'}]);assert.match(posts[1].headers['Idempotency-Key'],/^[0-9a-f-]{36}$/);
- assert.equal(caixa(),null);assert.equal(e.notice(),'Produto incluído no pedido 2000016301250687.');
+ assert.equal(caixa(),null);assert.equal(e.notice(),'Produto incluído no pedido ML 2000016301250687.');
  // A linha nova no fim (Qtd 1, 0,01, com lixeira); TOTAIS: Produtos e Desconto +0,01, o mesmo total.
  const itens=linhasDosProdutos(e).filter(r=>r[0]==='pv-item');
  assert.deepEqual(itens.at(-1),['pv-item','Carregador A001a001.pi · estoque 4 · Alterar','1','0,01','']);
@@ -1487,7 +1488,7 @@ test('M-189: a gray trash button (24px, 14px icon) in a 28px column on each sold
  const posts=e.calls('/api/pedidos-venda/310854/tirar-produto');
  assert.deepEqual(posts.map(x=>x.body),[{sku:'b112.16.20.24',sku_recebe:'b115.16.20.24'},{sku:'b112.16.20.24',sku_recebe:'b115.16.20.24'}]);
  assert.ok(posts.every(x=>/^[0-9a-f-]{36}$/.test(x.headers['Idempotency-Key'])));assert.equal(posts[1].credentials,'same-origin');
- assert.equal(e.notice(),'Produto tirado do pedido 2000016301250687.');
+ assert.equal(e.notice(),'Produto tirado do pedido ML 2000016301250687.');
  // A linha sai (com as composições); o Preto fica com 678,88 + 639,73; os totais iguais; sem lixeira.
  assert.deepEqual(linhasDosProdutos(e),[['pv-item','Kit Malas Onda P7 tamanho 16.20.24 Polegadas - Pretob115.16.20.24 · estoque 7 · Alterar','1','1.318,61'],['pv-comp','Mala 16b115.16','1','—']]);
  assert.deepEqual(['Total dos itens','Desconto','Total da venda'].map(r=>campoDe(e,r)),['1.318,61','3,00','1.315,61']);
@@ -1647,7 +1648,7 @@ test('M-188/M-189: when the order changed but the total or the installments did 
  assert.equal(e.notice(),e.f.aviso);assert.ok(d.getElementById('notice').classList.contains('error'));
  // Sem aviso: o "feito" de sempre, sem a cor de erro.
  e.f.aviso=null;e.panel().querySelector('[data-pv-tirar]').click();e.panel().querySelector('[data-pv-tirar-confirmar]').click();await settle();
- assert.equal(e.notice(),'Produto tirado do pedido 2000016301250687.');assert.ok(!d.getElementById('notice').classList.contains('error'));
+ assert.equal(e.notice(),'Produto tirado do pedido ML 2000016301250687.');assert.ok(!d.getElementById('notice').classList.contains('error'));
  assert.doesNotMatch(e.notice(),/Bling|\blojas?\b/i);
 });
 
@@ -1680,7 +1681,7 @@ test('30/11: "Mudar situação" in Situações do pedido — only the destinatio
  botao().click();P().querySelector('[data-pv-mudar-confirmar]').click();await settle();
  const posts=e.calls('/api/pedidos-venda/311214/situacao');
  assert.deepEqual(posts.at(-1).body,{de:6,para:15,observacao:'cliente pediu'});assert.equal(posts.at(-1).method,'POST');assert.equal(posts.at(-1).credentials,'same-origin');
- assert.equal(e.notice(),'Situação do pedido 2000019863142634 mudada para Em andamento.');
+ assert.equal(e.notice(),'Situação do pedido ML 2000019863142634 mudada para Em andamento.');
  assert.deepEqual(e.panelRows()[0],['30/11/202610:15','Em aberto →Em andamento','harry potter','cliente pediu']);assert.equal(e.panelRows().length,4);
  // A caixa volta limpa, com a situação nova e os destinos dela; a lista acompanha sem ser relida.
  assert.match(caixa().textContent,/Situação atualEm andamento/);assert.equal(sel().value,'');assert.equal(obs().value,'');
@@ -1731,7 +1732,7 @@ test('M-304: a held destination (the route marks it) — the list stays whole; c
  botao().click();assert.equal(P().querySelector('[data-pv-mudar-pergunta]').textContent,'Mudar de Em aberto para Cancelado?');
  P().querySelector('[data-pv-mudar-confirmar]').click();await settle();
  assert.deepEqual(e.calls('/api/pedidos-venda/311214/situacao').map(c=>c.body),[{de:6,para:12,observacao:null}]);
- assert.equal(e.notice(),'Situação do pedido 2000019863142634 mudada para Cancelado.');
+ assert.equal(e.notice(),'Situação do pedido ML 2000019863142634 mudada para Cancelado.');
  assert.doesNotMatch(P().textContent,/Bling/i);
 });
 
@@ -3234,7 +3235,7 @@ test('11/12 consulta: the three sales teams open the order panel from the number
  const posts=e.calls('/api/pedidos-venda/310854/trocar-produto');
  assert.deepEqual(posts.map(c=>[c.method,c.body,c.credentials]),[['POST',{sku_antes:'b112.16.20.24',sku_depois:'b111.16.20.24'},'same-origin']]);
  assert.match(posts[0].headers['Idempotency-Key'],/^[0-9a-f-]{36}$/);
- assert.equal(e.notice(),`Produto trocado no pedido ${KIT}.`);
+ assert.equal(e.notice(),`Produto trocado no pedido ML ${KIT}.`);
  assert.match(linhasDosProdutos(e)[0][1],/^Kit Malas Onda P7 tamanho 16\.20\.24 Polegadas - Azul Clarob111\.16\.20\.24/);
  assert.deepEqual(e.panelRows().slice(-1),[['29/11/202617:42','harry potter',ALTERACAO.texto]]);
  assert.deepEqual(e.n.barrados(),[]);
@@ -3276,7 +3277,7 @@ test('14/12 consulta: the three sales teams open "Situações do pedido" from th
  assert.equal(P().querySelector('[data-pv-mudar-pergunta]').textContent,'Mudar de Aguardando Cancelamento para Em aberto?');
  P().querySelector('[data-pv-mudar-confirmar]').click();await settle();
  assert.deepEqual(e.calls('/api/pedidos-venda/310854/situacao').map(c=>[c.method,c.body,c.credentials]),[['POST',{de:83955,para:6,observacao:'cliente confirmou'},'same-origin']]);
- assert.equal(e.notice(),`Situação do pedido ${KIT} mudada para Em aberto.`);
+ assert.equal(e.notice(),`Situação do pedido ML ${KIT} mudada para Em aberto.`);
  assert.equal(e.row(KIT).querySelector('[data-pv-situacoes]').textContent,'Em aberto');
  // O destino preso (a devolução, que é do administrador; ou a M-304): a frase, o botão desligado e nada de "Abrir produto".
  e.f.sit['310854']={...NO_CANCELAMENTO,situacao:{id:6,nome:'Em aberto'},destinos:[{id:15,nome:'Em andamento',bloqueado:true,motivo_bloqueio:'A devolução deste pedido (peças, estoque e chamado) é feita pelo administrador.',produto_bloqueio:'b112.16.20.24'}]};

@@ -204,14 +204,18 @@ async function openSaleByNumber(number){
  for(let i=0;i<100&&!state;i++)await new Promise(r=>setTimeout(r,100));
  if(erpNivel!=='completo')return; // M-258: quem só tem a Movimentação não abre venda
  // M-693: a busca pelo número é a da subaba Pedidos (M-792: pvSubabaPedidos, pedidos2.js; a porta da tela abre no Gerente).
- page='orders';salesView='store';if(typeof pvSubabaPedidos==='function')pvSubabaPedidos();storeSalesQuery=String(number);storeSalesOffset=0;storeSituation=null;storeSaleDetail=null;storeSales=null;render();
+ // M-1047 (17/12/2026, Prévia 185): a caixa Buscar mostra o nº NA PLATAFORMA da venda achada (o fetch segue pelo
+ // nº de hoje, a chave); vazia enquanto lê; venda não achada ou balcão: o nº de hoje. Se algo falha depois, a caixa
+ // nunca fica vazia: fica o nº já posto (o da plataforma, se a venda foi achada) ou o de hoje.
+ page='orders';salesView='store';if(typeof pvSubabaPedidos==='function')pvSubabaPedidos();storeSalesQuery='';storeSalesOffset=0;storeSituation=null;storeSaleDetail=null;storeSales=null;render();
  try{
   const r=await fetch(`/api/erp-local/store-sales?q=${encodeURIComponent(number)}&offset=0&limit=50`),reply=await r.json();
   const sale=(reply.items||[]).find(s=>String(s.bling_number)===String(number));
+  storeSalesQuery=String(sale?.number||number);
   if(sale){const d=await fetch(`/api/erp-local/store-sales/detail?channel=${encodeURIComponent(sale.channel)}&store=${encodeURIComponent(sale.store_id)}&number=${encodeURIComponent(sale.number)}`),detail=await d.json();if(d.ok)storeSaleDetail=detail;else storeSales=reply;}
   else storeSales=reply;
   render();window.scrollTo(0,0);
- }catch{message('Pedido indisponível.',true);}
+ }catch{if(!storeSalesQuery)storeSalesQuery=String(number);try{render();}catch(_){}message('Pedido indisponível.',true);}
 }
 document.addEventListener('click',e=>{
  const link=e.target.closest('[data-open-order]');if(!link)return;e.preventDefault();

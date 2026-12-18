@@ -270,7 +270,7 @@ function pdoBotaoFinanceiro(){
 }
 // A caixa de busca, no molde da Pedidos (pvBar, pedidos2.js).
 function pdoBuscaCaixa(){
- return `<label class="catalog-bar-search">${catalogBarIcons.search}<input data-pdo-busca data-pdo-focus="busca" value="${esc(pdoBuscaDigitada)}" maxlength="${PDO_BUSCA_MAX}" placeholder="Buscar por número ou nome..." aria-label="Buscar por número ou nome" title="Número do pedido no sistema ou no marketplace, cliente, código ou produto" autocomplete="off"></label>`;
+ return `<label class="catalog-bar-search">${catalogBarIcons.search}<input data-pdo-busca data-pdo-focus="busca" value="${esc(pdoBuscaDigitada)}" maxlength="${PDO_BUSCA_MAX}" placeholder="Buscar por número ou nome..." aria-label="Buscar por número ou nome" title="Número do pedido na plataforma (aceita também o número antigo), cliente, código ou produto" autocomplete="off"></label>`;
 }
 // A nota cinza: a busca trouxe peça que os filtros ligados deixariam de fora.
 const pdoForaNota=()=>pdo.itens.length&&pdoLista().fora?`<p class="pv-fora-do-filtro" data-pdo-fora>${PDO_FORA}</p>`:'';
