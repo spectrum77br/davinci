@@ -176,7 +176,7 @@ async def test_resolver_resolve_integracao_sem_fk_por_nome_plataforma(
 
 
 @pytest.mark.asyncio
-async def test_integrations_and_listings_scoped(
+async def test_integrations_scoped(
     db: AsyncSession,
     client: AsyncClient,
     auth_as: Callable[[User | None], None],
@@ -191,11 +191,6 @@ async def test_integrations_and_listings_scoped(
     ids = {i["id"] for i in r.json()}
     assert str(scope_setup["integ_alpha"]) in ids
     assert str(scope_setup["integ_beta"]) not in ids
-
-    r = await client.get("/api/listings")
-    titles = {i["title"] for i in r.json()["items"]}
-    assert "anuncio alpha" in titles
-    assert "anuncio beta" not in titles
 
 
 @pytest.mark.asyncio

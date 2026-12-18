@@ -2,7 +2,10 @@
 # confiável, nunca input de usuário); mesmo padrão do job_details.
 """Produtos › botões Atualizar e Vincular (17/11/2026).
 
-ATUALIZAR (`run_atualizar`, fila davinci_sync): só LÊ do Bling e dos
+M-1037 (17/12/2026): a tela Produtos e o botão Atualizar dela (`run_atualizar`) saíram. As partes
+abaixo continuam: o Atualizar por conta (`services/atualizar_contas`) e o Vincular usam.
+
+ATUALIZAR (fila davinci_sync): só LÊ do Bling e dos
 marketplaces e só GRAVA no DaVinci.
   1. Produtos novos do Bling: lista inteira, cria só o que falta — não
      reativa nem inativa ninguém (`alterar_situacao=False`), com a trava
@@ -67,7 +70,7 @@ from app.models import (
     User,
 )
 from app.services.advisory_lock import SYNC_NAMESPACE
-from app.services.job_details import append_job_detail, sinal_de_vida
+from app.services.job_details import append_job_detail
 
 logger = structlog.get_logger()
 
@@ -615,124 +618,3 @@ def _sem_lista(info: dict[str, Any] | None) -> dict[str, Any]:
         return {"erro": MSG_VINCULO_NAO_CONFERIDO}
     texto = f"{erro} — o Vincular não conseguiu ler a conta; a lista não foi gravada"
     return {"resultado": "falha", "erro": texto[:300], "dica": _dica(str(erro))}
-
-
-async def run_atualizar(job_id: UUID, integration_ids: list[UUID]) -> None:
-    """O job do botão Atualizar (ver o cabeçalho do módulo).
-
-    Idempotente: rodada repetida pelo arq com o job já terminado não faz
-    nada; com o job ainda RUNNING (worker morto no meio) recomeça do zero —
-    upsert na lista, criação do Bling pelo id/SKU e o Vincular pela chave
-    única. Timeout/reinício no meio → FAILED 'interrompido'."""
-    from app.services.auto_link import novo_resumo_vincular
-    from app.services.flex_motor import _MOTOR_LOCK_KEY
-    from app.services.listings_import import _SHOPEE_SWEEP_LOCK_KEY
-
-    async with session_scope() as s:
-        job = await s.get(BackgroundJob, job_id)
-        if job is None:
-            logger.error("atualizar_job_missing", job_id=str(job_id))
-            return
-        if job.finished_at is not None or job.status in _TERMINAIS:
-            logger.info("atualizar_ja_terminado", job_id=str(job_id), status=str(job.status))
-            return
-        payload = dict(job.payload or {})
-        job.status = BackgroundJobStatus.RUNNING
-        job.started_at = _now()
-        job.last_heartbeat_at = _now()
-        job.processed = 0
-        job.total = len(integration_ids) + 1  # as contas + o Bling
-        job.error = None
-        job.result = None
-        # Rodada repetida (worker morto no meio): os detalhes da anterior saem,
-        # senão a barra (detalhes 'conta' / contas) passava de 100%.
-        await s.execute(
-            text(f'DELETE FROM "{_schema()}".background_job_details WHERE job_id = :jid'),
-            {"jid": str(job_id)},
-        )
-
-    amazon_ids = [UUID(str(i)) for i in payload.get("vincular_amazon_ids") or []]
-    resultado: dict[str, Any] = {
-        "bling": None,
-        "anuncios": _resumo_anuncios([]),
-        "vincular": None,
-        "flex": {"esperou_s": 0, "conseguiu": None},
-        "sem_leitura": list(payload.get("sem_leitura") or []),
-    }
-    status_final: BackgroundJobStatus | None = None
-    erro: str | None = None
-    try:
-        async with sinal_de_vida(job_id):
-            resultado["bling"] = await _etapa_bling(job_id)
-
-            plataformas = await _plataformas(list(integration_ids))
-            flex_ids = [i for i in integration_ids if plataformas.get(i) in _LISTAS_DO_FLEX]
-            outras_ids = [i for i in integration_ids if i not in flex_ids]
-            resumo_v = novo_resumo_vincular()
-            detalhes: list[dict[str, Any]] = []
-
-            # a. As listas que o Flex não lê: sem a trava.
-            if outras_ids:
-                await _fase(job_id, "listas")
-                detalhes += await _ler_listas(job_id, outras_ids)
-                resultado["anuncios"] = _resumo_anuncios(detalhes)
-
-            # b. ML e Shopee com a trava do Flex (e a da rodada da Shopee):
-            # Vincular primeiro, lista só de quem vinculou, espelho; sai do
-            # bloco → commit → as travas soltam.
-            if flex_ids:
-                async with session_scope() as trava:
-                    if not await _tentar_trava(trava, _MOTOR_LOCK_KEY):
-                        await _fase(job_id, "esperando_flex")
-                        flex_ok, esperou = await _esperar_trava_flex(trava, _MOTOR_LOCK_KEY)
-                    else:
-                        flex_ok, esperou = True, 0.0
-                    resultado["flex"] = {"esperou_s": int(round(esperou)), "conseguiu": flex_ok}
-                    pular: dict[UUID, dict[str, Any]] = {}
-                    if not flex_ok:
-                        logger.warning(
-                            "atualizar_flex_ocupado", job_id=str(job_id), esperou_s=int(esperou)
-                        )
-                        pular = {i: {"erro": MSG_FLEX_OCUPADO} for i in flex_ids}
-                    else:
-                        if not await _tentar_trava(trava, _SHOPEE_SWEEP_LOCK_KEY):
-                            for i in flex_ids:
-                                if plataformas.get(i) == IntegrationPlatform.SHOPEE:
-                                    pular[i] = {"erro": MSG_SHOPEE_OCUPADA}
-                        a_vincular = [i for i in flex_ids if i not in pular]
-                        if a_vincular:
-                            por_conta = await _vincular(job_id, a_vincular, resumo_v, resultado)
-                            for i in a_vincular:
-                                info = por_conta.get(i)
-                                if (info or {}).get("result") != "ok":
-                                    pular[i] = _sem_lista(info)
-                    await _fase(job_id, "listas_flex")
-                    det_flex = await _ler_listas(job_id, flex_ids, pular=pular)
-                    detalhes += det_flex
-                    resultado["anuncios"] = _resumo_anuncios(detalhes)
-                    gravadas = [
-                        UUID(d["integration_id"])
-                        for d in det_flex
-                        if d["resultado"] in ("ok", "falha")
-                        and UUID(d["integration_id"]) not in pular
-                    ]
-                    await _espelho(job_id, gravadas, resumo_v)
-
-            # c. Vincular do resto (TikTok, Magalu e as Amazon), já sem a trava.
-            ids_vincular = _ids_do_vincular(detalhes, amazon_ids)
-            ids_vincular = [i for i in ids_vincular if i not in flex_ids]
-            if ids_vincular:
-                await _vincular(job_id, ids_vincular, resumo_v, resultado)
-                await _espelho(job_id, ids_vincular, resumo_v)
-        status_final, erro = _status_final(resultado)
-    except Exception as e:  # noqa: BLE001
-        logger.exception("atualizar_falhou", job_id=str(job_id))
-        status_final = BackgroundJobStatus.FAILED
-        erro = f"{type(e).__name__}: {e}"[:1000]
-    finally:
-        # Timeout do arq e reinício do worker chegam como CancelledError (não é
-        # Exception): sem isto o job ficava 'running' para sempre na tela.
-        if status_final is None:
-            status_final = BackgroundJobStatus.FAILED
-            erro = "interrompido (timeout/reinício)"
-        await _gravar_fim(job_id, status_final, erro, resultado)

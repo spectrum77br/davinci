@@ -172,116 +172,11 @@ async def test_produtos_por_departamento(client, auth_as, db, make_user):
 
 
 @pytest.mark.asyncio
-async def test_anuncios_por_departamento_e_resumo(client, auth_as, db, make_user):
-    user = await make_user(permissions=TUDO)
-    await _cenario(db, user)
-    auth_as(user)
-
-    r = await client.get("/api/listings?departamento=sem&page_size=200")
-    assert r.status_code == 200, r.text
-    body = r.json()
-    # Sem produto vinculado + produto sem segmento + raiz desconhecida.
-    assert {i["title"] for i in body["items"]} == {
-        "Anúncio sem produto",
-        "Anúncio sem",
-        "Anúncio outra",
-    }
-    assert body["resumo"] == {"total": 3, "sem_produto": 1, "ativos": 2, "em_revisao": 0}
-
-    r = await client.get("/api/listings?departamento=celular&page_size=200")
-    body = r.json()
-    assert {i["title"] for i in body["items"]} == {
-        "Anúncio celular",
-        "Anúncio celular-raiz",
-        "Anúncio catalogo",
-    }
-    assert body["resumo"] == {"total": 3, "sem_produto": 0, "ativos": 3, "em_revisao": 0}
-
-    # Os cartões contam o departamento inteiro; a lista e o total, os filtros.
-    r = await client.get("/api/listings?departamento=eletro&status=active")
-    body = r.json()
-    assert body["total"] == 0
-    assert body["resumo"] == {"total": 1, "sem_produto": 0, "ativos": 0, "em_revisao": 1}
-
-    # Sem departamento: o resumo é de todos (antes o front contava só a página).
-    r = await client.get("/api/listings?page_size=1")
-    body = r.json()
-    assert len(body["items"]) == 1
-    assert body["total"] == 9
-    assert body["resumo"] == {"total": 9, "sem_produto": 1, "ativos": 7, "em_revisao": 1}
-
-    r = await client.get("/api/listings?departamento=nada")
-    assert r.status_code == 400
-
-
-@pytest.mark.asyncio
-async def test_vincular_tira_o_anuncio_de_sem_departamento(client, auth_as, db, make_user):
-    user = await make_user(permissions=TUDO)
-    produtos = await _cenario(db, user)
-    auth_as(user)
-    solto = next(
-        i
-        for i in (await client.get("/api/listings?departamento=sem")).json()["items"]
-        if i["title"] == "Anúncio sem produto"
-    )
-    db_listing = await db.get(Listing, uuid.UUID(solto["id"]))
-    db_listing.product_id = produtos["mala"].id
-    await db.commit()
-    titulos = {
-        i["title"] for i in (await client.get("/api/listings?departamento=sem")).json()["items"]
-    }
-    assert "Anúncio sem produto" not in titulos
-    titulos = {
-        i["title"] for i in (await client.get("/api/listings?departamento=mala")).json()["items"]
-    }
-    assert "Anúncio sem produto" in titulos
-
-
-@pytest.mark.asyncio
-async def test_contagem_por_departamento(client, auth_as, db, make_user):
-    user = await make_user(permissions=TUDO)
-    await _cenario(db, user)
-    auth_as(user)
-    r = await client.get("/api/products/departamentos")
-    assert r.status_code == 200, r.text
-    assert r.json() == {
-        "produtos": {"celular": 3, "mala": 2, "eletro": 1, "sem": 2},
-        "anuncios": {"celular": 3, "mala": 2, "eletro": 1, "sem": 3},
-    }
-
-
-@pytest.mark.asyncio
-async def test_contagem_so_do_que_a_pessoa_pode_ver(client, auth_as, db, make_user):
-    dono = await make_user(permissions=TUDO)
-    await _cenario(db, dono)
-
-    so_anuncios = await make_user(permissions={"anuncios": {"view": True}})
-    auth_as(so_anuncios)
-    r = await client.get("/api/products/departamentos")
-    assert r.status_code == 200, r.text
-    assert r.json()["produtos"] is None
-    assert r.json()["anuncios"]["sem"] == 3
-
-    so_produtos = await make_user(permissions={"produtos": {"view": True}})
-    auth_as(so_produtos)
-    r = await client.get("/api/products/departamentos")
-    assert r.json()["anuncios"] is None
-    assert r.json()["produtos"]["celular"] == 3
-
-    ninguem = await make_user(permissions={"margem": {"view": True}})
-    auth_as(ninguem)
-    r = await client.get("/api/products/departamentos")
-    assert r.status_code == 403
-
-
-@pytest.mark.asyncio
-async def test_rota_de_contagem_nao_colide_com_produto_por_id(client, auth_as, db, make_user):
+async def test_produto_por_id(client, auth_as, db, make_user):
+    # M-1037 (17/12/2026): o /api/products/departamentos (a contagem das abas da tela Produtos) saiu.
     admin = await make_user(role=UserRole.ADMIN)
     produtos = await _cenario(db, admin)
     auth_as(admin)
-    r = await client.get("/api/products/departamentos")
-    assert r.status_code == 200, r.text
-    assert set(r.json()) == {"produtos", "anuncios"}
     r = await client.get(f"/api/products/{produtos['mala'].id}")
     assert r.status_code == 200
     assert r.json()["sku"] == "sku-mala"
@@ -289,10 +184,9 @@ async def test_rota_de_contagem_nao_colide_com_produto_por_id(client, auth_as, d
 
 @pytest.mark.asyncio
 async def test_saude_dos_vinculos_e_remover_mortos_por_departamento(client, auth_as, db, make_user):
-    """A faixa "Vínculos: N mortos…" conta só o departamento da tela, e o
-    "Remover os N mortos" (com o mesmo departamento) apaga só esses N."""
+    """A faixa "Vínculos: N mortos…" conta só o departamento, e a limpeza em lotes (com o mesmo
+    departamento) apaga só esses N. M-1037 (17/12/2026): o botão "Remover os N mortos" saiu."""
     from datetime import UTC, datetime
-    from unittest.mock import patch
 
     from app.services.vinculo_saude import apagar_mortos_em_lotes
 
@@ -326,35 +220,7 @@ async def test_saude_dos_vinculos_e_remover_mortos_por_departamento(client, auth
     assert await mortos("eletro") == 0  # a faixa some
     assert await mortos("sem") == 1
 
-    agendados = []
-
-    class _Pool:
-        async def enqueue_job(self, *a, **k):
-            agendados.append((a, k))
-
-    async def _pool():
-        return _Pool()
-
-    with patch("app.routers.products.get_arq_pool", _pool):
-        r = await client.post(
-            "/api/product-links/remover-mortos", params={"departamento": "eletro"}
-        )
-        assert r.json() == {"agendado": True, "quantidade": 0}
-        r = await client.post(
-            "/api/product-links/remover-mortos", params={"departamento": "celular"}
-        )
-        assert r.json() == {"agendado": True, "quantidade": 2}
-        r = await client.post("/api/product-links/remover-mortos", params={"departamento": "x"})
-        assert r.status_code == 400
-    # pular_ocultos (17/11/2026): o botão (só ADM) não apaga o que o Organizar escondeu
-    assert agendados == [
-        (
-            ("remover_vinculos_mortos_run", None, True),
-            {"pular_ocultos": True, "departamento": "celular"},
-        )
-    ]
-
-    # O job apaga só os do departamento; os de Mala e Sem departamento ficam.
+    # A limpeza apaga só os do departamento; os de Mala e Sem departamento ficam.
     assert await apagar_mortos_em_lotes(somente_visiveis=True, departamento="celular", pausa=0) == 2
     restantes = set((await db.execute(select(ProductLink.external_id))).scalars().all())
     assert restantes == {"lk-mala", "lk-sem"}
@@ -477,12 +343,11 @@ async def test_reserva_sql_igual_ao_python(db, make_user):
 
 @pytest.mark.asyncio
 async def test_reserva_nas_telas(client, auth_as, db, make_user):
-    """Produto sem segmento entra no departamento da categoria / família em
-    todas as telas: lista de Produtos, contagem, Anúncios (pelo produto
-    vinculado) e o "Remover os N mortos". O segmento de raiz conhecida
-    continua mandando."""
+    """Produto sem segmento entra no departamento da categoria / família na
+    lista de Produtos e na faixa de vínculos. O segmento de raiz conhecida
+    continua mandando. (M-1037: a contagem das abas, a lista de Anúncios e o
+    "Remover os N mortos" saíram com a tela Produtos.)"""
     from datetime import UTC, datetime
-    from unittest.mock import patch
 
     admin = await make_user(role=UserRole.ADMIN)
     seg = await _segmentos(db)
@@ -562,36 +427,9 @@ async def test_reserva_nas_telas(client, auth_as, db, make_user):
     assert await skus("eletro") == {"kit-x"}
     assert await skus("sem") == {"s001"}
 
-    r = await client.get("/api/products/departamentos")
-    assert r.status_code == 200, r.text
-    assert r.json() == {
-        "produtos": {"celular": 1, "mala": 3, "eletro": 1, "sem": 1},
-        # O anúncio sem produto fica em Sem departamento, mesmo com SKU de celular.
-        "anuncios": {"celular": 1, "mala": 3, "eletro": 1, "sem": 2},
-    }
-
-    async def titulos(dep: str) -> set[str]:
-        r = await client.get(f"/api/listings?departamento={dep}&page_size=200")
-        assert r.status_code == 200, r.text
-        return {i["title"] for i in r.json()["items"]}
-
-    assert await titulos("eletro") == {"Anúncio kit-x"}
-    assert await titulos("sem") == {"Anúncio s001", "Anúncio sem produto"}
-
-    # A faixa de vínculos e o "Remover os N mortos" ficam no mesmo departamento.
+    # A faixa de vínculos fica no mesmo departamento.
     r = await client.get("/api/products", params={"departamento": "mala"})
     assert r.json()["saude"]["mortos"] == 3
-
-    class _Pool:
-        async def enqueue_job(self, *a, **k):
-            pass
-
-    async def _pool():
-        return _Pool()
-
-    with patch("app.routers.products.get_arq_pool", _pool):
-        r = await client.post("/api/product-links/remover-mortos", params={"departamento": "mala"})
-    assert r.json() == {"agendado": True, "quantidade": 3}
 
     # Classificar num segmento de Celular tira o produto da Mala do reserva.
     produtos["b021.24"].segment_id = seg["celular"].id

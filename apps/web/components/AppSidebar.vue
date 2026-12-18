@@ -300,7 +300,7 @@ const sections = computed<Section[]>(() => [
     ],
   },
   {
-    // Os 9 itens, em A–Z, aparecem para todo administrador, e cada página continua com a regra dela: App Uranyx
+    // Os 8 itens, em A–Z, aparecem para todo administrador, e cada página continua com a regra dela: App Uranyx
     // (APP_URANYX_USUARIOS), Mudanças (os aprovadores) e Auditoria de pedidos (o dono) não abrem para os outros.
     label: 'Retirar',
     adminOnly: true,
@@ -314,8 +314,6 @@ const sections = computed<Section[]>(() => [
       // Notas fiscais é uma aba da Logística (/logistica?tab=notas; /notas-fiscais redireciona).
       { to: '/logistica', label: 'Logística', icon: Headset, match: ['/logistica', '/notas-fiscais'] },
       { to: '/mudancas', label: 'Mudanças', icon: GitPullRequest },
-      // Anúncios é uma aba de Produtos (/anuncios redireciona para /produtos?aba=anuncios).
-      { to: '/produtos', label: 'Produtos', icon: Package, match: ['/produtos', '/anuncios'] },
       // Os robôs que vigiam a operação (Vigia de importação…) e as ocorrências que eles abrem.
       { to: '/ouvidoria/robos', label: 'Robôs', icon: Radar },
     ].filter((x): x is Item => x !== null),

@@ -686,7 +686,8 @@ def _resposta(req: httpx.Request) -> httpx.Response:
 
 
 @pytest.mark.asyncio
-async def test_espiao_httpx_atualizar_e_vincular_so_leem(db: AsyncSession, monkeypatch):
+async def test_espiao_httpx_vincular_so_le(db: AsyncSession, monkeypatch):
+    # M-1037 (17/12/2026): o Atualizar da tela Produtos (`run_atualizar`) saiu; fica o Vincular.
     from app.services.marketplaces import bling as bling_mod
 
     chamadas: list[tuple[str, str]] = []
@@ -716,28 +717,19 @@ async def test_espiao_httpx_atualizar_e_vincular_so_leem(db: AsyncSession, monke
                              "shop_cipher": "c"})
     prods = {s: await _produto(db, dono, s) for s in ("dg053.sp", "a.sp+b.sp", "dg053.ci")}
 
-    # ATUALIZAR (Bling + listas + o Vincular do fim)
-    job = await _job(db, dono, BackgroundJobType.IMPORT_LISTINGS)
-    await pb.run_atualizar(job.id, [ml.id, sh.id, tt.id])
-    await db.refresh(job)
-    assert job.status == BackgroundJobStatus.SUCCEEDED, job.error
-    assert job.result["anuncios"]["ok"] == 3
-    assert job.result["bling"]["criados"] == 1
-    assert job.result["vincular"]["created"] == 3
-
     # VINCULAR (o botão: run_auto_link com o espelho)
     job2 = await _job(db, dono)
     await run_auto_link(db, job_id=job2.id, integration_ids=[ml.id, sh.id, tt.id],
                         espelhar_lista=True)
     await db.refresh(job2)
     assert job2.status == BackgroundJobStatus.SUCCEEDED
-    assert job2.result["already_present"] == 3
+    assert job2.result["created"] == 3
 
     escritas = [c for c in chamadas if c[0] != "GET" and c not in _POST_DE_LEITURA]
     assert escritas == [], escritas
     hosts = {h.split("/")[0] for _, h in chamadas}
     assert hosts == {"api.mercadolibre.com", "partner.shopeemobile.com",
-                     "open-api.tiktokglobalshop.com", "api.bling.com.br"}
+                     "open-api.tiktokglobalshop.com"}
     assert not [c for c in chamadas if "token" in c[1] or "oauth" in c[1]]
     links = await _links(db)
     assert {(k, link.product_id) for k, link in links.items()} == {

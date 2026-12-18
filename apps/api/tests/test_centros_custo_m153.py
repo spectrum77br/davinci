@@ -373,11 +373,7 @@ async def test_raiz_nova_e_filhos_fora_do_produto(client, db, make_user, auth_as
         r = await client.patch(f"/api/products/{produto.id}", json={"segment_id": str(sid)})
         assert r.status_code == 409, r.text
         assert r.json()["detail"]["code"] == "segmento_centro_novo_produto"
-        r = await client.post(
-            "/api/products/bulk-segment",
-            json={"product_ids": [str(produto.id), str(outro.id)], "segment_id": str(sid)},
-        )
-        assert r.status_code == 409, r.text
+        # M-1037 (17/12/2026): o POST /api/products/bulk-segment (só da tela Produtos) saiu.
     linhas = (
         await db.execute(
             select(Product.sku, Product.segment_id)

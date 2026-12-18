@@ -41,8 +41,8 @@ async def garantir_gatilhos(conn, schema: str) -> list[str]:
     19/11/2026: também TIRA o gatilho das tabelas do rateio (0504), que estão na
     EXCLUIDAS — um worker com o código velho (que ainda não conhecia a exclusão) põe o
     gatilho na tabela nova entre a migration e o `up -d`, e antes ele nunca mais saía
-    (foi o que aconteceu com organizar_ocultos/organizar_previas na 0500; essas ficam
-    como estão até o dono decidir — hsql._TIRAR_GATILHO)."""
+    (foi o que aconteceu com organizar_ocultos/organizar_previas na 0500; a 0693, M-1037,
+    apagou as duas tabelas)."""
     await conn.execute(text("SET lock_timeout = '3s'"))
     com = [
         r[0]

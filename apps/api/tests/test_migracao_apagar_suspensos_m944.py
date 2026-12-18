@@ -141,7 +141,8 @@ def test_revisao_e_uma_ponta_so():
         for fk in t.foreign_keys
         if fk.column.table.name == "users" and (fk.ondelete or "").upper() == "CASCADE"
     }
-    assert mod.LEVA_JUNTO <= cascade
+    # M-1037 (17/12/2026): organizar_previas saiu do model (a 0693 apaga a tabela).
+    assert mod.LEVA_JUNTO - {"organizar_previas"} <= cascade
 
 
 async def test_sem_nada_que_segure_os_quatro_saem(db, colunas, capsys):

@@ -286,8 +286,6 @@ def foto(p: Product) -> dict:
         "integration_id": str(p.integration_id) if p.integration_id else None,
         "image_url": p.image_url,
         "observation": p.observation,
-        "observation2": p.observation2,
-        "observation3": p.observation3,
     }
 
 
@@ -410,9 +408,6 @@ async def reaproveitar(
     p.min_stock = 0
     p.image_url = None
     p.observation = None
-    p.observation2 = None
-    p.observation3 = None
-    p.last_imported_at = None
     # O vínculo do cadastro: um só, com o número novo.
     do_cadastro = list(
         (

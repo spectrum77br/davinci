@@ -4,11 +4,11 @@
 // quem não é administrador não vê nenhum dos dois. A navegação abaixo não mudou.
 // O que este teste trava, com o menu de verdade (AppSidebar.vue) e a navegação de verdade (os middlewares globais na
 // ordem do Nuxt, depois os da página, seguindo cada desvio até a tela onde a pessoa fica):
-//  · o administrador com o ERP completo (`erp: true`) tem o Estoque em Operação, e Produtos e Controle de Estoque só em
-//    Retirar; /produtos abre SEM desvio (com a query dele) e /anuncios continua indo para
-//    /produtos?aba=anuncios, porque há botões que só existem lá (Importar do Bling, Importar CSV, Atualizar,
-//    Vincular, Sincronizar, Organizar). Não existe desvio de /produtos nem de /anuncios para /erp-produtos;
-//  · quem não é administrador e vê Produtos (israel, londres, marrocos) não tem o item; a página abre;
+//  · o administrador com o ERP completo (`erp: true`) tem o Estoque em Operação e o Controle de Estoque só em Retirar.
+//    M-1037 (17/12/2026): a tela Produtos saiu (nem em Retirar); /produtos e /anuncios abrem Operação › Estoque
+//    (/erp-produtos, replace), com a permissão de antes; sem acesso ao Estoque (o administrador fora do ERP, só a
+//    permissão Produtos) a pessoa cai no 403 do middleware erp;
+//  · quem não é administrador e vê Produtos (israel, londres, marrocos) não tem o item; o endereço leva ao Estoque;
 //  · o operador de estoque continua caindo no Pedidos;
 //  · o administrador ainda abre /controle-estoque pelo endereço (sem desvio), e os desvios de antes não mudaram;
 //  · nenhum caminho anda em círculo, e a página, as permissões e a API de Produtos continuam.
@@ -147,37 +147,23 @@ async function navegar(user, endereco, host = APP) {
 }
 
 ;(async () => {
-  // ── 1) o administrador com o ERP completo: o Estoque em Operação; Produtos e Controle de Estoque só em Retirar
+  // ── 1) o administrador com o ERP completo: o Estoque em Operação; o Controle de Estoque só em Retirar; Produtos saiu
   {
     const m = menu(ADMIN_ERP)
     assert.equal(m.rotas[0], '/erp-produtos', 'Operação começa no Estoque')
     for (const x of [m, menu(ADMIN_ERP, PORTAL)]) {
-      for (const r of ['/produtos', '/controle-estoque']) assert.ok(x.rotas.includes(r) && !x.foraDeRetirar.includes(r), `${r} só em Retirar: ${x.rotas}`)
+      assert.ok(x.rotas.includes('/controle-estoque') && !x.foraDeRetirar.includes('/controle-estoque'), `/controle-estoque só em Retirar: ${x.rotas}`)
+      assert.ok(!x.rotas.includes('/produtos') && !x.rotulos.includes('Produtos'), `Produtos saiu do menu (M-1037): ${x.rotulos}`)
     }
     assert.deepEqual(menu(ADMIN_ERP, APP, '/erp-produtos').ativos, ['Estoque'])
 
-    // /produtos abre pelo endereço SEM desvio, com a query dele (os botões que só existem
-    // lá continuam alcançáveis), como o Controle de Estoque para o administrador.
-    for (const [endereco, query] of [
-      ['/produtos', {}], ['/produtos/', {}], ['/produtos?dept=mala', { dept: 'mala' }],
-      ['/produtos?aba=anuncios&dept=mala', { aba: 'anuncios', dept: 'mala' }],
-    ]) {
+    // M-1037: /produtos e /anuncios (favoritos antigos) abrem o Estoque, num desvio só (replace).
+    for (const endereco of ['/produtos', '/produtos/', '/produtos?dept=mala', '/produtos?aba=anuncios&dept=mala', '/anuncios', '/anuncios?dept=celular']) {
       const r = await navegar(ADMIN_ERP, endereco)
-      assert.equal(r.fim, '/produtos', `${endereco}: sem desvio para o Estoque (${r.passos.join(' → ')})`)
-      assert.equal(r.passos.length, 1, `${endereco}: sem desvio (${r.passos.join(' → ')})`)
-      assert.deepEqual(r.query, query, `${endereco}: a query fica`)
+      assert.equal(r.fim, '/erp-produtos', `${endereco}: ${r.passos.join(' → ')}`)
+      assert.equal(r.passos.length, 2, `${endereco}: um desvio só (${r.passos.join(' → ')})`)
+      assert.deepEqual(r.opcoes, { replace: true }, `${endereco}: replace`)
     }
-    // /anuncios (favorito antigo) continua indo para a aba Anúncios de Produtos, com a query, como antes de 11/12.
-    for (const [endereco, query] of [['/anuncios', { aba: 'anuncios' }], ['/anuncios?dept=celular', { dept: 'celular', aba: 'anuncios' }]]) {
-      const r = await navegar(ADMIN_ERP, endereco)
-      assert.equal(r.fim, '/produtos', `${endereco}: ${r.passos.join(' → ')}`)
-      assert.deepEqual(r.query, query, `${endereco}: a aba Anúncios, com a query`)
-      assert.equal(r.passos.length, 2, `${endereco}: um desvio só, o de sempre (${r.passos.join(' → ')})`)
-      assert.deepEqual(r.opcoes, { replace: true })
-    }
-    // Aberta, a página marca o item dela (nunca o Estoque por engano).
-    assert.deepEqual(menu(ADMIN_ERP, APP, '/produtos').ativos, ['Produtos'])
-    assert.deepEqual(menu(ADMIN_ERP, APP, '/anuncios').ativos, ['Produtos'])
     assert.equal((await navegar(ADMIN_ERP, '/erp-produtos')).fim, '/erp-produtos', 'o Estoque abre direto')
     assert.equal((await navegar(ADMIN_ERP, '/erp-pedidos')).fim, '/erp-pedidos')
     // Controle de Estoque: pelo endereço continua abrindo, sem desvio.
@@ -196,19 +182,21 @@ async function navegar(user, endereco, host = APP) {
   {
     const m = menu(ADMIN_FORA)
     assert.ok(!m.rotas.includes('/erp-produtos'), 'sem o ERP, sem o Estoque')
-    for (const r of ['/produtos', '/controle-estoque']) assert.ok(m.rotas.includes(r) && !m.foraDeRetirar.includes(r), r)
-    assert.deepEqual(menu(ADMIN_FORA, APP, '/anuncios').ativos, ['Produtos'], 'o item fica marcado em /anuncios, como antes')
-    assert.equal((await navegar(ADMIN_FORA, '/produtos?dept=mala')).fim, '/produtos')
-    const anuncios = await navegar(ADMIN_FORA, '/anuncios?dept=celular')
-    assert.equal(anuncios.fim, '/produtos')
-    assert.deepEqual(anuncios.query, { dept: 'celular', aba: 'anuncios' }, '/anuncios leva à aba Anúncios, como antes')
+    assert.ok(m.rotas.includes('/controle-estoque') && !m.foraDeRetirar.includes('/controle-estoque'), '/controle-estoque')
+    assert.ok(!m.rotas.includes('/produtos'), 'Produtos saiu do menu (M-1037)')
+    // M-1037: sem acesso ao Estoque, o endereço antigo cai no 403 (middleware erp).
+    for (const endereco of ['/produtos?dept=mala', '/anuncios?dept=celular']) {
+      const r = await navegar(ADMIN_FORA, endereco)
+      assert.equal(r.fim, '/403', `${endereco}: ${r.passos.join(' → ')}`)
+      assert.equal(r.passos[1], '/erp-produtos', `${endereco}: passa pelo Estoque`)
+    }
     assert.equal((await navegar(ADMIN_FORA, '/controle-estoque')).fim, '/controle-estoque')
     // Sem tabela em Pedidos, a tela dele continua sendo o Controle de Estoque (middleware erp, sem mudança).
     assert.equal((await navegar(ADMIN_FORA, '/erp-pedidos')).fim, '/controle-estoque')
   }
 
-  // ── 3) quem vê Produtos sem ser administrador: sem o item, com ou sem o Estoque novo (M-960). A página continua
-  // abrindo pelo endereço para os dois.
+  // ── 3) quem vê Produtos sem ser administrador: sem o item, com ou sem o Estoque novo (M-960). M-1037: o endereço
+  // leva ao Estoque; sem o Estoque (jinshi), ao 403.
   {
     const m = menu(ISRAEL)
     assert.ok(!m.rotas.includes('/produtos') && !m.rotulos.includes('Produtos'), `israel: sem Produtos (${m.rotulos})`)
@@ -218,14 +206,11 @@ async function navegar(user, endereco, host = APP) {
   for (const u of [ISRAEL, JINSHI]) {
     const m = menu(u)
     assert.ok(!m.rotas.includes('/controle-estoque'), `${u.name}: sem Controle de Estoque`)
-    for (const endereco of ['/produtos', '/produtos?aba=anuncios']) {
+    for (const endereco of ['/produtos', '/produtos?aba=anuncios', '/anuncios']) {
       const r = await navegar(u, endereco)
-      assert.equal(r.fim, '/produtos', `${u.name} ${endereco}: ${r.passos.join(' → ')}`)
-      assert.equal(r.passos.length, 1, `${u.name} ${endereco}: sem desvio`)
+      assert.equal(r.fim, u === ISRAEL ? '/erp-produtos' : '/403', `${u.name} ${endereco}: ${r.passos.join(' → ')}`)
+      assert.equal(r.passos[1], '/erp-produtos', `${u.name} ${endereco}: o desvio é para o Estoque`)
     }
-    const anuncios = await navegar(u, '/anuncios')
-    assert.equal(anuncios.fim, '/produtos')
-    assert.deepEqual(anuncios.query, { aba: 'anuncios' })
   }
   assert.ok(menu(ISRAEL).rotas.includes('/erp-produtos'), 'o israel continua com o Estoque das tags dele')
   // O israel trabalha no Pedidos: o Controle de Estoque (endereço antigo) continua levando para lá.
@@ -251,38 +236,26 @@ async function navegar(user, endereco, host = APP) {
     assert.ok(!menu(ANTIGO, host).rotas.includes('/controle-estoque'))
   }
 
-  // ── 5) o que fica: a página Produtos, a do Controle, as permissões e a API (nada apagado)
-  for (const rel of ['../pages/produtos.vue', '../pages/controle-estoque.vue', '../components/ProdutosAnunciosPainel.vue']) {
-    assert.ok(fs.existsSync(path.resolve(__dirname, rel)), `${rel} continua`)
-  }
-  // /produtos e /anuncios com os middlewares de antes de 11/12: só a permissão (e, em /anuncios, a ida para a aba).
-  assert.deepEqual(metaDaPagina('../pages/produtos.vue'), {
-    middleware: ['permission'],
-    permissionAny: [{ resource: 'produtos', action: 'view' }, { resource: 'anuncios', action: 'view' }],
-  }, 'Produtos sem desvio: só a permissão')
+  // ── 5) M-1037: o painel saiu; /produtos e /anuncios só desviam para o Estoque, com a permissão de antes
+  assert.ok(fs.existsSync(path.resolve(__dirname, '../pages/controle-estoque.vue')), 'o Controle de Estoque continua')
+  assert.ok(!fs.existsSync(path.resolve(__dirname, '../components/ProdutosAnunciosPainel.vue')), 'o painel de Anúncios saiu')
+  const metaProdutos = metaDaPagina('../pages/produtos.vue')
+  assert.deepEqual(metaProdutos.permissionAny, [{ resource: 'produtos', action: 'view' }, { resource: 'anuncios', action: 'view' }])
   const metaAnuncios = metaDaPagina('../pages/anuncios.vue')
   assert.deepEqual(metaAnuncios.permission, { resource: 'anuncios', action: 'view' })
-  assert.equal(metaAnuncios.middleware.length, 2)
-  assert.equal(metaAnuncios.middleware[0], 'permission')
-  assert.deepEqual(
-    metaAnuncios.middleware[1]({ query: { dept: 'mala' }, hash: '' }),
-    { para: { path: '/produtos', query: { dept: 'mala', aba: 'anuncios' }, hash: '' }, opcoes: { replace: true } },
-  )
+  for (const meta of [metaProdutos, metaAnuncios]) {
+    assert.equal(meta.middleware.length, 2)
+    assert.equal(meta.middleware[0], 'permission', 'a permissão antes do desvio')
+    assert.deepEqual(meta.middleware[1]({ query: { dept: 'mala' }, hash: '' }), { para: '/erp-produtos', opcoes: { replace: true } })
+  }
   assert.deepEqual(metaDaPagina('../pages/controle-estoque.vue'), { middleware: ['permission'], permission: { resource: 'controle_estoque', action: 'view' } }, 'o Controle sem desvio novo')
   assert.deepEqual(metaDaPagina('../pages/erp-produtos.vue'), { middleware: ['erp'] }, 'o Estoque nunca volta para /produtos')
   const can = ler('../composables/useCan.ts')
   for (const r of ['produtos', 'anuncios', 'controle_estoque']) assert.match(can, new RegExp(`'${r}'`), `a permissão ${r} continua`)
-  for (const rota of ['@router.get("/products", ', '@router.get("/products/departamentos", ']) {
-    assert.ok(ler('../../api/app/routers/products.py').includes(rota), `a API de Produtos continua (${rota})`)
-  }
-  // Sem desvio de Produtos para o Estoque: o middleware produtos-no-estoque não existe, e as duas páginas (o
-  // <script setup> inteiro, não só o definePageMeta seguido acima) não mandam ninguém para /erp-produtos.
-  assert.ok(!fs.existsSync(path.resolve(__dirname, '../middleware/produtos-no-estoque.ts')), 'o desvio de Produtos para o Estoque não volta')
-  for (const rel of ['../pages/produtos.vue', '../pages/anuncios.vue']) {
-    const src = ler(rel)
-    assert.doesNotMatch(src, /produtos-no-estoque|produtosNoEstoque/, `${rel}: sem o middleware do desvio`)
-    assert.doesNotMatch(src, /(?:navigateTo|\.push|\.replace)\([^)]*\/erp-produtos/, `${rel}: não manda ninguém para o Estoque`)
-  }
+  const rotasProdutos = ler('../../api/app/routers/products.py')
+  assert.ok(rotasProdutos.includes('@router.get("/products", '), 'o GET /api/products continua')
+  assert.ok(!rotasProdutos.includes('/products/departamentos'), 'o /products/departamentos (só da tela) saiu')
+  assert.ok(!fs.existsSync(path.resolve(__dirname, '../middleware/produtos-no-estoque.ts')), 'o desvio é da página, sem middleware próprio')
 
   console.log('ok menu-sem-produtos-controle-1112')
 })().catch((e) => { console.error(e); process.exit(1) })

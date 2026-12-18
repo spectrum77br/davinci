@@ -226,8 +226,8 @@ async def migrate_products(ctx: CutoverContext) -> MigrationStats:
     insert_sql = (
         f"INSERT INTO {ctx.target_schema}.products "
         "(id, user_id, sku, name, stock, min_stock, bling_product_id, "
-        " last_imported_at, created_at, updated_at) "
-        "VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)"
+        " created_at, updated_at) "
+        "VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)"
     )
     # Dedupe by (user_uuid, sku) so ctx.products stays consistent with the DB.
     by_key: dict[tuple[uuid.UUID, str], uuid.UUID] = {}
@@ -253,7 +253,6 @@ async def migrate_products(ctx: CutoverContext) -> MigrationStats:
             r["blingStock"] or 0,
             r["lowStockThreshold"] or 0,
             _to_int_or_none(r["blingId"]),
-            r["lastSyncAt"],
             r["createdAt"],
             r["updatedAt"],
         ))

@@ -325,7 +325,6 @@ from app.models.conciliacao import (
     ConciliacaoRateioParte,
     ConciliacaoSync,
 )
-from app.models.organizar import OrganizarOculto, OrganizarPrevia
 from app.models.ouvidoria import (
     FECHADA_PELO_ROBO,
     FECHAMENTOS,
@@ -674,8 +673,6 @@ __all__ = [
     "ConfiguracaoSegura",
     "MelhorEnvioEnvio",
     "MelhorEnvioRemetente",
-    "OrganizarOculto",
-    "OrganizarPrevia",
     "AcessoGrupo",
     "AcessoGrupoMembro",
     "OrigemFiscal",

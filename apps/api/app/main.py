@@ -105,7 +105,6 @@ from app.routers import nf as nf_router
 from app.routers import nf_upload as nf_upload_router
 from app.routers import notas_fiscais as notas_fiscais_router
 from app.routers import oauth as oauth_router
-from app.routers import organizar as organizar_router
 from app.routers import prioridade_conferencia as prioridade_conferencia_router
 from app.routers import produto_cadastros as produto_cadastros_router
 from app.routers import produto_midias as produto_midias_router
@@ -133,7 +132,6 @@ from app.routers import reembolso_tipos as reembolso_tipos_router
 from app.routers import pedido_servicos as pedido_servicos_router
 from app.routers import equipes as equipes_router
 from app.routers import anuncios as anuncios_router
-from app.routers import produtos_atualizar as produtos_atualizar_router
 from app.routers import produtos_trocar_tag as produtos_trocar_tag_router
 from app.routers import produtos_copiar as produtos_copiar_router
 from app.routers import produtos_incluir as produtos_incluir_router
@@ -335,12 +333,8 @@ app.include_router(imagens_router.router)
 app.include_router(integrations_router.router)
 app.include_router(oauth_router.router)
 app.include_router(products_router.router)
-# Produtos › Organizar (17/11/2026): só ADM; esconde da tela, nada é apagado.
-app.include_router(organizar_router.router)
 # Vínculo manual por variação (M-158, 29/11/2026): Produtos › editar, com a cerca da equipe.
 app.include_router(vinculos_router.router)
-# Produtos › Atualizar (17/11/2026): só lê do Bling/marketplaces, grava no DaVinci.
-app.include_router(produtos_atualizar_router.router)
 # Atualizar por conta (M-160, 29/11/2026): Produtos 2 › Anúncios; uma leitura por conta.
 app.include_router(anuncios_router.router)
 # Produtos 2 › Configuração › "Tag" (M-46): troca o código no Bling (só admin).

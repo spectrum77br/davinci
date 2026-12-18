@@ -30,7 +30,6 @@ from app.models import (
     BackgroundJobType,
     Integration,
     IntegrationPlatform,
-    OrganizarOculto,
     Product,
     ProductLink,
     SyncLog,
@@ -291,32 +290,13 @@ async def test_rodada_que_quebra_marca_failed_em_vez_de_ficar_running(
 
 
 @pytest.mark.asyncio
-async def test_produto_excluido_oculto_pelo_organizar_ainda_recebe_zero(
+async def test_produto_excluido_ainda_recebe_zero(
     db: AsyncSession, user: User, shopee: Integration, loja: _Loja
 ):
-    """O ORGANIZAR só esconde da TELA: o vínculo vivo de um produto 'E'
-    oculto continua recebendo o 0 (marca sku_excluido)."""
+    """O vínculo vivo de um produto 'E' continua recebendo o 0 (marca
+    sku_excluido). M-1037 (17/12/2026): o Organizar, que só escondia da tela,
+    saiu."""
     p, link = await _produto(db, user, shopee, situacao="E", stock=7)
-    lote = uuid.uuid4()
-    db.add_all(
-        [
-            OrganizarOculto(
-                tabela="products",
-                registro_id=p.id,
-                motivo="produto_excluido_com_anuncio",
-                lote_id=lote,
-                oculto_por=user.id,
-            ),
-            OrganizarOculto(
-                tabela="product_links",
-                registro_id=link.id,
-                motivo="vinculo_morto",
-                lote_id=lote,
-                oculto_por=user.id,
-            ),
-        ]
-    )
-    await db.commit()
     job = await _job(db, user)
 
     orch = SyncOrchestrator(db, user_id=user.id, job=job)
