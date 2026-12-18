@@ -235,6 +235,24 @@ function nomePlataforma(p: string | null): string {
   const k = plataformaKey(p)
   return k === 'outras' ? p || '' : _plataformas.nome(k, NOME_DE_ANTES[k] || p || k)
 }
+// Prévia 185 (M-1090, 17/12/2026): o pedido em TEXTO (avisos, confirmações) com o nome e o nº da
+// plataforma ("Shopee 2612162AWPSD54"); sem o nº da plataforma (balcão, interno), o nº que o pedido
+// já tem ("313800"), sem a palavra Bling. Rotas, chaves e a busca seguem pelo pedido_bling.
+function pedidoTexto(p: Pick<Item, 'plataforma' | 'pedido_marketplace' | 'pedido_bling'> | null | undefined): string {
+  if (!p) return ''
+  if (p.pedido_marketplace) return [nomePlataforma(p.plataforma), p.pedido_marketplace].filter(Boolean).join(' ')
+  return p.pedido_bling || ''
+}
+// O nº que aparece no título e no bloco Pedido da janela: o da plataforma; sem ele, o de hoje.
+function numeroMostrado(p: Pick<Item, 'pedido_marketplace' | 'pedido_bling'> | null | undefined): string {
+  return p?.pedido_marketplace || p?.pedido_bling || ''
+}
+// O símbolo antes do nº no título da janela: só com o nº da plataforma e plataforma reconhecida.
+function simboloDaJanela(p: Pick<Item, 'plataforma' | 'pedido_marketplace'> | null | undefined): PlataformaKey | null {
+  if (!p?.pedido_marketplace) return null
+  const k = plataformaKey(p.plataforma)
+  return k === 'outras' ? null : k
+}
 // O valor que o bloco Chamado recebe NÃO muda (vai para a prévia da contestação e para o "pro/pra").
 function plataformaDoChamado(p: string | null): string {
   return NOME_DE_ANTES[plataformaKey(p)] || p || ''
@@ -468,7 +486,7 @@ const AGIR: Agir[] = [
   { chave: 'falta_lancar', titulo: 'Chegou e falta lançar', detalhe: 'lançar condição e estoque', dot: 'bg-red-600', grave: false, teste: (i) => i.falta_lancar },
   // 16/11 (Vinicius): o que volta inteiro pro estoque resolve sozinho; perdimento,
   // extraviado, não devolveu… "o Cairo ou adm analisa e finaliza".
-  { chave: 'pronto', titulo: 'A finalizar', detalhe: 'perdimento, extraviado, Bling já fora: adm ou Cairo finaliza', dot: 'bg-blue-600', grave: false, teste: aFinalizar },
+  { chave: 'pronto', titulo: 'A finalizar', detalhe: 'perdimento, extraviado, situação já fora da devolução: adm ou Cairo finaliza', dot: 'bg-blue-600', grave: false, teste: aFinalizar },
   { chave: 'prazo45', titulo: 'Passou de 45 dias', detalhe: 'pacote não chegou (ou vence em até 5 dias)', dot: 'bg-amber-500', grave: false, teste: (i) => i.prazo_tipo === 'pacote chegar' && !!i.prazo_estado },
   { chave: 'amazon', titulo: 'Amazon: cancelar devolução', detalhe: 'cliente não postou em 14 dias', dot: 'bg-amber-500', grave: false, teste: (i) => i.amazon_cancelar },
   { chave: 'tecnico', titulo: 'Manutenção vencendo', detalhe: 'prazo de 30 dias do técnico', dot: 'bg-amber-500', grave: false, teste: (i) => i.etapa === 'manutencao' && i.prazo_tipo === 'técnico' && (!!i.prazo_estado || (!!i.prazo_em && diasEntre(isoDateBrt(new Date(i.prazo_em)), isoToday()) <= 5)) },
@@ -626,12 +644,19 @@ function detalhesRemover(d: DetalhesLote | null | undefined): DetalheRemover[] {
     (x): x is DetalheRemover => !!x && typeof x === 'object' && (x as { falhou?: boolean }).falhou !== true && Array.isArray((x as DetalheRemover).pecas),
   )
 }
+// Prévia 185 (M-1090): na lixeira em lote, o nº da plataforma de cada pedido (sem ele, o de hoje). O
+// agrupamento segue pelo pedido_bling.
+const numeroDaPlataforma = computed(() => {
+  const m = new Map<string, string>()
+  for (const i of [...avulsas.value, ...items.value]) if (i.pedido_bling && i.pedido_marketplace) m.set(i.pedido_bling, i.pedido_marketplace)
+  return m
+})
 function oQueTambemDesfaz(d: DetalhesLote | null | undefined): string[] {
   const ds = detalhesRemover(d)
   const varios = new Set(ds.map((x) => x.pedido_bling)).size > 1
   const de = (pedidos: string[]): string => {
     if (!varios || !pedidos.length) return ''
-    const mostra = pedidos.slice(0, 5).join(', ')
+    const mostra = pedidos.slice(0, 5).map((p) => numeroDaPlataforma.value.get(p) || p).join(', ')
     const mais = pedidos.length > 5 ? ` e mais ${numeroLote(pedidos.length - 5)}` : ''
     return ` — pedido${pedidos.length > 1 ? 's' : ''} ${mostra}${mais}`
   }
@@ -983,7 +1008,7 @@ async function abrirPedido(numero: string) {
   try {
     const linhas = await buscarPedido(n)
     if (!linhas.length) {
-      toasts.push({ kind: 'warning', title: `Pedido ${n} não encontrado`, lines: ['Confira o número (do Bling ou da plataforma).'] })
+      toasts.push({ kind: 'warning', title: `Pedido ${n} não encontrado`, lines: ['Confira o número do pedido na plataforma.'] })
       return
     }
     avulsas.value = linhas
@@ -995,7 +1020,7 @@ async function abrirPedido(numero: string) {
   }
 }
 function novaDevolucao() {
-  const n = window.prompt('Número do pedido (do Bling ou da plataforma):')
+  const n = window.prompt('Número do pedido na plataforma:')
   if (n && n.trim()) void abrirPedido(n)
 }
 // Relê as linhas do pedido aberto quando ele veio da busca (não está na lista).
@@ -1049,20 +1074,21 @@ function mudarSituacao(valor: string, seletor: HTMLSelectElement) {
   const nome = situacoesBling.value.find((x) => String(x.id) === valor)?.nome || valor
   if (
     lancamentoEmAndamento() || travaResolvidoComEstoquePendente(valor)
-    || !window.confirm(`Mudar o pedido ${p.pedido_bling} no Bling para “${nome}”?`)
+    || !window.confirm(`Mudar o pedido ${pedidoTexto(p)} para “${nome}”?`)
   ) {
     seletor.value = p.situacao_bling_id || ''
     return
   }
   const pedido = p.pedido_bling
-  void acao('situacao', 'O Bling não mudou', async () => {
+  const texto = pedidoTexto(p)
+  void acao('situacao', 'A situação não mudou', async () => {
     const res = await api<{ situacao_nome: string | null; via_desvio: boolean }>(
       `/api/devolutions/pedido/${encodeURIComponent(pedido)}/situacao-bling`,
       { method: 'POST', body: { situacao_id: Number(valor) } },
     )
     toasts.push({
-      kind: 'success', title: `Pedido ${pedido} → ${res.situacao_nome || nome}`,
-      lines: res.via_desvio ? ['O Bling só aceitou passando por Aguardando Devolução antes.'] : [],
+      kind: 'success', title: `Pedido ${texto} → ${res.situacao_nome || nome}`,
+      lines: res.via_desvio ? ['Só aceitou passando por Aguardando Devolução antes.'] : [],
     })
   }).finally(() => {
     seletor.value = pedidoItem.value?.situacao_bling_id || ''
@@ -1118,7 +1144,7 @@ const lancarRef = ref<{
 // no meio deixaria peça sendo criada sem ninguém ver o resultado.
 function lancamentoEmAndamento(): boolean {
   if (!lancarRef.value?.ocupado()) return false
-  toasts.push({ kind: 'warning', title: 'Espere o lançamento terminar', lines: ['Tem lançamento sendo gravado (o Bling pode demorar alguns segundos).'] })
+  toasts.push({ kind: 'warning', title: 'Espere o lançamento terminar', lines: ['Tem lançamento sendo gravado (pode demorar alguns segundos).'] })
   return true
 }
 function fecharJanela() {
@@ -1239,14 +1265,15 @@ function resolver() {
     && !window.confirm('Tem lançamento preenchido que ainda NÃO foi salvo (ou link/foto em Provas esperando o lançamento): o estoque não entrou e o chamado não abriu.\n\nResolver mesmo assim? O que não foi salvo se perde.')
   ) return
   const pedido = p.pedido_bling
+  const texto = pedidoTexto(p)
   void acao('resolver', 'Não resolveu', async () => {
     const res = await api<{ situacao_bling_nome: string | null; via_desvio: boolean }>(
       `/api/devolucoes-painel/${encodeURIComponent(pedido)}/resolver`,
       { method: 'POST', body: { como_terminou: resolverForm.como, situacao_id: resolverForm.situacao ? Number(resolverForm.situacao) : null } },
     )
     toasts.push({
-      kind: 'success', title: `Pedido ${pedido} resolvido`,
-      lines: [`Bling: ${res.situacao_bling_nome || '—'}${res.via_desvio ? ' (o Bling só aceitou passando por Aguardando Devolução)' : ''}`],
+      kind: 'success', title: `Pedido ${texto} resolvido`,
+      lines: [`Situação: ${res.situacao_bling_nome || '—'}${res.via_desvio ? ' (só aceitou passando por Aguardando Devolução)' : ''}`],
     })
     if (mostrar.value === 'abertas') janela.value = null
     void loadResumo()
@@ -1262,7 +1289,7 @@ function reabrir() {
   void acao('resolver', 'Não reabriu', async () => {
     await api(`/api/devolucoes-painel/${encodeURIComponent(p.pedido_bling!)}/reabrir`, { method: 'POST' })
     void loadResumo()
-  }, `Pedido ${p.pedido_bling} voltou pra lista de abertas`)
+  }, `Pedido ${pedidoTexto(p)} voltou pra lista de abertas`)
 }
 async function copiar(texto: string | null) {
   if (!texto) return
@@ -1387,7 +1414,7 @@ const lidoHa = computed(() => {
           <RefreshCw class="size-3.5" :class="loading ? 'animate-spin' : ''" /> Atualizar
         </button>
         <!-- M-566: "+ Incluir" (branco) no lugar do "nova devolução": o mesmo pedido do número. -->
-        <button v-if="canEdit" type="button" class="btn btn-sm h-7 py-0" title="Lançar a devolução de um pedido que não está na lista (digite o número do Bling ou o da plataforma)" data-acao="incluir" @click="novaDevolucao">
+        <button v-if="canEdit" type="button" class="btn btn-sm h-7 py-0" title="Lançar a devolução de um pedido que não está na lista (digite o número do pedido na plataforma)" data-acao="incluir" @click="novaDevolucao">
           <Plus class="size-4 mr-1" /> Incluir
         </button>
         <button type="button" class="inline-flex items-center gap-1 rounded-md border px-2.5 py-1 hover:bg-muted disabled:opacity-50" :disabled="!filtrados.length" :title="`Baixa as ${filtrados.length} linhas que estão aparecendo (arquivo que o Excel abre)`" @click="exportar">
@@ -1809,22 +1836,23 @@ const lidoHa = computed(() => {
     <div v-if="janela && foco && pedidoItem" class="fixed inset-0 z-50 flex items-start justify-center overflow-y-auto bg-slate-900/50 p-4" @mousedown.self="fecharJanela">
       <div class="w-full max-w-[1760px] rounded-md border bg-card shadow-2xl">
         <div class="relative flex items-center justify-center rounded-t-md bg-[#1f3a5f] px-3 py-2 text-[13px] font-semibold text-white">
-          <span>Devolução · {{ pedidoItem.pedido_bling }} · {{ foco.produto || '' }}</span>
+          <!-- Prévia 185 (M-1090): símbolo + nº da plataforma; sem ele, o nº de hoje, sem símbolo. -->
+          <span data-titulo-janela>Devolução · <PlataformaSimbolo v-if="simboloDaJanela(pedidoItem)" :plataforma="simboloDaJanela(pedidoItem)" :tamanho="14" decorativo class="inline-block align-[-2px]" /> {{ numeroMostrado(pedidoItem) }} · {{ foco.produto || '' }}</span>
           <button type="button" class="absolute right-2 inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[11px] font-normal text-slate-300 hover:text-white" @click="fecharJanela">fechar <X class="size-3.5" /></button>
         </div>
         <div class="flex flex-wrap items-center gap-2 border-b px-4 py-2 text-xs">
-          <span v-if="foraDaLista" class="inline-block rounded bg-muted px-2 py-0.5 text-center text-[11px] font-semibold text-muted-foreground" title="Este pedido ainda não caiu em Aguardando Devolução no Bling">fora da lista</span>
+          <span v-if="foraDaLista" class="inline-block rounded bg-muted px-2 py-0.5 text-center text-[11px] font-semibold text-muted-foreground" title="Este pedido ainda não caiu em Aguardando Devolução">fora da lista</span>
           <span v-else class="inline-block w-[84px] rounded py-0.5 text-center text-[11px] font-semibold" :class="etapaCor(pedidoItem)">{{ etapaRotulo(pedidoItem) }}</span>
           <span class="font-semibold">{{ contaDe(pedidoItem) }} · {{ nomePlataforma(pedidoItem.plataforma) || '—' }}</span>
           <span class="text-muted-foreground">pedido de {{ ddmmaaaa(pedidoItem.data) }}<template v-if="pedidoItem.dias_em_devolucao != null"> · em devolução há {{ pedidoItem.dias_em_devolucao }} dia(s)</template></span>
-          <label v-if="canEdit && situacoesBling.length" class="inline-flex items-center gap-1 rounded bg-muted px-2 py-0.5 text-[11px]" title="Muda a situação do pedido no Bling na hora (vale pro pedido inteiro). Não resolve a devolução: pra tirar da lista é o Resolver.">
-            Bling:
+          <label v-if="canEdit && situacoesBling.length" class="inline-flex items-center gap-1 rounded bg-muted px-2 py-0.5 text-[11px]" title="Muda a situação do pedido na hora (vale pro pedido inteiro). Não resolve a devolução: pra tirar da lista é o Resolver.">
+            Situação:
             <select class="max-w-[190px] bg-transparent outline-none" :value="pedidoItem.situacao_bling_id || ''" :disabled="!!salvando" @change="mudarSituacao(($event.target as HTMLSelectElement).value, $event.target as HTMLSelectElement)">
               <option v-if="!situacoesBling.some((x) => String(x.id) === pedidoItem!.situacao_bling_id)" :value="pedidoItem.situacao_bling_id || ''">{{ pedidoItem.situacao_bling_nome || '—' }}</option>
               <option v-for="x in situacoesBling" :key="x.id" :value="String(x.id)">{{ x.nome }}</option>
             </select>
           </label>
-          <span v-else class="rounded bg-muted px-2 py-0.5 text-[11px]">Bling: {{ pedidoItem.situacao_bling_nome || '—' }}</span>
+          <span v-else class="rounded bg-muted px-2 py-0.5 text-[11px]">Situação: {{ pedidoItem.situacao_bling_nome || '—' }}</span>
           <span v-if="pedidoItem.prazo_tipo" class="rounded px-2 py-0.5 text-[11px] font-semibold" :class="pedidoItem.prazo_estado ? 'bg-red-100 text-red-800 dark:bg-red-950/50 dark:text-red-300' : 'bg-muted'" :title="pedidoItem.prazo_dica || pedidoItem.prazo_texto || ''">prazo: {{ prazoTexto(pedidoItem) }} · {{ pedidoItem.prazo_tipo }}</span>
           <span v-if="pedidoItem.resolvido" class="rounded bg-emerald-100 px-2 py-0.5 text-[11px] font-semibold text-emerald-800 dark:bg-emerald-950/50 dark:text-emerald-300">resolvida</span>
           <template v-if="podeMover && canEdit && !pedidoItem.resolvido && !foraDaLista">
@@ -1857,9 +1885,8 @@ const lidoHa = computed(() => {
                 <dt class="text-muted-foreground">Produto</dt><dd class="font-semibold">{{ foco.produto || '—' }}</dd>
                 <dt class="text-muted-foreground">SKU da venda</dt><dd class="font-mono font-semibold">{{ foco.sku || '—' }}</dd>
                 <dt class="text-muted-foreground">Quantidade</dt><dd class="font-semibold">{{ foco.quantidade ?? '—' }}</dd>
-                <dt class="text-muted-foreground">Pedido Bling</dt><dd class="font-mono font-semibold">{{ pedidoItem.pedido_bling }}</dd>
                 <dt class="text-muted-foreground">Nº na plataforma</dt>
-                <dd class="font-mono font-semibold">{{ pedidoItem.pedido_marketplace || '—' }} <button v-if="pedidoItem.pedido_marketplace" type="button" class="align-[-2px] text-muted-foreground hover:text-foreground" title="Copiar" @click="copiar(pedidoItem.pedido_marketplace)"><Copy class="size-3" /></button></dd>
+                <dd class="font-mono font-semibold" data-numero-janela>{{ numeroMostrado(pedidoItem) || '—' }} <button v-if="numeroMostrado(pedidoItem)" type="button" class="align-[-2px] text-muted-foreground hover:text-foreground" title="Copiar" @click="copiar(numeroMostrado(pedidoItem))"><Copy class="size-3" /></button></dd>
                 <dt class="text-muted-foreground">Cliente</dt><dd class="font-semibold">{{ pedidoItem.cliente || '—' }}<template v-if="pedidoItem.cidade"> · {{ pedidoItem.cidade }}/{{ pedidoItem.uf }}</template></dd>
               </dl>
             </div>
@@ -2012,13 +2039,14 @@ const lidoHa = computed(() => {
             <div class="rounded-md border p-3">
               <div class="mb-2 flex items-center text-[10px] font-semibold uppercase tracking-wide text-muted-foreground"><span class="mr-1.5 inline-flex size-[18px] items-center justify-center rounded-full bg-[#1f3a5f] text-[10.5px] font-bold text-white">1</span>Lançamento <span class="ml-1 font-normal normal-case tracking-normal">· uma peça por cartão · condição, estoque e motivo</span></div>
               <div v-if="foraDeLancar" class="mb-2 rounded-md border border-amber-300 bg-amber-50 px-2.5 py-1.5 text-[11.5px] text-amber-900 dark:border-amber-800 dark:bg-amber-950/40 dark:text-amber-200">
-                Este pedido está em <b>{{ pedidoItem.situacao_bling_nome || 'outra situação' }}</b> no Bling<template v-if="pedidoItem.lancamentos.length"> e ainda tem produto sem lançamento</template>. Pra lançar, mude ali em cima, em <b>Bling:</b>, para <b>Aguardando Devolução</b> — as peças que faltam aparecem aqui em seguida.
+                Este pedido está em <b>{{ pedidoItem.situacao_bling_nome || 'outra situação' }}</b><template v-if="pedidoItem.lancamentos.length"> e ainda tem produto sem lançamento</template>. Pra lançar, mude ali em cima, em <b>Situação:</b>, para <b>Aguardando Devolução</b> — as peças que faltam aparecem aqui em seguida.
               </div>
               <!-- :key = pedido: trocar de pedido recomeça o bloco do zero (rascunho de um não vaza pro outro). -->
               <DevolucaoLancar
                 ref="lancarRef"
                 :key="pedidoItem.pedido_bling || ''"
                 :pedido="pedidoItem.pedido_bling || ''"
+                :pedido-texto="pedidoTexto(pedidoItem)"
                 :fila="pedidoItem.fila"
                 :video-link="pedidoItem.video_link"
                 :link-envio="envioDaJanela"
@@ -2071,19 +2099,19 @@ const lidoHa = computed(() => {
               <div class="mb-2 flex items-center text-[10px] font-semibold uppercase tracking-wide text-blue-900 dark:text-blue-200"><span class="mr-1.5 inline-flex size-[18px] items-center justify-center rounded-full bg-[#1f3a5f] text-[10.5px] font-bold text-white">{{ veCusto ? 4 : 3 }}</span>Resolver <span class="ml-1 font-normal normal-case tracking-normal">· tira o pedido da lista de abertas</span></div>
               <template v-if="pedidoItem.resolvido">
                 <div class="text-xs">Resolvida em <b>{{ ddmmaaaa(pedidoItem.resolvido_at) }}</b><template v-if="pedidoItem.resolvido_por_nome"> por <b>{{ pedidoItem.resolvido_por_nome }}</b></template> · {{ comoTerminou_(pedidoItem.resolvido_como) }}</div>
-                <button v-if="canEdit && podeResolver" type="button" class="mt-2 rounded-md border bg-background px-2.5 py-1.5 text-xs font-semibold hover:bg-muted disabled:opacity-50" :disabled="!!salvando" title="Volta pra lista de abertas. Não mexe no Bling." @click="reabrir">reabrir</button>
+                <button v-if="canEdit && podeResolver" type="button" class="mt-2 rounded-md border bg-background px-2.5 py-1.5 text-xs font-semibold hover:bg-muted disabled:opacity-50" :disabled="!!salvando" title="Volta pra lista de abertas. Não mexe na situação." @click="reabrir">reabrir</button>
               </template>
               <div v-else-if="foraDaLista" class="text-xs text-muted-foreground">
-                Este pedido ainda não entrou em devolução, então não há o que resolver. Ele entra na lista sozinho quando o Bling for para <b>Aguardando Devolução</b> (ali em cima, em <b>Bling:</b>).
+                Este pedido ainda não entrou em devolução, então não há o que resolver. Ele entra na lista sozinho quando a situação for para <b>Aguardando Devolução</b> (ali em cima, em <b>Situação:</b>).
               </div>
               <template v-else>
                 <div v-if="pedidoItem.pronto_resolver" class="mb-2 text-xs"><b class="text-blue-800 dark:text-blue-200">A finalizar:</b> {{ pedidoItem.pronto_resolver }}.</div>
                 <div class="mb-2 text-[11px] text-muted-foreground" data-resolve-sozinho>Quando todas as peças voltarem pro estoque, o sistema resolve sozinho.</div>
                 <!-- 16/11 (Vinicius): "se já voltou estoque tá resolvido… o chamado em aberto é outra coisa". -->
                 <div v-if="pedidoItem.tem_chamado_aberto" class="mb-2 text-[11px] text-muted-foreground">O chamado continua na aba Chamados: dá pra resolver a devolução agora — o valor que o chamado ganhar entra no Reembolso quando ele terminar.</div>
-                <div v-if="linhasDaJanela.length > 1" class="mb-2 text-[11px] text-muted-foreground">Vale pro pedido inteiro ({{ linhasDaJanela.length }} produtos): a situação do Bling é do pedido.</div>
+                <div v-if="linhasDaJanela.length > 1" class="mb-2 text-[11px] text-muted-foreground">Vale pro pedido inteiro ({{ linhasDaJanela.length }} produtos): a situação é do pedido.</div>
                 <div v-if="!podeResolver" class="rounded border border-dashed bg-background/60 px-2.5 py-2 text-xs text-muted-foreground" data-so-adm-cairo>
-                  Só o <b class="text-foreground">adm</b> e o <b class="text-foreground">Cairo</b> resolvem uma devolução. Situação atual no Bling: <b class="text-foreground">{{ pedidoItem.situacao_bling_nome || '—' }}</b>.
+                  Só o <b class="text-foreground">adm</b> e o <b class="text-foreground">Cairo</b> resolvem uma devolução. Situação atual: <b class="text-foreground">{{ pedidoItem.situacao_bling_nome || '—' }}</b>.
                 </div>
                 <div v-else class="grid items-end gap-2 sm:grid-cols-[1fr_1fr_auto]">
                   <label class="block">
@@ -2094,7 +2122,7 @@ const lidoHa = computed(() => {
                     </select>
                   </label>
                   <label class="block">
-                    <span class="mb-1 block text-[11px] font-semibold">Nova situação no Bling</span>
+                    <span class="mb-1 block text-[11px] font-semibold">Nova situação</span>
                     <select v-model="resolverForm.situacao" class="h-8 w-full rounded-md border bg-background px-2 text-xs" :disabled="!canEdit">
                       <option value="">não mexer ({{ pedidoItem.situacao_bling_nome || '—' }})</option>
                       <option v-for="s in situacoesBling" :key="s.id" :value="String(s.id)">{{ s.nome }}</option>
@@ -2102,7 +2130,7 @@ const lidoHa = computed(() => {
                   </label>
                   <button type="button" class="inline-flex h-8 items-center gap-1 whitespace-nowrap rounded-md bg-primary px-3 text-xs font-semibold text-primary-foreground disabled:opacity-50" :disabled="!canEdit || !resolverForm.como || !!salvando" @click="resolver"><Check class="size-3.5" /> resolver</button>
                 </div>
-                <div v-if="podeResolver" class="mt-1.5 text-[11px] text-muted-foreground">Situação atual no Bling: <b class="text-foreground">{{ pedidoItem.situacao_bling_nome || '—' }}</b>. Dá pra reabrir depois.</div>
+                <div v-if="podeResolver" class="mt-1.5 text-[11px] text-muted-foreground">Situação atual: <b class="text-foreground">{{ pedidoItem.situacao_bling_nome || '—' }}</b>. Dá pra reabrir depois.</div>
               </template>
             </div>
           </div>

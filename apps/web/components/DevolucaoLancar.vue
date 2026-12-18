@@ -48,6 +48,10 @@ const props = defineProps<{
   observacao?: string
   canEdit: boolean
   isAdmin: boolean
+  // Prévia 185 (M-1090, 17/12/2026): o pedido nos AVISOS, com o nome e o nº da plataforma
+  // ("Shopee 2612162AWPSD54"; sem ele, o nº de hoje). A prop `pedido` (as rotas, a busca das peças
+  // e o texto gravado na movimentação do estoque) não muda.
+  pedidoTexto?: string
 }>()
 
 // Depois de QUALQUER criação / alteração / exclusão / estoque / foto que deu certo:
@@ -424,7 +428,7 @@ async function pedirSenhaDeNovo(c: Cartao) {
   const row = c.salvo
   if (!row || !podePedirSenhaDeNovo(row) || c.ocupado) return
   const plat = platNome(row)
-  if (!confirm(`Pedir de novo a senha ao comprador do pedido ${row.pedido_bling || ''} no chat da ${plat}?\n\nResolva antes o que impediu (ex.: conta deslogada no AdsPower).`)) return
+  if (!confirm(`Pedir de novo a senha ao comprador do pedido ${props.pedidoTexto || row.pedido_bling || ''} no chat da ${plat}?\n\nResolva antes o que impediu (ex.: conta deslogada no AdsPower).`)) return
   c.ocupado = 'senha'
   try {
     const updated = await api<DevolutionRow>(
@@ -872,7 +876,7 @@ async function acaoEstoque(
     const aviso = pushToast({
       kind: 'info',
       title: 'Atualizando o estoque no Bling…',
-      lines: [`Pedido ${row.pedido_bling || '—'} · pode levar alguns segundos, não repita`],
+      lines: [`Pedido ${props.pedidoTexto || row.pedido_bling || '—'} · pode levar alguns segundos, não repita`],
     }, 0)
     try {
       return await api<DevolutionRow>(url, { method: 'POST', body })
@@ -903,7 +907,7 @@ async function acaoEstoque(
     }
     aplicarEstoque(row.id, updated)
     if (updated.bling_stock_result) showStockToast(updated.bling_stock_result, row.id, updated)
-    else if (updated.estoque_status === 'ok') pushToast({ kind: 'success', title: 'Entrada registrada', lines: [`${updated.estoque_mov_sku || ''} · pedido ${updated.pedido_bling || '—'}`] })
+    else if (updated.estoque_status === 'ok') pushToast({ kind: 'success', title: 'Entrada registrada', lines: [`${updated.estoque_mov_sku || ''} · pedido ${props.pedidoTexto || updated.pedido_bling || '—'}`] })
     agendarConferencia()
     emit('mudou')
   } catch (e: any) {
@@ -1005,7 +1009,7 @@ async function estoqueJaEntrou(c: Cartao) {
   try {
     const updated = await api<DevolutionRow>(url, { method: 'POST', body: { sku: sku.trim() } })
     aplicarEstoque(row.id, updated)
-    pushToast({ kind: 'success', title: 'Entrada registrada', lines: [`${updated.estoque_mov_sku || ''} · pedido ${updated.pedido_bling || '—'}`] })
+    pushToast({ kind: 'success', title: 'Entrada registrada', lines: [`${updated.estoque_mov_sku || ''} · pedido ${props.pedidoTexto || updated.pedido_bling || '—'}`] })
     emit('mudou')
   } catch (e: any) {
     if (e?.data?.detail?.code === 'estoque_sku_diferente') {
@@ -1045,7 +1049,7 @@ function agendarConferencia() {
         aplicarEstoque(id, r)
         if (!acompanharSozinho(r)) fecharAvisoConferindo(id)
         if (r.estoque_status === 'ok') {
-          pushToast({ kind: 'success', title: 'Bling · entrada confirmada', lines: [`${r.estoque_mov_sku || r.sku || ''} · pedido ${r.pedido_bling || '—'}`] })
+          pushToast({ kind: 'success', title: 'Entrada confirmada', lines: [`${r.estoque_mov_sku || r.sku || ''} · pedido ${props.pedidoTexto || r.pedido_bling || '—'}`] })
         } else if (r.estoque_status === 'sem_confirmacao') {
           pushToast({ kind: 'warning', title: 'Bling · entrada não confirmada', lines: [r.estoque_erro || 'Confira o extrato no Bling.'] }, 0)
         }
@@ -1681,7 +1685,7 @@ async function lancar(lista: Cartao[]) {
         if (fotosSubiram && contestacaoJaSaiu(created)) {
           pushToast({
             kind: 'warning',
-            title: `Pedido ${created.pedido_bling || ''}: fotos não foram pra contestação`,
+            title: `Pedido ${props.pedidoTexto || created.pedido_bling || ''}: fotos não foram pra contestação`,
             lines: avisoFotosDepois(created),
           }, 12000)
         }
@@ -1782,7 +1786,7 @@ async function enviarPatch(c: Cartao, extra: PatchExtra, estoque: boolean) {
       ? pushToast({
           kind: 'info',
           title: 'Atualizando o estoque no Bling…',
-          lines: [`Pedido ${salvo.pedido_bling || '—'} · pode levar alguns segundos, não repita`],
+          lines: [`Pedido ${props.pedidoTexto || salvo.pedido_bling || '—'} · pode levar alguns segundos, não repita`],
         }, 0)
       : null
     try {
@@ -1802,7 +1806,7 @@ async function enviarPatch(c: Cartao, extra: PatchExtra, estoque: boolean) {
     // chamado e a pessoa vê na hora — o detalhe fica no histórico do chamado.
     showTrocaMotivoToast(updated.chamado_troca_motivo, platNome(updated), platCodigo(updated))
     if (updated.bling_stock_result) showStockToast(updated.bling_stock_result, salvo.id, updated)
-    else pushToast({ kind: 'success', title: 'Lançamento salvo', lines: [`${updated.sku || '—'} · pedido ${updated.pedido_bling || '—'}`] }, 2500)
+    else pushToast({ kind: 'success', title: 'Lançamento salvo', lines: [`${updated.sku || '—'} · pedido ${props.pedidoTexto || updated.pedido_bling || '—'}`] }, 2500)
     agendarConferencia()
     emit('mudou')
   } catch (e: any) {
@@ -1958,7 +1962,7 @@ async function anexarFotos(files: File[]): Promise<boolean> {
     }
     // Lançamento com o chamado do pedido já enviado: as fotos não vão pra contestação.
     if (subiram && c.salvo && contestacaoJaSaiu(c.salvo)) {
-      pushToast({ kind: 'warning', title: `Pedido ${c.salvo.pedido_bling || ''}: fotos não foram pra contestação`, lines: avisoFotosDepois(c.salvo) }, 12000)
+      pushToast({ kind: 'warning', title: `Pedido ${props.pedidoTexto || c.salvo.pedido_bling || ''}: fotos não foram pra contestação`, lines: avisoFotosDepois(c.salvo) }, 12000)
     }
   } catch (e: any) {
     bloqueia(c, apiError(e), 'Foto não anexada')

@@ -526,6 +526,16 @@ const titulos = () => avisos.map((a) => a.title)
     await a.clicar(a.botao(d, '↻ pedir de novo'))
     assert.equal(perguntas.at(-1), 'Pedir de novo a senha ao comprador do pedido 306120 no chat da TikTok?\n\nResolva antes o que impediu (ex.: conta deslogada no AdsPower).')
     a.fim()
+    // Prévia 185 (M-1090): a janela manda o pedido em texto (nome + nº da plataforma); a rota segue pelo pedido.
+    const a2 = await montar({
+      linhas: [linha({ condicao_produto: 'Entregue', motivo_devolucao: 'Tamanho', senha_status: 'falhou', senha_erro: 'loja deslogada', chamado_plataforma: 'tiktok' })],
+      props: { pedidoTexto: 'TikTok 5859' },
+    })
+    rotas.push({ metodo: 'POST', url: '/api/devolutions/L1/senha/pedir-de-novo', resposta: () => linha({ senha_status: 'pendente', senha_erro: null }) })
+    await a2.clicar(a2.botao(a2.cartoes()[0], '↻ pedir de novo'))
+    assert.equal(perguntas.at(-1), 'Pedir de novo a senha ao comprador do pedido TikTok 5859 no chat da TikTok?\n\nResolva antes o que impediu (ex.: conta deslogada no AdsPower).')
+    assert.ok(chamadas.some((c) => c.metodo === 'POST' && c.url === '/api/devolutions/L1/senha/pedir-de-novo'), 'a rota não muda')
+    a2.fim()
 
     const r = await montar({ pecas: [peca()], linhas: [linha()], props: { canEdit: false } })
     assert.deepEqual([...r.el.querySelectorAll('button:not([data-mostrar])')].map((b) => b.title.slice(0, 18)), [], 'sem editar: nenhum botão — fora o mostrar/esconder, que é só de ver (a lixeira saiu na M-566)')
@@ -561,8 +571,12 @@ const titulos = () => avisos.map((a) => a.title)
     // o relógio dispara: entrada confirmada
     rotas = rotas.filter((r) => !(r.metodo === 'GET' && r.url === '/api/devolutions/L1'))
     rotas.push({ metodo: 'GET', url: '/api/devolutions/L1', resposta: () => linha({ condicao_produto: 'Novo', devolver_estoque: true, estoque_status: 'ok', estoque_mov_sku: 'f105.ci', estoque_mov_qty: 1 }) })
+    // Prévia 185 (M-1090): com a prop pedidoTexto, o aviso leva o nome e o nº da plataforma.
+    Object.assign(t.estado, { pedidoTexto: 'Shopee 2612162AWPSD54' }); await tick()
     const r = vivos()[0]; r.vivo = false; await r.fn(); await tick()
-    assert.ok(titulos().includes('Bling · entrada confirmada'))
+    assert.ok(titulos().includes('Entrada confirmada'), 'sem a palavra Bling')
+    assert.ok(!titulos().includes('Bling · entrada confirmada'))
+    assert.deepEqual(avisos.find((a) => a.title === 'Entrada confirmada').lines, ['f105.ci · pedido Shopee 2612162AWPSD54'])
     assert.match(t.cartoes()[0].textContent, /estoque ok/)
     assert.equal(t.mudou.length, 1, 'estado do estoque mudou sozinho: avisa o pai')
     assert.equal(vivos().length, 0, 'nada mais a conferir: relógio parado')
