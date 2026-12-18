@@ -363,8 +363,12 @@ async def abrir(
     recebedor: str = "",
     anexos: list[tuple[str, bytes, str]] | None = None,
     por: str,
+    origem: str = "Logística",
 ) -> Chamado:
-    """Abre o atendimento no ME e cria o chamado da aba Chamados. Não commita."""
+    """Abre o atendimento no ME e cria o chamado da aba Chamados. Não commita.
+
+    M-1097 (18/12/2026): `origem` é a tela que abriu, no histórico do chamado ("… pela Pedidos
+    por X"); a rota antiga da Logística segue com o padrão."""
     descricao = (descricao or "").strip()
     recebedor = (recebedor or "").strip()
     anexos = list(anexos or [])
@@ -452,7 +456,7 @@ async def abrir(
     session.add(
         chamados_svc.registrar_sistema(
             ch,
-            f"Atendimento {numero} aberto no Melhor Envio pela Logística por {por} "
+            f"Atendimento {numero} aberto no Melhor Envio pela {origem} por {por} "
             f"({nomes.get(slug, slug)}, rastreio {envio.rastreio})",
         )
     )
@@ -471,5 +475,6 @@ async def abrir(
         pedido=linha.pedido_bling,
         motivo=slug,
         por=por,
+        origem=origem,
     )
     return ch

@@ -1934,6 +1934,38 @@ body[data-gerente=pedidos] #content{min-height:0;padding-bottom:0}
 .pme-ambiente.is-producao{border:.75px solid rgb(134,239,172);background:rgb(240,253,244);color:rgb(22,101,52)}
 .pme-aviso{margin:8px 0 0;padding:6px 10px;border:.75px solid rgb(252,211,77);border-radius:8px;background:rgb(255,251,235);color:rgb(120,53,15);font-size:12px;line-height:16px;overflow-wrap:anywhere}
 .pme-aviso.is-erro{border-color:rgb(252,165,165);background:rgb(254,242,242);color:rgb(153,27,27)}
+/* M-1098 (18/12/2026): o "Abrir chamado no Melhor Envio" do painel "Envio do pedido" e a janela dele
+   (pedidos2-chamado-me.js): o botão embaixo do "—" (como o Suspender entrega, sem o vermelho); na janela, a caixa
+   cinza do pedido, o quadro da consulta (azul quando o Melhor Envio libera, amarelo quando não ou quando o motivo vai
+   pelo site), os detalhes em rótulo e valor, o quadro cinza do "depois de abrir" e os anexos com o × de tirar. */
+.pv-painel .pv-botao.pcm-botao{display:flex;margin:4px 0 0}
+.pcm-dialog .pcm-corpo{gap:10px}
+.pcm-caixa,.pcm-depois{margin:0;padding:6px 10px;border:.75px solid rgb(229,231,235);border-radius:8px;background:rgb(249,250,251);color:rgb(15,23,41);font-size:12px;line-height:18px;overflow-wrap:anywhere}
+.pcm-depois{color:rgb(75,85,99)}
+.pcm-caixa b{font-weight:600}
+.pcm-cinza{color:rgb(107,114,128)}
+.pcm-buscando{margin:0;padding:16px 0;text-align:center;font-size:12px;line-height:16px;color:rgb(107,114,128)}
+.pcm-quadro{margin:0;padding:6px 10px;border:.75px solid rgb(252,211,77);border-radius:8px;background:rgb(255,251,235);color:rgb(120,53,15);font-size:12px;line-height:16px;overflow-wrap:anywhere}
+.pcm-quadro.is-azul{border-color:rgb(186,230,253);background:rgb(240,249,255);color:rgb(12,74,110)}
+.pcm-quadro strong{display:block;font-weight:600}
+.pcm-quadro p{margin:2px 0 0;line-height:16px;white-space:pre-line}
+.pcm-quadro a{font-weight:600;color:inherit;text-decoration:underline}
+.pcm-detalhes{display:grid;grid-template-columns:max-content minmax(0,1fr);gap:2px 12px;margin:6px 0 0}
+.pcm-detalhes dt{margin:0;opacity:.75}
+.pcm-detalhes dd{margin:0;font-weight:600}
+.pcm-dialog textarea{width:100%;min-height:96px;margin:0;padding:6px 8px;border:1px solid rgb(209,213,219);border-radius:6px;background:#fff;color:rgb(15,23,41);font:inherit;font-size:12px;line-height:16px;resize:vertical;box-shadow:none}
+.pcm-dialog .pr-campo .pcm-conta{justify-self:end;font-variant-numeric:tabular-nums}
+.pcm-anexar{display:flex;align-items:center;gap:8px;font-size:11px;line-height:14px;color:rgb(107,114,128)}
+.pcm-dialog .pcm-anexar-botao{display:inline-flex;flex:none;align-items:center;height:28px;margin:0;padding:0 10px;border:.75px solid rgb(229,231,235);border-radius:8px;background:#fff;color:rgb(15,23,41);font-size:12px;font-weight:500;line-height:16px;white-space:nowrap;cursor:pointer}
+.pcm-dialog .pcm-anexar-botao:hover{background:rgb(243,244,246)}
+.pcm-anexos{display:grid;gap:2px;margin:0;padding:0;list-style:none;font-size:12px;line-height:16px;color:rgb(15,23,41)}
+.pcm-anexos li{display:flex;align-items:center;gap:4px;min-width:0}
+.pcm-anexos li span{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.pcm-dialog .pcm-anexos button{display:inline-flex;align-items:center;justify-content:center;width:20px;height:20px;min-height:20px;margin:0;padding:0;border:0;border-radius:4px;background:none;color:rgb(107,114,128);font-size:14px;font-weight:400;line-height:1;box-shadow:none}
+.pcm-dialog .pcm-anexos button:hover{background:rgb(243,244,246);color:rgb(15,23,41);filter:none}
+.pcm-dialog .form-footer .pcm-falta{flex:1 1 auto;min-width:0;margin-right:auto;font-size:11px;line-height:14px;color:rgb(107,114,128)}
+.pcm-dialog .form-footer button{flex:none;white-space:nowrap}
+.pcm-dialog .form-footer .pcm-falta[hidden],.pcm-dialog .form-footer button[hidden]{display:none}
 .pme-nota{margin:4px 0 0;font-size:11px;line-height:16px;color:rgb(107,114,128);overflow-wrap:anywhere}
 .pme-nota:empty{display:none}
 .pme-etapas{display:flex;flex-wrap:wrap;gap:4px;margin:0;padding:0;list-style:none}

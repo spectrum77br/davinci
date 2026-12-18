@@ -76,7 +76,10 @@ function pvPainelFechar({focus=false}={}){
 function pvPainelEsc(){
  const p=pvPainel;if(!p)return;
  // Uma janela do Flex aberta por cima (confirmação, "Não conseguiu entregar", Editar caso) fecha antes.
- if(document.querySelector('#fx-confirma,#fp-nao-entregue,#fp-editar'))return;
+ // M-1098 (18/12/2026): e a "Abrir chamado no Melhor Envio" (pedidos2-chamado-me.js). Com o foco fora dela (o × de um
+ // anexo redesenha a janela; enviando, os botões desligam) o Esc chega aqui: fecha só a janela (o cancel do <dialog>;
+ // enviando, o busy segura) e nunca o painel de trás.
+ if(document.querySelector('#fx-confirma,#fp-nao-entregue,#fp-editar,#pcm-janela'))return;
  if(pvEnviando(p)||p.mudar?.enviando||p.editar?.enviando)return;
  if(p.editar){p.editar=null;pvPainelDesenhar();return;}
  if(p.trocar||p.incluir||p.tirar){pvFecharCaixas(p);pvPainelDesenhar();return;}
@@ -345,6 +348,7 @@ function pvStatusHtml(p){
   +previsao
   +(c.entregue_em?pvCampo('Entregue em',esc(c.entregue_em)):'')
   +pvSuspensaoHtml(p,c)
+  +pcmLinhaHtml(p,c)
   +(c.problema?pvCampo('Problema',`<span class="pv-grave">${esc(c.problema)}</span>`):'')
   +'</section>';
  // Situação: a de agora, a divergência que a Logística viu e o que a regra da aba Status dela faria.
@@ -352,7 +356,9 @@ function pvStatusHtml(p){
  const regra=!r.casou&&!r.resolvido&&c.status?'<strong class="pv-alerta">nenhuma</strong> — combinação nova; decidir na aba Status da Logística.':resumo.length?esc(resumo.join(' · ')):pvDash;
  const situacao=`<section class="pv-grupo"><h3 class="pv-grupo-titulo">Situação</h3>${pvCampo('Situação',pvTexto(situacaoNome||c.situacao))}${c.divergencia?pvCampo('Divergência',`<span class="pv-alerta">${esc(c.divergencia)}</span>`):''}${pvCampo('Regra da aba Status',`${regra}${r.monitorar?' <span class="pv-etiqueta-azul">monitorar</span>':''}`)}</section>`;
  const ch=c.chamado&&typeof c.chamado==='object'?c.chamado:null;
- const chamado=ch?`<section class="pv-grupo"><h3 class="pv-grupo-titulo">Chamado</h3>${pvCampo('Protocolo',ch.protocolo?`<span class="pv-mono">${esc(ch.protocolo)}</span>${pvCopiarBotao(ch.protocolo,'o protocolo')}`:pvDash)}${ch.resolvido===null||ch.resolvido===undefined?'':pvCampo('Estado',ch.resolvido?'Encerrado':'Aberto')}${ch.origem?pvCampo('Origem',esc(ch.origem)):''}</section>`:'';
+ // M-1098: sem chamado e com o "pode" do DaVinci, o grupo Chamado aparece no painel Envio com o "Abrir chamado no
+ // Melhor Envio" (pcmGrupoHtml); a Origem do chamado do Melhor Envio sai com o nome dele (pcmOrigem).
+ const chamado=ch?`<section class="pv-grupo"><h3 class="pv-grupo-titulo">Chamado</h3>${pvCampo('Protocolo',ch.protocolo?`<span class="pv-mono">${esc(ch.protocolo)}</span>${pvCopiarBotao(ch.protocolo,'o protocolo')}`:pvDash)}${ch.resolvido===null||ch.resolvido===undefined?'':pvCampo('Estado',ch.resolvido?'Encerrado':'Aberto')}${ch.origem?pvCampo('Origem',esc(pcmOrigem(ch.origem))):''}</section>`:pcmGrupoHtml(p,c);
  return status+envio+situacao+chamado;
 }
 
@@ -440,6 +446,20 @@ function pvSuspenderAbrir(){
   };
  });
 }
+
+// ─── Abrir chamado no Melhor Envio (M-1098, 18/12/2026) ──────────────────────────────────────────────────────────────
+// A tela Logística vai sair do menu: o "Abrir chamado no Melhor Envio" dela passa a existir também no painel "Envio do
+// pedido", em dois lugares que abrem a MESMA janela (pedidos2-chamado-me.js, pcmAbrir): a linha Chamado do grupo Envio,
+// logo depois da Suspensão, e o grupo Chamado ("Protocolo —", o botão e o rodapé). Só com o "pode" do DaVinci
+// (`caso.chamado_me.pode`: Amazon Envio próprio com o rastreio dos Correios, nenhum chamado no pedido e a Logística
+// "editar" de quem lê), fora da consulta e nunca no painel Status. Com chamado, o grupo Chamado é o de sempre, sem botão.
+const PCM_RODAPE='Abre o atendimento no Melhor Envio e o chamado na aba Chamados. Só Amazon Envio próprio, Correios.';
+const PCM_ORIGENS={melhor_envio:'Melhor Envio'};
+const pcmOrigem=o=>PCM_ORIGENS[o]||String(o);
+const pcmPode=(p,c)=>p?.tipo==='envio'&&!pvConsulta()&&!!c&&typeof c==='object'&&!c.chamado&&c.chamado_me?.pode===true;
+const pcmBotao=()=>`<button type="button" class="pv-botao pcm-botao" data-pcm-abrir>Abrir chamado no Melhor Envio</button>`;
+const pcmLinhaHtml=(p,c)=>pcmPode(p,c)?`<div data-pv-chamado-me>${pvCampo('Chamado',`${pvDash}${pcmBotao()}`)}</div>`:'';
+const pcmGrupoHtml=(p,c)=>pcmPode(p,c)?`<section class="pv-grupo" data-pcm-grupo><h3 class="pv-grupo-titulo">Chamado</h3>${pvCampo('Protocolo',`${pvDash}${pcmBotao()}`)}<p class="pv-status-rodape">${esc(PCM_RODAPE)}</p></section>`:'';
 
 // ─── Envio do pedido N (03/12/2026) ──────────────────────────────────────────────────────────────
 // Pedido do dono: "clico em flex ou no tipo do envio aparece as infos ali do lado ... de chamado, de
@@ -944,6 +964,7 @@ document.addEventListener('click',e=>{
  if(e.target.closest('[data-pv-painel-fechar]')){pvPainelFechar({focus:true});return;}
  if(e.target.closest('[data-pv-suspender]')){pvSuspenderAbrir();return;}
  if(e.target.closest('[data-pv-atualizar-status]')){pvAtualizarStatus();return;}
+ if(e.target.closest('[data-pcm-abrir]')){if(typeof pcmAbrir==='function')pcmAbrir();return;}
  const aba=e.target.closest('[data-pv-aba]');if(aba){pvAbaTrocar(aba.dataset.pvAba);return;}
  if(e.target.closest('[data-pv-comprador]')){pvCompradorAbrir();return;}
  if(e.target.closest('[data-pv-comprador-cancelar]')){if(pvPainel.editar&&!pvPainel.editar.enviando){pvPainel.editar=null;pvPainelDesenhar();}return;}
