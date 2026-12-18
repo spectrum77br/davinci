@@ -1,7 +1,7 @@
 // Run from apps/web: node tests/segmentos-saiu-m496.cjs
 // M-496 (05/12/2026): a aba Segmentos saiu de Cadastros. A tabela segments fica (é o cadastro de
 // Categoria de venda) e as rotas /api/segments e a permissão `segmentos` não mudam. Trava:
-//  - a página e a linha da aba apagadas; a primeira fileira de Cadastros com as 10 abas, sem Segmentos;
+//  - a página e a linha da aba apagadas; a primeira fileira de Cadastros com as 10 abas (9 desde a M-1068), sem Segmentos;
 //  - o endereço antigo (com ou sem barra no fim, maiúsculas, query, hash) leva a
 //    /cadastros/categoria-venda pelo middleware global; os outros endereços passam;
 //  - a página de destino com o middleware `permission` (sem permissão, o 403 de sempre);
@@ -25,10 +25,11 @@ assert.ok(!fs.existsSync(path.join(WEB, 'components/SegmentRow.vue')), 'a linha 
 {
   const nav = {}
   new Function('exports', 'require', transpile(ler('lib/navGroups.ts')))(nav, require)
+  // M-1068 (17/12/2026): a Banco virou Cadastros › Financeiro › Conta financeira (sobram 9).
   assert.deepEqual(nav.TABS_CADASTROS.map((t) => t.label), [
-    'Banco', 'Cadastros', 'Contabilidade', 'Contas', 'Empresas', 'Imobilizado',
+    'Cadastros', 'Contabilidade', 'Contas', 'Empresas', 'Imobilizado',
     'Integrações', 'Legendas', 'Threema', 'Usuários', // 08/12/2026: Usuários, só de administrador
-  ], 'Cadastros: as 10 abas, sem Segmentos (M-755: E-mails foi para o Atendimento)')
+  ], 'Cadastros: as 9 abas, sem Segmentos (M-755: E-mails foi para o Atendimento; M-1068: a Banco foi para o Financeiro)')
 }
 
 // ═══════════════════════════════════════════════ o endereço antigo

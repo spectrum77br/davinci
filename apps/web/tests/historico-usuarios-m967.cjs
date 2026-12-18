@@ -69,7 +69,7 @@ for (const [url, nome] of [
   ['/usuarios-historico', 'Cadastros › Usuários › Histórico'],
   ['/cadastros/categoria-venda', 'Cadastros › Venda › Categoria'],
   ['/cadastros/lojas-celular', 'Cadastros › Contas › Celular'],
-  ['/bancos', 'Cadastros › Banco'],
+  ['/cadastros/financeiro-conta-financeira', 'Cadastros › Financeiro › Conta financeira'], // M-1068: era /bancos (Cadastros › Banco)
   ['/envios-threema', 'Cadastros › Threema'],
   ['/envios-threema?aba=grupos', 'Cadastros › Threema › Grupos'],
   ['/threema-envios?chave=x', 'Cadastros › Threema › Envios'],

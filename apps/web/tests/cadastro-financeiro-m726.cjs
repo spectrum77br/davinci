@@ -56,6 +56,8 @@ const fonte = ler(ARQUIVO)
   assert.deepEqual(g.abas.map((t) => [t.label, t.to, t.adminOnly, t.resource]), [
     ['Cliente', '/cadastros/financeiro-cliente', true, undefined],
     ['Cliente modelo', '/cadastros/financeiro-cliente-modelo', true, undefined],
+    // M-1068: a aba Conta financeira (era a aba Banco da primeira fileira).
+    ['Conta financeira', '/cadastros/financeiro-conta-financeira', true, undefined],
     ['Fornecedor', '/cadastros/financeiro-fornecedor', true, undefined],
     ['Fornecedor modelo', '/cadastros/financeiro-fornecedor-modelo', true, undefined],
   ])
@@ -170,7 +172,7 @@ const fileiras = (h) => [...h.matchAll(/<nav\b([^>]*)>([\s\S]*?)<\/nav>/g)].map(
     const f = fileiras(h)
     assert.equal(f.length, 3, 'três fileiras')
     assert.ok(f[1].includes('*Financeiro'), f[1].join())
-    assert.deepEqual(f[2], ['Cliente', 'Cliente modelo', '*Fornecedor', 'Fornecedor modelo'])
+    assert.deepEqual(f[2], ['Cliente', 'Cliente modelo', 'Conta financeira', '*Fornecedor', 'Fornecedor modelo'])
     // M-747 (11/12/2026): no Fornecedor, as 5 do pagamento depois das de hoje (vazio = "—").
     // M-972: "Fornecedor modelo" logo depois do Nome.
     assert.deepEqual(titulos(h), ['', 'Nome', 'Fornecedor modelo', 'Tipo', 'CPF / CNPJ', 'Inscrição estadual', 'Endereço', 'E-mail', 'Telefone', 'Contato',
@@ -219,7 +221,7 @@ const fileiras = (h) => [...h.matchAll(/<nav\b([^>]*)>([\s\S]*?)<\/nav>/g)].map(
     const { html, chamadas } = await pagina({ aba: 'financeiro-cliente', agentes: [] })
     const h = await html()
     assert.deepEqual(chamadas, [['GET', '/api/financeiro/agentes/cliente'], ['GET', '/api/financeiro/agente-modelos/cliente']])
-    assert.deepEqual(fileiras(h)[2], ['*Cliente', 'Cliente modelo', 'Fornecedor', 'Fornecedor modelo'])
+    assert.deepEqual(fileiras(h)[2], ['*Cliente', 'Cliente modelo', 'Conta financeira', 'Fornecedor', 'Fornecedor modelo'])
     assert.match(texto(h), /Nenhum cliente\./)
     assert.match(texto(h), /0 clientes · 0 selecionados/)
   }

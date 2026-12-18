@@ -1034,7 +1034,7 @@ const celula = (linha, i) => linha[i]
     assert.ok(LINHAS.filter((l) => l.soAdmin).every((l) => !l.chave), 'a do administrador não tem chave para marcar')
     // Só do administrador: as do pedido.
     assert.deepEqual(LINHAS.filter((l) => l.soAdmin && l.nome !== 'Gerente').map((l) => l.id).sort(), [
-      'Atendimento › E-mail', 'Cadastros › Banco', 'Cadastros › Cadastros › Financeiro', 'Cadastros › Threema', 'Cadastros › Usuários',
+      'Atendimento › E-mail', 'Cadastros › Cadastros › Financeiro', 'Cadastros › Threema', 'Cadastros › Usuários',
       'Cadastros › Usuários › Grupos', 'Cadastros › Usuários › Tarefas', 'Cadastros › Usuários › Usuários',
       'Estoque › Conferência', 'Pedidos › Reembolsos', 'Valuation',
     ])
@@ -1476,7 +1476,8 @@ const celula = (linha, i) => linha[i]
 
     // A fileira de dentro de Cadastros: a subaba que junta chaves abre mais uma; o Histórico fica dentro de Usuários, só com o Ver.
     await w.abrirOuFechar('Cadastros')
-    assert.deepEqual(w.linhas().filter((l) => l.startsWith('Cadastros ›') && l.split(' › ').length === 2).map((l) => l.slice(12)), ['Banco', 'Cadastros', 'Contabilidade', 'Contas', 'Empresas', 'Imobilizado', 'Integrações', 'Legendas', 'Threema', 'Usuários'])
+    // M-1068: a Banco saiu da fileira (virou Cadastros › Cadastros › Financeiro › Conta financeira).
+    assert.deepEqual(w.linhas().filter((l) => l.startsWith('Cadastros ›') && l.split(' › ').length === 2).map((l) => l.slice(12)), ['Cadastros', 'Contabilidade', 'Contas', 'Empresas', 'Imobilizado', 'Integrações', 'Legendas', 'Threema', 'Usuários'])
     // 16/12/2026 (Eduardo): as subabas de dentro não são linhas embaixo: ficam no botão ao lado, fechado até clicar.
     assert.deepEqual(w.abertas(), ['Cadastros'])
     const botaoSubabas = (id) => j().querySelector(`[data-subabas-de="${id}"]`)

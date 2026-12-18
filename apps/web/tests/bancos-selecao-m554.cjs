@@ -1,4 +1,8 @@
 // Run from apps/web: node tests/bancos-selecao-m554.cjs
+// M-1068 (17/12/2026): a página virou Cadastros › Cadastros › Financeiro › Conta financeira
+// (pages/cadastro-conta-financeira.vue): o mesmo roteiro da M-554, com as linhas agrupadas por tipo
+// (A–Z pelo Nome), o nome da conta financeira na janela ("7buyers · bmp"), "N contas financeiras · N
+// selecionadas" e Salvar e Cancelar na célula da Ativa. As regras novas da tela: tests/bancos-sfc.cjs.
 // M-554 (07/12/2026, pedido do dono): Cadastros › Banco inclui e exclui como Estoque › Produtos, com a
 // peça comum da M-550. A página DE VERDADE (pages/bancos.vue, o setup e o template compilados)
 // montada num DOM do jsdom, com o topo de Cadastros, a barra, a caixinha e o resultado da peça de
@@ -27,7 +31,7 @@ const path = require('node:path')
 // O DOM antes do Vue (o runtime-dom guarda o `document` ao carregar).
 const { JSDOM } = require('jsdom')
 const { window } = new JSDOM('<!doctype html><html><body></body></html>', { url: 'http://localhost/' })
-for (const nome of ['window', 'document', 'Element', 'HTMLElement', 'SVGElement', 'Node', 'Text', 'Comment', 'Event', 'MouseEvent', 'KeyboardEvent', 'FocusEvent', 'getComputedStyle', 'localStorage']) {
+for (const nome of ['window', 'document', 'Document', 'ShadowRoot', 'Element', 'HTMLElement', 'SVGElement', 'Node', 'Text', 'Comment', 'Event', 'MouseEvent', 'KeyboardEvent', 'FocusEvent', 'getComputedStyle', 'localStorage']) {
   globalThis[nome] = nome === 'window' ? window : window[nome]
 }
 // O jsdom não rola: o "+ Incluir" leva a moldura para o alto (scrollTo).
@@ -96,7 +100,7 @@ const PECAS = {
 const vazio = (nome) => ({ name: nome, setup: () => () => Vue.h('span', { 'data-stub': nome }) })
 
 // A página: o setup (com os globais do Nuxt passados à mão) e o template, compilados.
-const arqPagina = path.join(__dirname, '../pages/bancos.vue')
+const arqPagina = path.join(__dirname, '../pages/cadastro-conta-financeira.vue')
 const fontePagina = fs.readFileSync(arqPagina, 'utf8')
 const pagina = (() => {
   const { descriptor, errors } = parse(fontePagina, { filename: arqPagina })
@@ -116,12 +120,17 @@ const pagina = (() => {
 
 // ---------------------------------------------------------------- o servidor de mentira
 const EMPRESAS = [['e1', 'KIA'], ['e2', '7buyers'], ['e3', 'atlas']].map(([id, apelido]) => ({ id, apelido }))
+// M-1067: a conta financeira (tipo banco, o nome "empresa · banco").
+const conta = (id, company_id, banco, agencia, conta) => {
+  const apelido = EMPRESAS.find((e) => e.id === company_id).apelido
+  return { id, company_id, banco, agencia, conta, tipo: 'banco', nome: `${apelido} · ${banco}`.toLowerCase(), saldo_inicial: null, ativa: true, plataforma: null, store_info_id: null }
+}
 const BANCOS = () => [
-  { id: 'b1', company_id: 'e2', banco: 'BMP', agencia: '0001', conta: '1-1' },
-  { id: 'b2', company_id: 'e1', banco: 'Itaú', agencia: '1234', conta: '56789-0' },
-  { id: 'b3', company_id: 'e1', banco: 'Bradesco', agencia: '20', conta: '111-1' },
-  { id: 'b4', company_id: 'e3', banco: 'Inter', agencia: '1', conta: '2' },
-  { id: 'b5', company_id: 'e3', banco: 'Nubank', agencia: '3', conta: '4' },
+  conta('b1', 'e2', 'BMP', '0001', '1-1'),
+  conta('b2', 'e1', 'Itaú', '1234', '56789-0'),
+  conta('b3', 'e1', 'Bradesco', '20', '111-1'),
+  conta('b4', 'e3', 'Inter', '1', '2'),
+  conta('b5', 'e3', 'Nubank', '3', '4'),
 ]
 const MOTIVO_LIMITE = 'Mais de 1.000 de uma vez. Marque menos e tente de novo.'
 const recusa = (status, detail) => Object.assign(new Error(`[API] ${status}`), { statusCode: status, data: { detail } })
@@ -134,10 +143,10 @@ const onde = (u = {}) => [
 
 function servidor({ admin = true, uso = { b2: { contas: 2 } }, extras = 0 } = {}) {
   const estado = { bancos: BANCOS(), uso: { ...uso }, calls: [], pendente: null, conferirFalha: null, loteFalha: null, novo: 0 }
-  for (let i = 0; i < extras; i++) estado.bancos.push({ id: `x${i}`, company_id: 'e3', banco: `Falso ${String(i).padStart(4, '0')}`, agencia: '9', conta: '9' })
+  for (let i = 0; i < extras; i++) estado.bancos.push(conta(`x${i}`, 'e3', `Falso ${String(i).padStart(4, '0')}`, '9', '9'))
   const apelido = (id) => EMPRESAS.find((e) => e.id === id)?.apelido
-  const saida = (b) => ({ ...b, empresa: apelido(b.company_id) })
-  const nome = (b) => `${b.banco} de ${apelido(b.company_id)}`
+  const saida = (b) => ({ ...b, empresa: apelido(b.company_id), saca_para: null, contas_marketplace: [] })
+  const nome = (b) => b.nome
   function excluirVarios(body) {
     const ids = body.ids.map(String)
     if (ids.length > 1000) {
@@ -175,7 +184,7 @@ function servidor({ admin = true, uso = { b2: { contas: 2 } }, extras = 0 } = {}
     }
     if (metodo === 'POST' && url === '/api/bancos') {
       if (!apelido(opts.body.company_id)) throw recusa(400, 'Escolha uma empresa cadastrada')
-      const b = { id: `n${++estado.novo}`, company_id: opts.body.company_id, banco: opts.body.banco, agencia: opts.body.agencia, conta: opts.body.conta }
+      const b = { id: `n${++estado.novo}`, ...opts.body }
       estado.bancos.push(b)
       return saida(b)
     }
@@ -201,7 +210,7 @@ const adiado = () => { let r; const p = new Promise((x) => { r = x }); return { 
 
 async function montar({ role = 'admin', ocultas = null, ...opcoes } = {}) {
   localStorage.clear()
-  if (ocultas) localStorage.setItem('bancos.colunasOcultas', ocultas)
+  if (ocultas) localStorage.setItem('contasFinanceiras.colunasOcultas', ocultas)
   const srv = servidor({ admin: role === 'admin', ...opcoes })
   const g = {
     definePageMeta: () => {},
@@ -261,7 +270,8 @@ async function montar({ role = 'admin', ocultas = null, ...opcoes } = {}) {
   }
 }
 
-// Cria um banco pela linha nova do "+ Incluir" (como a pessoa: o menu da Empresa e os 3 campos).
+// Cria um banco pela linha nova do "+ Incluir" (como a pessoa: o menu da Empresa e os 3 campos; o
+// Nome vem sugerido, "empresa · banco"; M-1068: Salvar na célula da Ativa).
 async function criar(t, { empresa, banco, agencia, conta }) {
   await t.clicar('[data-acao="incluir"]')
   const nova = t.linha('novo')
@@ -271,7 +281,7 @@ async function criar(t, { empresa, banco, agencia, conta }) {
   for (const [coluna, valor] of [['banco', banco], ['agencia', agencia], ['conta', conta]]) {
     await t.digitar(nova.querySelector(`[data-celula="${coluna}"] input`), valor)
   }
-  await t.clicar(nova.querySelector('[data-celula="conta"] [data-acao="salvar"]'))
+  await t.clicar(nova.querySelector('[data-celula="ativa"] [data-acao="salvar"]'))
 }
 
 ;(async () => {
@@ -280,24 +290,25 @@ async function criar(t, { empresa, banco, agencia, conta }) {
   assert.match(fontePagina, /url: `\$\{ROTA\}\/excluir-varios`/, 'a rota de lote dos bancos')
   assert.match(fontePagina, /pode: isAdmin,\s*dica: 'Só administrador',/)
   assert.match(fontePagina, /limparAo: \[busca, \(\) => JSON\.stringify\(filtros\)\]/, 'busca e Filtrar limpam')
-  assert.match(fontePagina, /singular: 'banco',\s*plural: 'bancos',\s*genero: 'o',/)
+  assert.match(fontePagina, /singular: 'conta financeira',\s*plural: 'contas financeiras',\s*genero: 'a',/)
   assert.doesNotMatch(fontePagina, /Trash2|confirm\(|method: 'DELETE'|extras:/, 'sem lixeira por linha e sem extras')
   assert.doesNotMatch(fontePagina, /bling/i)
 
   // ---------------------------------------------------------------- (a) sem lixeira por linha
   {
     const t = await montar()
-    assert.deepEqual(t.titulos(), ['', 'Empresa', 'Banco', 'Agência', 'Conta'], 'a caixinha antes da Empresa; sem a coluna da lixeira')
-    assert.deepEqual(t.linhas(), ['b1', 'b4', 'b5', 'b3', 'b2'], 'A–Z por empresa e banco, como o servidor manda')
+    assert.deepEqual(t.titulos(), ['', 'Nome', 'Tipo', 'Empresa', 'Banco / plataforma', 'Agência', 'Conta', 'Saldo inicial', 'Saca para', 'Contas de marketplace', 'Ativa'], 'a caixinha na 1ª; sem a coluna da lixeira')
+    assert.deepEqual(t.linhas(), ['b1', 'b4', 'b5', 'b3', 'b2'], 'M-1068: A–Z pelo Nome, no grupo Banco')
+    assert.deepEqual([...t.el.querySelectorAll('tbody tr[data-grupo]')].map(texto), ['BANCO · 5 CONTAS'])
     for (const id of t.linhas()) {
       const cx = t.caixa(id)
       assert.ok(cx && !cx.disabled && !cx.checked, `caixinha no ${id}`)
-      assert.equal(t.linha(id).querySelectorAll('td').length, 5, 'caixinha, Empresa, Banco, Agência e Conta')
+      assert.equal(t.linha(id).querySelectorAll('td').length, 11, 'a caixinha e as 10 colunas')
       assert.equal(t.linha(id).querySelector('td').dataset.coluna, 'selecao', 'a caixinha na 1ª')
     }
-    assert.equal(t.caixa('b1').getAttribute('aria-label'), 'Selecionar BMP de 7buyers')
+    assert.equal(t.caixa('b1').getAttribute('aria-label'), 'Selecionar 7buyers · bmp')
     assert.equal(t.$('tbody [data-icone="Trash2"], tbody [title="Excluir"]'), null, 'sem lixeira por linha')
-    assert.equal(t.contador(), '5 bancos · 0 selecionados')
+    assert.equal(t.contador(), '5 contas financeiras · 0 selecionadas')
     assert.equal(t.$('[data-acao="limpar-selecao"]'), null, 'sem marcadas, sem "×"')
     const lixeira = t.$('[data-acao="excluir-selecionados"]')
     assert.ok(lixeira.disabled, 'sem marcadas: lixeira desligada')
@@ -315,10 +326,10 @@ async function criar(t, { empresa, banco, agencia, conta }) {
     assert.equal(t.$('[data-acao="novo-banco"]'), null, 'o "Novo banco" sai')
     // Marcar 1: "1 selecionado" e o ×; o × limpa.
     await t.clicar(t.caixa('b4'))
-    assert.deepEqual([t.marcadas(), t.contador()], [['b4'], '5 bancos · 1 selecionado'])
+    assert.deepEqual([t.marcadas(), t.contador()], [['b4'], '5 contas financeiras · 1 selecionada'])
     assert.ok(!lixeira.disabled)
     await t.clicar('[data-acao="limpar-selecao"]')
-    assert.deepEqual([t.marcadas(), t.contador()], [[], '5 bancos · 0 selecionados'])
+    assert.deepEqual([t.marcadas(), t.contador()], [[], '5 contas financeiras · 0 selecionadas'])
     assert.deepEqual(t.srv.estado.calls.filter((c) => c.metodo !== 'GET'), [], 'marcar não grava nada')
     t.fechar()
   }
@@ -327,26 +338,29 @@ async function criar(t, { empresa, banco, agencia, conta }) {
   {
     // (b) a Agência escondida no Layout: o + Incluir abre a linha com as 4 colunas.
     const t = await montar({ ocultas: 'agencia' })
-    assert.deepEqual(t.titulos(), ['', 'Empresa', 'Banco', 'Conta'])
+    assert.deepEqual(t.titulos(), ['', 'Nome', 'Tipo', 'Empresa', 'Banco / plataforma', 'Conta', 'Saldo inicial', 'Saca para', 'Contas de marketplace', 'Ativa'])
     await t.clicar('[data-acao="incluir"]')
-    assert.deepEqual(t.titulos(), ['', 'Empresa', 'Banco', 'Agência', 'Conta'], 'com a escondida também')
+    assert.deepEqual(t.titulos(), ['', 'Nome', 'Tipo', 'Empresa', 'Banco / plataforma', 'Agência', 'Conta', 'Saldo inicial', 'Saca para', 'Contas de marketplace', 'Ativa'], 'com a escondida também')
     assert.equal(t.linhas()[0], 'novo', 'a linha nova no alto')
     const nova = t.linha('novo')
     assert.equal(nova.querySelector('td').dataset.coluna, 'selecao')
     assert.deepEqual([nova.querySelector('td').querySelector('input'), texto(nova.querySelector('td'))], [null, ''], 'a célula da caixinha vazia')
-    const conta = nova.querySelector('[data-celula="conta"]')
-    assert.ok(conta.querySelector('input[placeholder="Conta *"]') && conta.querySelector('[data-acao="salvar"]') && conta.querySelector('[data-acao="cancelar"]'), 'Salvar e Cancelar na célula da Conta')
+    const conta = nova.querySelector('[data-celula="ativa"]')
+    assert.ok(nova.querySelector('[data-celula="conta"] input[placeholder="Conta *"]') && conta.querySelector('[data-acao="salvar"]') && conta.querySelector('[data-acao="cancelar"]'), 'M-1068: Salvar e Cancelar na célula da Ativa')
+    assert.ok(conta.querySelector('input[type="checkbox"][data-novo-ativa]').checked, 'Ativa já marcada')
     assert.equal(nova.querySelectorAll('[data-acao="salvar"], [data-acao="cancelar"]').length, 2)
     assert.ok(t.$('[data-acao="incluir"]').disabled, 'uma linha nova por vez')
-    assert.equal(t.contador(), '5 bancos · 0 selecionados', 'a linha nova não conta')
+    assert.equal(t.contador(), '5 contas financeiras · 0 selecionadas', 'a linha nova não conta')
     await t.clicar(conta.querySelector('[data-acao="cancelar"]'))
     assert.equal(t.linha('novo'), null, 'Cancelar some com a linha')
-    assert.deepEqual(t.titulos(), ['', 'Empresa', 'Banco', 'Conta'], 'o Layout não mudou')
+    assert.deepEqual(t.titulos(), ['', 'Nome', 'Tipo', 'Empresa', 'Banco / plataforma', 'Conta', 'Saldo inicial', 'Saca para', 'Contas de marketplace', 'Ativa'], 'o Layout não mudou')
     // TESTE PADRAO 1, 2 e 3 (agência 0000, conta 0000-1): T+3.
     for (const n of [1, 2, 3]) await criar(t, { empresa: '7buyers', banco: `TESTE PADRAO ${n}`, agencia: '0000', conta: '0000-1' })
-    assert.deepEqual(t.srv.estado.calls.filter((c) => c.metodo === 'POST').map((c) => c.body), [1, 2, 3].map((n) => ({ company_id: 'e2', banco: `TESTE PADRAO ${n}`, agencia: '0000', conta: '0000-1' })))
+    assert.deepEqual(t.srv.estado.calls.filter((c) => c.metodo === 'POST').map((c) => c.body), [1, 2, 3].map((n) => ({
+      nome: `7buyers · teste padrao ${n}`, tipo: 'banco', company_id: 'e2', banco: `TESTE PADRAO ${n}`, agencia: '0000', conta: '0000-1', plataforma: null, saldo_inicial: null, ativa: true,
+    })), 'o Nome sugerido "empresa · banco" em minúsculas')
     assert.equal(t.linha('novo'), null)
-    assert.equal(t.contador(), '8 bancos · 0 selecionados', 'T+3')
+    assert.equal(t.contador(), '8 contas financeiras · 0 selecionadas', 'T+3')
     const [t1, t2, t3] = [1, 2, 3].map((n) => t.idPor(`TESTE PADRAO ${n}`))
     assert.equal(texto(t.linha(t1).querySelector('[data-celula="empresa"]')), '7buyers')
 
@@ -379,27 +393,27 @@ async function criar(t, { empresa, banco, agencia, conta }) {
     // (e) busca "TESTE PADRAO" (limpa a seleção), Selecionar todos: os 3.
     await t.buscar('TESTE PADRAO')
     assert.deepEqual([t.linhas(), t.marcadas()], [[t1, t2, t3], []], 'mudar a busca limpa')
-    assert.equal(t.contador(), '3 bancos · 0 selecionados')
+    assert.equal(t.contador(), '3 contas financeiras · 0 selecionadas')
     await t.clicar('[data-acao="selecionar-todos"]')
     assert.deepEqual(t.marcadas(), [t1, t2, t3])
-    assert.equal(t.contador(), '3 bancos · 3 selecionados')
+    assert.equal(t.contador(), '3 contas financeiras · 3 selecionadas')
     const lento = adiado()
     t.srv.estado.pendente = lento.p
     await t.clicar('[data-acao="excluir-selecionados"]')
-    assert.equal(texto(t.naJanela('[data-texto="titulo"]')), 'Excluir selecionados')
-    assert.equal(texto(t.naJanela('[data-texto="frase"]')), 'Excluir os 3 bancos marcados?')
-    assert.deepEqual(t.listaJanela(), [1, 2, 3].map((n) => `TESTE PADRAO ${n} de 7buyers`), 'X de Empresa')
+    assert.equal(texto(t.naJanela('[data-texto="titulo"]')), 'Excluir selecionadas')
+    assert.equal(texto(t.naJanela('[data-texto="frase"]')), 'Excluir as 3 contas financeiras marcadas?')
+    assert.deepEqual(t.listaJanela(), [1, 2, 3].map((n) => `7buyers · teste padrao ${n}`), 'o Nome da conta financeira')
     assert.equal(t.janela().querySelectorAll('[data-lista-selecao]').length, 1, 'uma lista só (a da tela)')
     assert.ok(t.naJanela('[data-aviso="detalhe-carregando"]'))
     assert.ok(t.naJanela('[data-acao="confirmar-selecao"]').disabled, 'o Excluir só liga com os 3 detalhes')
-    assert.equal(texto(t.naJanela('[data-aviso="em-uso"]')), 'Banco em uso em Contas ou no Consórcio é recusado e continua na lista.')
+    assert.equal(texto(t.naJanela('[data-aviso="em-uso"]')), 'Conta financeira em uso em Contas ou no Consórcio é recusada e continua na lista.')
     t.srv.estado.pendente = null
     lento.r()
     await esperar()
     assert.deepEqual(t.listaJanela(), [
-      'TESTE PADRAO 1 de 7buyers (sem uso)',
-      'TESTE PADRAO 2 de 7buyers (sem uso)',
-      'TESTE PADRAO 3 de 7buyers (em uso em 1 cota do Consórcio)',
+      '7buyers · teste padrao 1 (sem uso)',
+      '7buyers · teste padrao 2 (sem uso)',
+      '7buyers · teste padrao 3 (em uso em 1 cota do Consórcio)',
     ])
     assert.equal(t.naJanela('[data-aviso="detalhe-carregando"]'), null)
     const excluir = t.naJanela('[data-acao="confirmar-selecao"]')
@@ -417,36 +431,36 @@ async function criar(t, { empresa, banco, agencia, conta }) {
     assert.equal(t.janela(), null)
     const vistos = { [t1]: 'sem uso', [t2]: 'sem uso', [t3]: 'em uso em 1 cota do Consórcio' }
     assert.deepEqual(t.posts(false).map((c) => c.body), [{ ids: [t1, t2, t3], confirmados: [t1, t2, t3], vistos }])
-    assert.equal(texto(t.resultado().querySelector('[data-texto="resultado"]')), '2 excluídos; 1 recusado:')
-    assert.deepEqual(t.recusadas(), ['TESTE PADRAO 3 de 7buyers: Banco em uso em 1 cota do Consórcio; troque antes de excluir'])
+    assert.equal(texto(t.resultado().querySelector('[data-texto="resultado"]')), '2 excluídas; 1 recusada:')
+    assert.deepEqual(t.recusadas(), ['7buyers · teste padrao 3: Banco em uso em 1 cota do Consórcio; troque antes de excluir'])
     assert.equal(t.leituras(), antes + 1, 'relê depois')
     assert.deepEqual([t.linhas(), t.marcadas()], [[t3], [t3]], 'o 3 segue marcado')
-    assert.equal(t.contador(), '1 banco · 1 selecionado')
+    assert.equal(t.contador(), '1 conta financeira · 1 selecionada')
     assert.equal(t.$('[role="alert"]'), null)
 
     // (g) o × limpa.
     await t.clicar('[data-acao="limpar-selecao"]')
-    assert.deepEqual([t.marcadas(), t.contador()], [[], '1 banco · 0 selecionados'])
+    assert.deepEqual([t.marcadas(), t.contador()], [[], '1 conta financeira · 0 selecionadas'])
     // Buscar "KIA": Selecionar todos marca só os visíveis; mudar a busca limpa.
     await t.buscar('KIA')
     assert.deepEqual(t.linhas(), ['b3', 'b2'])
     await t.clicar('[data-acao="selecionar-todos"]')
-    assert.deepEqual([t.marcadas(), t.contador()], [['b3', 'b2'], '2 bancos · 2 selecionados'])
+    assert.deepEqual([t.marcadas(), t.contador()], [['b3', 'b2'], '2 contas financeiras · 2 selecionadas'])
     await t.buscar('KI')
-    assert.deepEqual([t.marcadas(), t.contador()], [[], '2 bancos · 0 selecionados'], 'mudar a busca limpa')
+    assert.deepEqual([t.marcadas(), t.contador()], [[], '2 contas financeiras · 0 selecionadas'], 'mudar a busca limpa')
     assert.ok(t.$('[data-acao="excluir-selecionados"]').disabled, 'lixeira desligada')
     await t.clicar(t.caixa('b2'))
     await t.buscar('')
-    assert.deepEqual([t.marcadas(), t.contador()], [[], '6 bancos · 0 selecionados'], 'limpar a busca limpa')
+    assert.deepEqual([t.marcadas(), t.contador()], [[], '6 contas financeiras · 0 selecionadas'], 'limpar a busca limpa')
     // O Filtrar do Layout: ligar limpa; Selecionar todos marca só o que ficou à vista.
     await t.clicar(t.caixa('b1'))
     await t.filtrar('empresa', 'atlas', false)
-    assert.deepEqual([t.marcadas(), t.contador()], [[], '4 bancos · 0 selecionados'], 'ligar um Filtrar limpa')
+    assert.deepEqual([t.marcadas(), t.contador()], [[], '4 contas financeiras · 0 selecionadas'], 'ligar um Filtrar limpa')
     await t.clicar('[data-acao="selecionar-todos"]')
     assert.deepEqual(t.marcadas(), ['b1', t3, 'b3', 'b2'])
     await t.clicar('[data-acao="excluir-selecionados"]')
-    assert.deepEqual(t.listaJanela().map((l) => l.replace(/ \(.*\)$/, '')), ['BMP de 7buyers', 'TESTE PADRAO 3 de 7buyers', 'Bradesco de KIA', 'Itaú de KIA'], 'nunca o escondido pelo filtro')
-    assert.deepEqual(t.listaJanela(), ['BMP de 7buyers (sem uso)', 'TESTE PADRAO 3 de 7buyers (em uso em 1 cota do Consórcio)', 'Bradesco de KIA (sem uso)', 'Itaú de KIA (em uso em 2 contas)'])
+    assert.deepEqual(t.listaJanela().map((l) => l.replace(/ \(.*\)$/, '')), ['7buyers · bmp', '7buyers · teste padrao 3', 'kia · bradesco', 'kia · itaú'], 'nunca o escondido pelo filtro')
+    assert.deepEqual(t.listaJanela(), ['7buyers · bmp (sem uso)', '7buyers · teste padrao 3 (em uso em 1 cota do Consórcio)', 'kia · bradesco (sem uso)', 'kia · itaú (em uso em 2 contas)'])
     await t.clicar(t.naJanela('[data-acao="cancelar-selecao"]'))
     // O Atualizar também limpa (e relê).
     const lidas = t.leituras()
@@ -466,28 +480,28 @@ async function criar(t, { empresa, banco, agencia, conta }) {
     assert.ok(t.naJanela('[data-acao="confirmar-selecao"]').disabled, 'sem o uso, o Excluir não liga')
     t.srv.estado.conferirFalha = null
     await t.clicar(t.naJanela('[data-acao="detalhe-de-novo"]'))
-    assert.deepEqual(t.listaJanela(), ['Inter de atlas (sem uso)'])
+    assert.deepEqual(t.listaJanela(), ['atlas · inter (sem uso)'])
     // A rota de lote falha inteira: a peça mostra o motivo como recusa e o banco segue marcado
     // (o erro não some na fila da tela nem vira o aviso de cima).
     t.srv.estado.loteFalha = recusa(500, 'Falhou agora')
     await t.clicar(t.naJanela('[data-acao="confirmar-selecao"]'))
-    assert.equal(texto(t.resultado().querySelector('[data-texto="resultado"]')), '0 excluídos; 1 recusado:')
-    assert.deepEqual(t.recusadas(), ['Inter de atlas: Falhou agora'])
+    assert.equal(texto(t.resultado().querySelector('[data-texto="resultado"]')), '0 excluídas; 1 recusada:')
+    assert.deepEqual(t.recusadas(), ['atlas · inter: Falhou agora'])
     assert.deepEqual([t.marcadas(), t.linhas().includes('b4')], [['b4'], true])
     assert.equal(t.$('[role="alert"]'), null)
     // A tela segue andando: a fila não ficou presa.
     t.srv.estado.loteFalha = null
     await t.clicar('[data-acao="excluir-selecionados"]')
     await t.clicar(t.naJanela('[data-acao="confirmar-selecao"]'))
-    assert.equal(texto(t.resultado().querySelector('[data-texto="resultado"]')), '1 excluído.')
-    assert.deepEqual([t.marcadas(), t.contador()], [[], '4 bancos · 0 selecionados'])
+    assert.equal(texto(t.resultado().querySelector('[data-texto="resultado"]')), '1 excluída.')
+    assert.deepEqual([t.marcadas(), t.contador()], [[], '4 contas financeiras · 0 selecionadas'])
     t.fechar()
   }
 
   // ---------------------------------------------------------------- (h) quem não é administrador
   {
     const t = await montar({ role: 'user' })
-    assert.equal(t.contador(), '5 bancos · 0 selecionados')
+    assert.equal(t.contador(), '5 contas financeiras · 0 selecionadas')
     for (const id of t.linhas()) {
       assert.ok(t.caixa(id).disabled, `caixinha desligada no ${id}`)
       assert.equal(t.caixa(id).closest('[data-caixa-selecao]').title, 'Só administrador')
@@ -506,9 +520,9 @@ async function criar(t, { empresa, banco, agencia, conta }) {
   // ---------------------------------------------------------------- 1.001 marcados
   {
     const t = await montar({ extras: 996 })
-    assert.equal(t.contador(), '1.001 bancos · 0 selecionados')
+    assert.equal(t.contador(), '1.001 contas financeiras · 0 selecionadas')
     await t.clicar('[data-acao="selecionar-todos"]')
-    assert.equal(t.contador(), '1.001 bancos · 1.001 selecionados')
+    assert.equal(t.contador(), '1.001 contas financeiras · 1.001 selecionadas')
     await t.clicar('[data-acao="excluir-selecionados"]')
     assert.equal(texto(t.naJanela('[data-aviso="limite"]')), MOTIVO_LIMITE)
     assert.ok(t.naJanela('[data-acao="confirmar-selecao"]').disabled, 'acima de 1.000 o Excluir não liga')
