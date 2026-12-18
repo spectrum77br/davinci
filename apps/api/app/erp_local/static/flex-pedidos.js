@@ -34,6 +34,13 @@ let fpSemPeca=[],fpAlertas={},fpAguardando=null,fpAtualizando=new Set(),fpAcerta
 const fpNorm=s=>String(s||'').trim().toLowerCase();
 const fpEhMl=c=>fpNorm(c.plataforma).includes('mercado');
 const fpEhShopee=c=>fpNorm(c.plataforma).includes('shopee');
+// M-1051: o pedido como a pessoa o conhece, pelo nº NA PLATAFORMA. Onde cabe desenho, o símbolo da loja + o nº;
+// em texto puro, o nome + o nº ("Shopee 261129H3YNSY25"); sem o nº da plataforma, o nº de hoje, sem palavra nenhuma.
+// O canal só sai do Mercado Livre e da Shopee (as do Flex): storeMark('') desenharia o carrinho.
+const fpCanal=c=>{const p=fpNorm(c.plataforma);return ['mercado livre','mercadolivre','ml'].includes(p)||p.includes('mercado')?'ml':p.includes('shopee')?'shopee':'';};
+const fpMarca=c=>fpCanal(c)?storeMark(fpCanal(c)):'';
+const fpNumero=c=>c.pedido_marketplace?(fpCanal(c)?`${fxPlataforma(fpCanal(c))} ${c.pedido_marketplace}`:String(c.pedido_marketplace)):String(c.pedido_bling||'—');
+const fpNumeroHtml=c=>c.pedido_marketplace?`${fpMarca(c)}<span class="pv-mono">${esc(c.pedido_marketplace)}</span>`:esc(c.pedido_bling||'—');
 const fpChave=c=>String(c.status_plataforma||'');
 // Sem ticket na aba Chamados, vale o protocolo anotado na linha.
 const fpChamadoAberto=c=>c.chamado_aba?!c.chamado_aba.resolvido:!!String(c.chamado||'').trim();
@@ -282,7 +289,7 @@ function fpRaioCorpo(c){
 function fpRaioHtml(){
  const c=fpRaio?fpRows.find(x=>x.id===fpRaio):null;
  if(!c)return fxCaixa('Raio-X','<p class="fx-nada fp-raio-vazio">Clique num pedido para ver o Raio-X: rastreio de ida e de volta, SKU, histórico do status, transportadora e chamado.</p>','data-fp-raio');
- return fxCaixa(`Raio-X · ${esc(c.pedido_bling||c.pedido_marketplace||'pedido')}<button type="button" class="fp-fechar" data-fp-raio-fechar title="Fechar o Raio-X" aria-label="Fechar o Raio-X">×</button>`,fpRaioCorpo(c),'data-fp-raio');
+ return fxCaixa(`Raio-X · ${fpNumeroHtml(c)}<button type="button" class="fp-fechar" data-fp-raio-fechar title="Fechar o Raio-X" aria-label="Fechar o Raio-X">×</button>`,fpRaioCorpo(c),'data-fp-raio');
 }
 function fpSemPecaHtml(){
  if(!fpSemPeca.length)return '';
