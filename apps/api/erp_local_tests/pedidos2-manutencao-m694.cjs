@@ -101,10 +101,14 @@ test('M-694: Manutenção lists one row per Manutenção entry from DaVinci (one
  assert.deepEqual(e.linhas(),['m1','m2','m3','m5','m4']);
  assert.equal(e.contagem(),'5 pedidos · 0 selecionados');
  assert.equal(d.querySelector('.pv-pager span').textContent,'1–5 de 5');
- // Pedido marketplace como o da Pedidos (mono, com o copiar), sem abrir o resumo; a dica diz o número do sistema.
+ // Pedido marketplace como o da Pedidos (mono, com o copiar), sem abrir o resumo. M-1048: sem a dica "No sistema" e com
+ // o símbolo da plataforma antes do nº (a subaba não tem a coluna Plataforma), a .pv-num filha direta da .pv-pedido.
  const pedido=e.row('m1').querySelector('td.pv-numero');
  assert.equal(pedido.querySelector('.pv-num').textContent,'2000018509205724');
- assert.equal(pedido.querySelector('.pv-num').getAttribute('title'),'No sistema: 313500');
+ assert.equal(pedido.querySelector('.pv-num').hasAttribute('title'),false);
+ const caixa=pedido.querySelector('.pv-pedido');assert.ok(caixa.firstElementChild.classList.contains('store-mark'));assert.equal(caixa.firstElementChild.nextElementSibling,caixa.querySelector(':scope>.pv-num'));
+ assert.ok(e.row('m2').querySelector('.pv-pedido>.store-mark'),'Shopee');assert.equal(e.row('m2').querySelector('.pv-num').textContent,'261028QWSD5BTF');
+ assert.equal(e.row('m3').querySelector('.store-mark'),null,'sem plataforma_codigo, sem símbolo');
  assert.equal(pedido.querySelector('[data-copy]').dataset.copy,'2000018509205724');
  assert.equal(pedido.querySelector('[data-pv-resumo]'),null);
  assert.deepEqual(['Descrição','Código','Custo','Técnico','Serviço','Valor','Finalizado'].map(c=>e.texto('m1',c)),['Uranyx F105 12.64 - Preto','dg010','1.720,00','Ozarias','—','70,00','Finalizar']);
@@ -473,4 +477,22 @@ test('16/12/2026: a peça que saiu do Estoque entra sem pedido — "Estoque" no 
  const b=e.row('do-estoque').querySelector('[data-pm-finalizar]');assert.ok(b);
  b.click();await settle();
  assert.equal(e.d.querySelector('.pm-fin-pedido').textContent,'Do estoque · rodinha quebrada');
+});
+
+test('M-1048: sem o nº da plataforma, a linha mostra o nº que o pedido já tem (sem "No sistema"), com o símbolo, o copiar e o mesmo nº no Excel; a peça do Estoque segue "Estoque", sem símbolo',async()=>{
+ const molde=MANUTENCAO[0];
+ const e=await setup({manutencao:[...MANUTENCAO,{...molde,id:'so-bling',pedido_bling:'310504',pedido_marketplace:null,plataforma:'Shopee',plataforma_codigo:'shopee'},
+  {...molde,id:'do-estoque',pedido_bling:null,pedido_marketplace:null,plataforma:null,plataforma_codigo:'ml',conta:'Estoque',do_estoque:true,defeito:'rodinha quebrada'}]});
+ await e.entrar();
+ const cel=e.row('so-bling').querySelector('td.pv-numero');
+ assert.equal(cel.querySelector('.pv-num').textContent,'310504');assert.equal(cel.querySelector('.pv-num').hasAttribute('title'),false);
+ assert.equal(cel.querySelector('[data-copy]').dataset.copy,'310504');
+ assert.ok(cel.querySelector('.pv-pedido>.store-mark+.pv-num'),'o símbolo antes do nº');
+ assert.doesNotMatch(cel.outerHTML,/No sistema|Bling/);
+ const est=e.row('do-estoque').querySelector('td.pv-numero');
+ assert.equal(est.querySelector('.pv-num').textContent,'Estoque');assert.equal(est.querySelector('.store-mark'),null);assert.equal(est.querySelector('[data-copy]'),null);
+ e.change(e.d.querySelector('[data-pm-pick="so-bling"]'),true);e.change(e.d.querySelector('[data-pm-pick="do-estoque"]'),true);
+ e.d.querySelector('[data-pm-excel]').click();await settle();
+ const [,...linhas]=await planilha(e.blobs[0]);
+ assert.deepEqual(linhas.map(l=>l[0]).sort(),['310504','Estoque']);
 });

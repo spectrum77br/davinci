@@ -216,3 +216,14 @@ test('M-867/M-868: the same window with another rule and columns (the Devoluçã
  assert.deepEqual(e.chamadas(PREVIA)[0].body,{pedidos:['1','2']});
  assert.equal(e.qa('tbody tr')[0].children.length,2);
 });
+
+test('M-1048: a coluna Pedido leva o símbolo que a tela manda (col.marca, cru, antes do nº escapado); sem marca, ou a marca vazia, só o texto; outra coluna não usa marca', async()=>{
+ const marca=l=>l.id==='p1'?'<span class="store-mark" title="ML"><svg viewBox="0 0 24 24" role="img" aria-label="ML"></svg></span>':l.id==='p2'?'':null;
+ const colunas=OPCOES.colunas.map(c=>c.chave==='pedido'||c.chave==='descricao'?{...c,marca}:c);
+ const e=await setup({opcoes:{colunas}});
+ const cel=e.qa('tbody tr').map(tr=>tr.children[0]);
+ assert.equal(cel[0].firstElementChild.className,'store-mark');assert.equal(cel[0].textContent,'2000018509205724');assert.ok(cel[0].classList.contains('is-pedido'));
+ assert.deepEqual([cel[1].innerHTML,cel[2].innerHTML],['261028QWSD5BTF','—'],'marca vazia ou nula: só o texto');
+ assert.equal(e.qa('tbody tr')[0].children[1].querySelector('.store-mark'),null,'a Descrição não leva marca');
+ assert.equal(e.qa('tbody b').length,0,'o texto da peça continua escapado');
+});

@@ -1170,6 +1170,9 @@ body.embedded[data-screen=orders] header #refresh,body.embedded[data-screen=orde
 .pv-pedido{display:flex;align-items:center;gap:4px;min-width:0}
 /* M-784 e M-785: os botões de copiar um embaixo do outro: o número com a largura do maior da página (pvAlinharCopiar). */
 .pv-pedido>.pv-num{flex:0 1 var(--pv-num-l,auto);min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+/* M-1048 e M-1050 (Prévia 185): o símbolo da plataforma antes do nº (Manutenção e Reembolsos): o espaço é o gap da .pv-pedido. */
+.pv-pedido>.store-mark{margin-right:0}
+.pv-pedido>.pv-plataforma-inicial{flex:none}
 .pv-medindo .pv-pedido>.pv-num{font-weight:600}
 /* 09/12/2026: o Pedidos de consulta sem a caixinha de marcar (quem não imprime): o número encosta na borda. */
 .pv-sem-pick .pv-grid>thead>tr>.pv-numero,.pv-sem-pick .pv-grid>tbody>tr>.pv-numero{left:0}

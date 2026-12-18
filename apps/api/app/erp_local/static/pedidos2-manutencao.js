@@ -257,11 +257,15 @@ function pmCelula(k,i){
  if(k==='financeiro')return pmFinanceiroCelula(i);
  return pmFinalizadoCelula(i);
 }
+// M-1048 (Prévia 185): o símbolo da plataforma antes do nº (a subaba não tem a coluna Plataforma); a peça do Estoque, sem.
+const pmMarcaPlat=i=>!i.do_estoque&&i.plataforma_codigo?pvPlataformaMarca({channel:i.plataforma_codigo,plataforma:i.plataforma||''}):'';
+// O nº do pedido na plataforma; sem ele, o nº que o pedido já tem (sem "No sistema"). A .pv-num segue filha direta da
+// .pv-pedido (pvAlinharCopiar mede assim).
 function pmLinha(i){
- const numero=i.pedido_marketplace||'';
+ const numero=i.do_estoque?'':(i.pedido_marketplace||i.pedido_bling||'');
  const pick=pmMarca()?`<td class="pv-pick"><input type="checkbox" data-pm-pick="${esc(i.id)}" ${pmPicks.has(i.id)?'checked':''} aria-label="Marcar o pedido ${esc(numero||i.pedido_bling||'')}"></td>`:'';
  const copia=numero?`<button type="button" class="pv-copiar" data-copy="${esc(numero)}" title="Copiar o número do pedido" aria-label="Copiar o número do pedido ${esc(numero)}">${icon('copy')}</button>`:'';
- const pedido=`<td class="pv-numero"><span class="pv-pedido"><span class="pv-num pv-mono"${pvTip(i.do_estoque?`Saiu do estoque, sem pedido${i.defeito?` · ${i.defeito}`:''}`:i.pedido_bling?`No sistema: ${i.pedido_bling}`:'')}>${esc(i.do_estoque?'Estoque':numero||pvDash)}</span>${copia}</span></td>`;
+ const pedido=`<td class="pv-numero"><span class="pv-pedido">${pmMarcaPlat(i)}<span class="pv-num pv-mono"${pvTip(i.do_estoque?`Saiu do estoque, sem pedido${i.defeito?` · ${i.defeito}`:''}`:'')}>${esc(i.do_estoque?'Estoque':numero||pvDash)}</span>${copia}</span></td>`;
  return `<tr data-pm-linha="${esc(i.id)}"${pmGravando.has(i.id)?' class="is-gravando"':''}>${pick}${pedido}${pmVisiveis().map(c=>pmCelula(c.key,i)).join('')}<td class="pv-resto" aria-hidden="true"></td></tr>`;
 }
 function pmTabela(){
@@ -460,7 +464,7 @@ function pmExcel(){
  const lancada=i=>{const q=pvQuando(i.financeiro_lancado_em);return q?`${q.dia}/${q.ano}`:null;};
  const valor=(k,i)=>k==='financeiro'?lancada(i):k==='entrada'?pvDiaAnoHora(i.entrada)||null:k==='custo'?num(i.custo):k==='valor'?num(i.valor):k==='finalizado'?pmDia(i.finalizado)||null:(k==='produto'?i.produto:k==='codigo'?i.codigo:k==='tecnico'?i.tecnico:i.servico)||null;
  const cabeca=['Pedido marketplace',...cols.map(c=>c.label)];
- const corpo=linhas.map(i=>[i.pedido_marketplace||(i.do_estoque?'Estoque':null),...cols.map(c=>valor(c.key,i))]);
+ const corpo=linhas.map(i=>[i.pedido_marketplace||(i.do_estoque?'Estoque':i.pedido_bling||null),...cols.map(c=>valor(c.key,i))]);
  const larguras={entrada:18,produto:60,codigo:14,custo:12,tecnico:18,servico:20,valor:12,finalizado:12,financeiro:12};
  pmExcelOcupado=true;
  try{
@@ -479,7 +483,8 @@ function pmFinanceiroAbrir(){
   tabela:'manutencao',corpo:{ids},rotas:{previa:`${PM_ROTA}/financeiro/previa`,lancar:`${PM_ROTA}/financeiro`},
   subtitulo:`${plural(ids.length,'peça finalizada','peças finalizadas')} · uma conta a pagar com o total`,
   regra:{titulo:'Regra da Manutenção',texto:'Da Data (entrada) até o Finalizado',campos:[{chave:'prazo_dias',rotulo:'Prazo (dias)',tipo:'inteiro'},{chave:'no_prazo',rotulo:'No prazo + R$',tipo:'dinheiro'},{chave:'fora_prazo',rotulo:'Fora do prazo − R$',tipo:'dinheiro'}]},
-  colunas:[{chave:'pedido',rotulo:'Pedido'},{chave:'descricao',rotulo:'Descrição'},{chave:'tecnico',rotulo:'Técnico'},{chave:'entrada',rotulo:'Data',tipo:'datahora'},{chave:'finalizado',rotulo:'Finalizado',tipo:'data'},{chave:'dias',rotulo:'Dias',tipo:'inteiro'},{chave:'situacao',rotulo:'Situação'},{chave:'valor',rotulo:'Valor',tipo:'valor'}],
+  // M-1048: a coluna Pedido com o símbolo da plataforma (a linha da prévia traz o id da peça).
+  colunas:[{chave:'pedido',rotulo:'Pedido',marca:l=>{const i=pm.itens.find(x=>x.id===l.id);return i?pmMarcaPlat(i):'';}},{chave:'descricao',rotulo:'Descrição'},{chave:'tecnico',rotulo:'Técnico'},{chave:'entrada',rotulo:'Data',tipo:'datahora'},{chave:'finalizado',rotulo:'Finalizado',tipo:'data'},{chave:'dias',rotulo:'Dias',tipo:'inteiro'},{chave:'situacao',rotulo:'Situação'},{chave:'valor',rotulo:'Valor',tipo:'valor'}],
   mostrarCentro:true,nota:'Ao lançar: uma conta na Financeiro › Contas › Pagar, e a coluna Financeiro das peças mostra a data.',
   aoLancar:r=>{
    const feitas=new Set(ids);
