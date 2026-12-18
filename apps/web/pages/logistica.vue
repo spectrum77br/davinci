@@ -108,6 +108,19 @@ function plataformaExibida(texto: string | null | undefined): string {
   const codigo = codigoDaPlataforma(texto)
   return codigo ? _plataformas.nome(codigo, texto || '') : texto || ''
 }
+// M-1087 (Prévia 185): o pedido aparece pelo nº NA PLATAFORMA; sem ele (caso feito à mão), o nº que
+// o caso tem. Em texto corrido vai o nome da plataforma + o nº ("Shopee 2612162AWPSD54").
+function num(c: { pedido_marketplace?: string | null; pedido_bling?: string | null } | null | undefined): string {
+  return c?.pedido_marketplace || c?.pedido_bling || ''
+}
+function pedidoTexto(c: { plataforma?: string | null; pedido_marketplace?: string | null; pedido_bling?: string | null }): string {
+  return `${plataformaExibida(c.plataforma)} ${num(c)}`.trim()
+}
+// "Regra da aba Status" no Raio-X: só na exibição, a mesma troca da Flex (fpRegraTexto). O
+// acao_resumo do servidor não muda (temStatusBlingAcao e os includes leem o texto original).
+function regraTexto(a: string): string {
+  return String(a).replace(/^Status Bling/, 'Situação').replace(/^Mensagem Bling$/, 'Mensagem no pedido')
+}
 // Quem vê o Flex: admin + cairo SA e churchill (05/11 e 11/11/2026; antes a lista `flex_usuarios` do .env).
 // /api/flex/acesso responde 200 só para eles; para os outros a aba Flex não
 // aparece e o selo/aviso "Flex" some dos pedidos (a API da Logística também já
@@ -408,7 +421,7 @@ async function recarregar() {
   }
   if (
     !confirm(
-      'Recarregar vai atualizar o Status Plataforma dos pedidos pendentes do painel (todas as abas) e aplicar no Bling a mudança de situação dos que já têm regra definida. Continuar?',
+      'Recarregar vai atualizar o Status Plataforma dos pedidos pendentes do painel (todas as abas) e aplicar a mudança de situação dos que já têm regra definida. Continuar?',
     )
   )
     return
@@ -458,7 +471,7 @@ async function recarregar() {
             (r.amazon_enrich_updated || 0)
           toasts.success('Recarregado', [
             `${atualizados} pedidos com Status Plataforma atualizado`,
-            `${r.status_aplicados || 0} mudanças de status aplicadas no Bling`,
+            `${r.status_aplicados || 0} mudanças de situação aplicadas`,
             `${r.cleanup || 0} pedidos finalizados removidos da lista`,
           ])
         } else {
@@ -828,7 +841,7 @@ const cartoes = computed(() => {
     { k: 'all', label: mostrarTudo.value ? 'Pedidos' : 'A acompanhar', n: base.length, cor: '', dica: 'mostrar todos' },
     { k: 'sem_regra', label: 'Sem regra (decidir)', n: n('sem_regra'), cor: 'text-amber-600', dica: 'combinação que nenhuma regra da aba Status cobre' },
     { k: 'monitorar', label: 'Monitorar', n: n('monitorar'), cor: 'text-blue-600', dica: 'a regra da aba Status pede acompanhar' },
-    { k: 'problemas', label: 'Problemas no Bling', n: n('problemas'), cor: 'text-red-600', dica: 'Status Bling = Problemas' },
+    { k: 'problemas', label: 'Problemas', n: n('problemas'), cor: 'text-red-600', dica: 'Situação do pedido = Problemas' },
     { k: 'chamado', label: 'Com chamado', n: n('chamado'), cor: 'text-slate-700 dark:text-slate-300', dica: 'tem protocolo ou chamado na aba Chamados' },
   ]
   if (ehAmazonTab.value) {
@@ -890,7 +903,7 @@ type AgirItem = {
 const agirItens = computed<AgirItem[]>(() => {
   const base = baseRows.value
   const out: AgirItem[] = []
-  const pedidoDe = (c: Logistica) => c.pedido_bling || c.pedido_marketplace || 'pedido'
+  const pedidoDe = (c: Logistica) => num(c) || 'pedido'
   // Primeiro de tudo: Problemas sem chamado aberto (ninguém olhando).
   const semChamado = base.filter(problemaSemChamado)
   if (semChamado.length) {
@@ -899,7 +912,7 @@ const agirItens = computed<AgirItem[]>(() => {
       dot: 'bg-red-600',
       titulo: `Problemas sem chamado · ${semChamado.length}`,
       detalhe: `ninguém olhando · ${semChamado.slice(0, 3).map(pedidoDe).join(' · ')}${semChamado.length > 3 ? ' …' : ''}`,
-      dica: `Status Bling "Problemas" e nenhum chamado aberto:\n${semChamado.map((c) => `${pedidoDe(c)} · ${c.conta || '—'}`).join('\n')}`,
+      dica: `Situação Problemas e nenhum chamado aberto:\n${semChamado.map((c) => `${pedidoDe(c)} · ${c.conta || '—'}`).join('\n')}`,
       acao: 'Ver',
       cartao: 'problemas_sem_chamado',
       grave: true,
@@ -925,7 +938,7 @@ const agirItens = computed<AgirItem[]>(() => {
   }
   grupo('sem_regra', 'bg-amber-500', 'Sem regra', () => 'combinação nova: decidir na aba Status')
   // Problemas COM chamado aberto não entram: alguém já está no caso (aba
-  // Chamados) — o cartão "Problemas no Bling" continua mostrando todos.
+  // Chamados) — o cartão "Problemas" continua mostrando todos.
   grupo('divergencia', 'bg-amber-500', 'Divergência', () => 'a plataforma e o rastreio dizem coisas diferentes')
   grupo('correios_parado', 'bg-amber-500', 'Correios parados', () => `sem movimento há mais de ${LEITURA_VELHA_DIAS} dias`)
   grupo('monitorar', 'bg-blue-600', 'Monitorar', () => 'a regra pede acompanhar')
@@ -998,8 +1011,8 @@ async function carregarResumoFlex() {
       if (!p.numero) continue
       if (p.acerto_pendente)
         mapa[p.numero] =
-          `Saiu pelo Flex sem passar pelo .${p.lote || flexLocal.value.lote}: o Bling baixou outro lote. ` +
-          `Acerte o estoque no Bling (transferência para o .${p.lote || flexLocal.value.lote}) e marque "Estoque acertado" no quadro Pedidos Flex sem peça, embaixo da lista.`
+          `Saiu pelo Flex sem passar pelo .${p.lote || flexLocal.value.lote}: baixou outro lote. ` +
+          `Acerte o estoque (transferência para o .${p.lote || flexLocal.value.lote}) e marque "Estoque acertado" no quadro Pedidos Flex sem peça, embaixo da lista.`
       else if (p.alerta) mapa[p.numero] = p.alerta
     }
     flexAlertas.value = mapa
@@ -1796,7 +1809,7 @@ function resumoDetalheRobo(raw: string | null | undefined): string {
 }
 async function suspenderEntrega(c: Logistica) {
   const ok = window.confirm(
-    `Pedir ao Melhor Envio a suspensão da entrega do pedido ${c.pedido_bling || ''} (rastreio ${c.rastreio})?\n\n` +
+    `Pedir ao Melhor Envio a suspensão da entrega do pedido ${pedidoTexto(c)} (rastreio ${c.rastreio})?\n\n` +
       'O pacote volta para você quando chegar na agência de destino. No Melhor Envio isso não pode ser desfeito e o frete não é devolvido.',
   )
   if (!ok) return
@@ -2522,7 +2535,7 @@ async function enviarThreemaPedido(c: Logistica) {
 const ERRO_MENSAGEM_CLIENTE: Record<string, string> = {
   admin_only: 'Só administradores mandam mensagem ao comprador.',
   envio_desligado: 'O envio está desligado no servidor: a Amazon descartaria a mensagem.',
-  pedido_nao_encontrado: 'Não achei esse pedido Bling na aba Amazon.',
+  pedido_nao_encontrado: 'Não achei esse pedido na aba Amazon.',
   pedido_nao_e_envio_proprio: 'Esse pedido não é de Envio próprio — só eles recebem mensagem nossa.',
   pedido_sem_email_do_comprador: 'Esse pedido não tem o endereço de retransmissão da Amazon.',
   email_falhou: 'O servidor de e-mail não respondeu. Tente de novo em instantes.',
@@ -2533,9 +2546,11 @@ function chaveMensagem(c: Logistica, evento: string) {
   return `${c.id}:${evento}`
 }
 async function reenviarMensagemCliente(c: Logistica, m: { evento: string; evento_label: string }) {
-  const pedido = (c.pedido_bling || '').trim()
+  // M-1087: o servidor (M-1075) acha pelos dois números; o nº antigo primeiro (é o que o caso do
+  // robô sempre tem), senão o da plataforma
+  const pedido = (c.pedido_bling || c.pedido_marketplace || '').trim()
   if (!pedido) {
-    toasts.error('Sem número do pedido Bling', 'não dá pra reenviar por aqui')
+    toasts.error('Caso sem nº do pedido', 'não dá pra reenviar por aqui')
     return
   }
   const ok = window.confirm(
@@ -3061,10 +3076,10 @@ async function confirmarAbrirMe() {
 
 const MENSAGEM_BLING_ERROS: Record<string, string> = {
   logistica_sem_mensagem_bling:
-    'Sem regra na aba Status com Mensagem Bling que case com o Status Plataforma deste pedido.',
-  logistica_sem_pedido_bling: 'Linha sem número de pedido Bling.',
-  logistica_pedido_bling_nao_achado: 'Pedido não encontrado no Bling.',
-  logistica_sem_integracao_bling: 'Integração Bling não configurada.',
+    'Sem regra na aba Status com mensagem no pedido que case com o Status Plataforma deste pedido.',
+  logistica_sem_pedido_bling: 'Caso sem pedido ligado.',
+  logistica_pedido_bling_nao_achado: 'Pedido não encontrado.',
+  logistica_sem_integracao_bling: 'A integração de pedidos não está configurada.',
 }
 const aplicandoBling = ref<Set<string>>(new Set())
 async function aplicarMensagemBling(c: Logistica) {
@@ -3078,13 +3093,13 @@ async function aplicarMensagemBling(c: Logistica) {
     )
     if (
       !confirm(
-        `Vai anexar nas Observações do pedido no Bling (linha nova no topo, nada é sobrescrito):\n\n${prev.observacoes_novo}\n\nConfirmar?`,
+        `Vai anexar nas Observações do pedido (linha nova no topo, nada é sobrescrito):\n\n${prev.observacoes_novo}\n\nConfirmar?`,
       )
     )
       return
     // 2) aplica de verdade (PUT do pedido inteiro sanitizado).
     await api(`/api/logistica/${c.id}/mensagem-bling`, { method: 'POST' })
-    toasts.success('Mensagem Bling aplicada', c.pedido_bling || '')
+    toasts.success('Mensagem no pedido aplicada', pedidoTexto(c))
   } catch (e: any) {
     const code = e?.data?.detail?.code
     const msg =
@@ -3101,17 +3116,17 @@ async function aplicarMensagemBling(c: Logistica) {
 // ---- Executor: Alterar Status Bling (muda a situação do pedido no Bling) ----
 const STATUS_BLING_ERROS: Record<string, string> = {
   logistica_sem_status_bling:
-    'Sem regra na aba Status com "Alterar Status Bling" que case com o Status Plataforma deste pedido.',
-  logistica_status_bling_desconhecido: 'A situação alvo não existe no catálogo do Bling.',
+    'Sem regra na aba Status com mudança de situação que case com o Status Plataforma deste pedido.',
+  logistica_status_bling_desconhecido: 'A situação alvo não existe na lista de situações.',
   logistica_status_atual_divergente:
     'O pedido não está no "Status Atual" que a regra exige — a mudança não foi aplicada pra não regredir.',
   logistica_promocao_sem_envio_confirmado:
     'A plataforma ainda não confirmou que o pacote saiu (Amazon: EasyShip coletado ou, no Envio próprio, o rastreio dos Correios com movimentação) — não foi marcado como "Em andamento".',
   logistica_status_override_humano:
     'O sistema já levou este pedido a esse status e alguém o tirou de lá — não reaplica enquanto o Status Plataforma não mudar.',
-  logistica_sem_pedido_bling: 'Linha sem número de pedido Bling.',
-  logistica_pedido_bling_nao_achado: 'Pedido não encontrado no Bling.',
-  logistica_sem_integracao_bling: 'Integração Bling não configurada.',
+  logistica_sem_pedido_bling: 'Caso sem pedido ligado.',
+  logistica_pedido_bling_nao_achado: 'Pedido não encontrado.',
+  logistica_sem_integracao_bling: 'A integração de pedidos não está configurada.',
 }
 // A regra casada pede mudança de status quando o resumo tem "Status Bling → X".
 function temStatusBlingAcao(c: Logistica): boolean {
@@ -3156,7 +3171,7 @@ async function aplicarStatusBling(c: Logistica) {
         query: { forcar: true },
       })
       c.status_bling = prev.situacao_alvo
-      toasts.success('Status Bling alterado', `${c.pedido_bling || ''} → ${prev.situacao_alvo}`)
+      toasts.success('Situação alterada', `${pedidoTexto(c)} → ${prev.situacao_alvo}`)
       return
     }
     // A regra tem "Status Atual" (o "de") mas o pedido não está nele → não muda
@@ -3174,14 +3189,14 @@ async function aplicarStatusBling(c: Logistica) {
     const de = prev.situacao_de || prev.situacao_atual_nome || '(desconhecida)'
     if (
       !confirm(
-        `Vai mudar a situação do pedido no Bling:\n\n${de}  →  ${prev.situacao_alvo}\n\nConfirmar?`,
+        `Vai mudar a situação do pedido:\n\n${de}  →  ${prev.situacao_alvo}\n\nConfirmar?`,
       )
     )
       return
     // 2) aplica de verdade (PATCH da situação, não reenvia o pedido).
     await api(`/api/logistica/${c.id}/alterar-status-bling`, { method: 'POST' })
     c.status_bling = prev.situacao_alvo
-    toasts.success('Status Bling alterado', `${c.pedido_bling || ''} → ${prev.situacao_alvo}`)
+    toasts.success('Situação alterada', `${pedidoTexto(c)} → ${prev.situacao_alvo}`)
   } catch (e: any) {
     const code = e?.data?.detail?.code
     const msg =
@@ -3561,13 +3576,13 @@ async function aplicarStatusBling(c: Logistica) {
                   <th v-if="ehAmazonTab" class="border-b px-1.5 py-1 text-center font-semibold" title="DBA: a Amazon coleta e entrega · Envio próprio: postamos nos Correios e respondemos pela entrega">Envio</th>
                   <th class="border-b px-1.5 py-1 text-center font-semibold" title="Número do pedido na plataforma (um clique seleciona para copiar)">Nº na plataforma</th>
                   <th class="border-b px-1.5 py-1 text-center font-semibold">Conta</th>
-                  <th v-if="ehFlexTab" class="border-b px-1.5 py-1 text-left font-semibold" title="Nome do cliente (destinatário do pedido no Bling)">Cliente</th>
+                  <th v-if="ehFlexTab" class="border-b px-1.5 py-1 text-left font-semibold" title="Nome do cliente (destinatário do pedido)">Cliente</th>
                   <th class="border-b px-1.5 py-1 text-left font-semibold" title="SKU da venda (o que saiu do estoque)">SKU</th>
                   <th class="border-b px-1.5 py-1 text-left font-semibold">Produto</th>
                   <th class="border-b border-l border-l-slate-300 px-1.5 py-1 text-left font-semibold dark:border-l-slate-600" title="Status na plataforma (passe o mouse para ver campo a campo e desde quando)">Status</th>
                   <th v-if="!ehFlexTab" class="border-b px-1.5 py-1 text-left font-semibold">Localização</th>
                   <template v-if="ehAmazonTab">
-                    <th class="border-b px-1.5 py-1 text-center font-semibold" title="Previsão de entrega da transportadora (objeto de postagem do Bling)">Previsão</th>
+                    <th class="border-b px-1.5 py-1 text-center font-semibold" title="Previsão de entrega da transportadora">Previsão</th>
                     <th class="border-b px-1.5 py-1 text-center font-semibold" title="Data máxima de entrega da Amazon — depois dela a Amazon reembolsa o cliente">Entregar até</th>
                   </template>
                   <th v-if="ehTemuTab" class="border-b px-1.5 py-1 text-center font-semibold" title="Data máxima de entrega da Temu — depois dela a Temu reembolsa o cliente">Entregar até</th>
@@ -3765,7 +3780,7 @@ async function aplicarStatusBling(c: Logistica) {
                       data-abrir-chamado-me
                       @click.stop="abrirChamadoMe(c)"
                     ><Plus class="size-3" /> Abrir chamado</button>
-                    <div v-if="problemaSemChamado(c)" class="text-[10.5px] font-bold text-red-600 dark:text-red-400" title="Status Bling Problemas e nenhum chamado aberto: ninguém está olhando este pedido">sem chamado aberto</div>
+                    <div v-if="problemaSemChamado(c)" class="text-[10.5px] font-bold text-red-600 dark:text-red-400" title="Situação Problemas e nenhum chamado aberto: ninguém está olhando este pedido">sem chamado aberto</div>
                     <!-- Aba Flex (16/11/2026): o botão do Raio-X também aqui. -->
                     <button
                       v-if="ehFlexTab && podeNaoEntregue(c)"
@@ -3820,7 +3835,7 @@ async function aplicarStatusBling(c: Logistica) {
           <!-- Raio-X da linha clicada -->
           <div v-if="raioRow" class="flex min-w-0 flex-1 flex-col rounded-md border bg-card">
             <div class="relative flex items-center justify-center rounded-t-md bg-[#1f3a5f] px-3 py-1.5 text-xs font-semibold text-white">
-              <span>Raio-X · {{ raioRow.pedido_bling || raioRow.pedido_marketplace || 'pedido' }}</span>
+              <span>Raio-X · {{ num(raioRow) || 'pedido' }}</span>
               <button type="button" class="absolute right-2 rounded p-0.5 text-slate-300 hover:text-white" title="fechar o Raio-X" @click="raioId = null">
                 <X class="size-3.5" />
               </button>
@@ -3969,7 +3984,7 @@ async function aplicarStatusBling(c: Logistica) {
                   <span class="text-muted-foreground">Regra da aba Status:&nbsp;</span>
                   <template v-if="precisaAtencao(raioRow) && raioRow.envio_flex === true"><b class="text-amber-700 dark:text-amber-400">nenhuma</b> — pedido Flex: falta a regra <b>{{ plataformaRegraDe(raioRow) }}</b> desta combinação; decidir na aba Status.</template>
                   <template v-else-if="precisaAtencao(raioRow)"><b class="text-amber-700 dark:text-amber-400">nenhuma</b> — combinação nova; decidir na aba Status.</template>
-                  <template v-else-if="raioRow.acao_resumo.length">{{ raioRow.acao_resumo.join(' · ') }}</template>
+                  <template v-else-if="raioRow.acao_resumo.length">{{ raioRow.acao_resumo.map(regraTexto).join(' · ') }}</template>
                   <template v-else>—</template>
                   <span v-if="raioRow.acao_monitorar" class="ml-1 rounded bg-blue-100 px-1 text-[10.5px] font-semibold text-blue-800 dark:bg-blue-950/50 dark:text-blue-300">monitorar</span>
                   <span v-if="raioRow.envio_flex === true && raioRow.acao_match" class="ml-1 rounded border border-violet-300 bg-violet-50 px-1 text-[10px] font-semibold text-violet-800 dark:border-violet-700 dark:bg-violet-950/40 dark:text-violet-300" title="Pedido Flex: vale a regra Flex da aba Status">{{ plataformaRegraDe(raioRow) }}</span>
@@ -3979,21 +3994,21 @@ async function aplicarStatusBling(c: Logistica) {
                     v-if="canEdit && raioRow.pedido_bling && temStatusBlingAcao(raioRow)"
                     type="button"
                     :class="RAIO_BTN"
-                    title="Alterar a situação do pedido no Bling conforme a regra da aba Status"
+                    title="Alterar a situação do pedido conforme a regra da aba Status"
                     :disabled="aplicandoStatus.has(raioRow.id)"
                     @click="aplicarStatusBling(raioRow)"
                   >
-                    <ArrowLeftRight class="size-3" :class="aplicandoStatus.has(raioRow.id) ? 'animate-pulse' : ''" /> Aplicar status no Bling
+                    <ArrowLeftRight class="size-3" :class="aplicandoStatus.has(raioRow.id) ? 'animate-pulse' : ''" /> Aplicar situação
                   </button>
                   <button
                     v-if="canEdit && raioRow.pedido_bling && raioRow.acao_resumo.includes('Mensagem Bling')"
                     type="button"
                     :class="RAIO_BTN"
-                    title="Aplicar Mensagem Bling nas Observações do pedido"
+                    title="Anexar a mensagem da regra nas Observações do pedido"
                     :disabled="aplicandoBling.has(raioRow.id)"
                     @click="aplicarMensagemBling(raioRow)"
                   >
-                    <NotebookPen class="size-3" :class="aplicandoBling.has(raioRow.id) ? 'animate-pulse' : ''" /> Mensagem Bling
+                    <NotebookPen class="size-3" :class="aplicandoBling.has(raioRow.id) ? 'animate-pulse' : ''" /> Mensagem no pedido
                   </button>
                   <button
                     v-if="canEdit && raioRow.pedido_marketplace && raioRow.acao_resumo.includes('Mensagem Threema')"
@@ -4075,8 +4090,8 @@ async function aplicarStatusBling(c: Logistica) {
                 >{{ chamadoAutoAviso(raioRow) }}</div>
                 <div class="mt-1 flex flex-wrap gap-1.5">
                   <a
-                    v-if="raioRow.chamado_aba && raioRow.pedido_bling"
-                    :href="`/chamados?search=${encodeURIComponent(raioRow.pedido_bling)}`"
+                    v-if="raioRow.chamado_aba && num(raioRow)"
+                    :href="`/chamados?search=${encodeURIComponent(num(raioRow))}`"
                     target="_blank"
                     rel="noopener"
                     :class="RAIO_BTN"
@@ -4168,7 +4183,7 @@ async function aplicarStatusBling(c: Logistica) {
           <div class="flex items-start gap-2">
             <SelecaoLoteCaixa :selecao="selecaoCasos" :item="c" />
             <div class="flex-1 min-w-0">
-              <div class="font-medium truncate">{{ c.pedido_bling || '—' }}</div>
+              <div class="font-medium truncate">{{ num(c) || '—' }}</div>
               <div class="text-xs text-muted-foreground truncate">
                 {{ plataformaExibida(c.plataforma) || '—' }}
                 <span
@@ -4333,7 +4348,7 @@ async function aplicarStatusBling(c: Logistica) {
             @click.stop="aplicarStatusBling(c)"
           >
             <ArrowLeftRight class="size-3" :class="aplicandoStatus.has(c.id) ? 'animate-pulse' : ''" />
-            Status Bling
+            Aplicar situação
           </button>
           <button
             v-if="canEdit && c.pedido_bling && c.acao_resumo.includes('Mensagem Bling')"
@@ -4342,7 +4357,7 @@ async function aplicarStatusBling(c: Logistica) {
             @click.stop="aplicarMensagemBling(c)"
           >
             <NotebookPen class="size-3" :class="aplicandoBling.has(c.id) ? 'animate-pulse' : ''" />
-            Mensagem Bling
+            Mensagem no pedido
           </button>
           <button
             v-if="canEdit && c.pedido_marketplace && c.acao_resumo.includes('Mensagem Threema')"
@@ -4930,7 +4945,7 @@ async function aplicarStatusBling(c: Logistica) {
     <div v-if="abrirMe.open" class="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4" data-abrir-me-janela @click.self="fecharAbrirMe">
       <div class="max-h-[90vh] w-full max-w-xl space-y-3 overflow-y-auto rounded-lg border bg-background p-5 text-sm">
         <div class="flex items-center">
-          <h2 class="text-lg font-semibold">Abrir chamado no Melhor Envio · {{ abrirMe.linha?.pedido_bling || abrirMe.linha?.pedido_marketplace }}</h2>
+          <h2 class="text-lg font-semibold">Abrir chamado no Melhor Envio · {{ num(abrirMe.linha) }}</h2>
           <Button class="ml-auto" size="sm" variant="ghost" :disabled="abrirMe.enviando" @click="fecharAbrirMe">
             <X class="size-4" />
           </Button>
@@ -4996,7 +5011,7 @@ async function aplicarStatusBling(c: Logistica) {
           </div>
           <div v-if="meComo === 'comprovante'" class="text-xs text-muted-foreground">Pede ao Melhor Envio o comprovante de entrega deste envio (sem texto).</div>
           <div v-if="meComo && meComo !== 'site'" class="rounded-md border bg-muted/40 px-3 py-2 text-xs text-muted-foreground">
-            Depois de abrir: o chamado entra na aba <b class="text-foreground">Chamados</b> ligado ao pedido {{ abrirMe.linha?.pedido_bling }}, a coluna Chamado daqui mostra
+            Depois de abrir: o chamado entra na aba <b class="text-foreground">Chamados</b> ligado ao pedido {{ num(abrirMe.linha) }}, a coluna Chamado daqui mostra
             <span class="rounded bg-blue-100 px-1.5 py-px text-[11px] font-semibold text-blue-800 dark:bg-blue-950/50 dark:text-blue-300">Aberto</span>
             e a IA de Chamado acompanha as respostas do Melhor Envio.
           </div>
@@ -5017,7 +5032,7 @@ async function aplicarStatusBling(c: Logistica) {
     <div v-if="naoEntregue.open" class="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4" data-nao-entregue-janela @click.self="fecharNaoEntregue">
       <div class="max-h-[90vh] w-full max-w-xl space-y-3 overflow-y-auto rounded-lg border bg-background p-5 text-sm">
         <div class="flex items-center">
-          <h2 class="text-lg font-semibold">Não conseguiu entregar · {{ naoEntregue.linha?.pedido_bling || naoEntregue.linha?.pedido_marketplace }}</h2>
+          <h2 class="text-lg font-semibold">Não conseguiu entregar · {{ num(naoEntregue.linha) }}</h2>
           <Button class="ml-auto" size="sm" variant="ghost" :disabled="naoEntregue.enviando" @click="fecharNaoEntregue">
             <X class="size-4" />
           </Button>
@@ -5025,7 +5040,7 @@ async function aplicarStatusBling(c: Logistica) {
         <div v-if="naoEntregue.carregando" class="py-6 text-center text-muted-foreground"><RefreshCw class="mr-1.5 inline size-4 animate-spin" /> preparando os textos…</div>
         <template v-else-if="naoEntregue.preview">
           <div class="rounded-md border bg-muted/40 px-3 py-2 text-xs">
-            <div><span class="text-muted-foreground">{{ naoEntregue.linha?.conta || '—' }} · {{ naoEntregue.preview.plataforma_label }} · cliente</span> <b>{{ naoEntregue.preview.cliente_nome || 'sem nome no Bling' }}</b></div>
+            <div><span class="text-muted-foreground">{{ naoEntregue.linha?.conta || '—' }} · {{ naoEntregue.preview.plataforma_label }} · cliente</span> <b>{{ naoEntregue.preview.cliente_nome || 'sem nome' }}</b></div>
             <div v-if="naoEntregue.preview.motivo || naoEntregue.preview.tentativa_em">
               <span class="text-muted-foreground">Tracken:&nbsp;</span>
               <b class="text-rose-700 dark:text-rose-400">{{ naoEntregue.preview.motivo || 'tentativa sem entrega' }}</b>

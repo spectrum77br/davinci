@@ -93,7 +93,14 @@ let G = null
 const AUTO = {
   definePageMeta: () => {},
   useApi: () => ({ api: (...a) => G.api(...a) }),
-  useToasts: () => ({ push() {}, success() {}, error() {}, warning() {}, info() {} }),
+  // M-1087: os avisos ficam guardados para conferir o texto ("Situação alterada · ML MLB-1 → …")
+  useToasts: () => ({
+    push() {},
+    success: (t, m) => G.avisos?.push(['success', t, m]),
+    error: (t, m) => G.avisos?.push(['error', t, m]),
+    warning() {},
+    info: (t, m) => G.avisos?.push(['info', t, m]),
+  }),
   useAuthStore: () => ({ user: G.user }),
   useCan: (r, a) => Vue.computed(() => G.user?.role === 'admin' || G.user?.permissions?.[r]?.[a] === true),
   useIsAdmin: () => Vue.computed(() => G.user?.role === 'admin'),
@@ -174,6 +181,7 @@ function mundo({ user, casos = BASE() }) {
     quebrarConferir: 0, // quantos "só conferir" seguidos caem (erro de rede)
     segurar: null, // o "só conferir" espera a vez (Remover só liga quando o detalhe chega)
     novos: 0,
+    avisos: [], // M-1087: [tipo, título, texto] de cada aviso da tela
   }
   const pode = () => user.role === 'admin' || user.permissions?.logistica?.edit === true
   const recusa = (status, detail) => Object.assign(new Error(String(status)), { statusCode: status, data: { detail } })
@@ -192,6 +200,14 @@ function mundo({ user, casos = BASE() }) {
       const novo = caso(`novo-${++w.novos}`, corpo.pedido_marketplace, { ...corpo, pedido_bling: corpo.pedido_bling ?? null, status_bling: corpo.status_bling || null, meli_status: {} })
       w.casos.push(novo)
       return structuredClone(novo)
+    }
+    // M-1087: o "Aplicar situação" do Raio-X (prévia e aplicar), como o servidor de hoje
+    const situacao = /^\/api\/logistica\/([^/]+)\/alterar-status-bling(\/preview)?$/.exec(url)
+    if (situacao && metodo === 'POST') {
+      const c = w.casos.find((x) => x.id === situacao[1])
+      if (situacao[2]) return { situacao_de: 'Em aberto', situacao_alvo: 'Em andamento', situacao_atual_nome: c.status_bling, ja_no_alvo: false, override_humano: false, aplicavel: true }
+      c.status_bling = 'Em andamento'
+      return { ok: true }
     }
     const umCaso = /^\/api\/logistica\/([^/?]+)$/.exec(url)
     if (umCaso && metodo === 'PATCH') {
@@ -391,7 +407,7 @@ async function incluirOsTres(t) {
     await t.clicar(t.chip('A acompanhar'))
     // a janela do caso (Raio-X › Editar caso) sem o "remover"
     await t.clicar(t.linha('MLB-1').children[2])
-    assert.equal(t.raioX(), 'Raio-X · B-MLB-1')
+    assert.equal(t.raioX(), 'Raio-X · MLB-1', 'M-1087: o título do Raio-X com o nº da plataforma')
     await t.clicar(t.$$('button').find((b) => texto(b) === 'Editar caso'))
     assert.equal(tituloModal(), 'Editar caso')
     const modal = [...document.querySelectorAll('h2')].find((h) => texto(h) === 'Editar caso').closest('.fixed')
@@ -547,7 +563,7 @@ async function incluirOsTres(t) {
     await limpa('o Período', () => t.digitar(periodo, '2026-12-01'))
     await t.digitar(periodo, '')
     // M-1086: as etiquetas do Status Bling saíram; o cartão "Problemas" filtra no lugar delas
-    await limpa('o cartão Problemas', () => t.clicar(t.chip('Problemas no Bling')))
+    await limpa('o cartão Problemas', () => t.clicar(t.chip('Problemas')))
     await t.clicar(t.$$('button').find((b) => texto(b) === 'limpar'))
     const leituras = () => w.chamadas.filter(([m, u]) => m === 'GET' && u === '/api/logistica?plataforma=ml').length
     const antes = leituras()
@@ -647,7 +663,7 @@ async function incluirOsTres(t) {
     assert.equal(w.casos.length, 10)
     // a linha continua abrindo o Raio-X e o caso só para ver
     await t.clicar(t.linha('MLB-1').children[2])
-    assert.equal(t.raioX(), 'Raio-X · B-MLB-1')
+    assert.equal(t.raioX(), 'Raio-X · MLB-1')
     assert.ok(t.$$('button').some((b) => texto(b) === 'Ver caso'))
     t.fechar()
   }
@@ -701,6 +717,48 @@ async function incluirOsTres(t) {
     assert.equal(texto(cel), '9107401')
     assert.ok(cel.querySelector('span.select-all'), 'clique seleciona para copiar')
     assert.equal(texto(t.linha('MLB-1').children[2]), 'MLB-1', 'com o nº da plataforma, ele')
+    t.fechar()
+  }
+
+  // M-1087 (Prévia 185): Raio-X, cartão do celular, Onde agir, link do Chamados e avisos com o nº da
+  // plataforma e sem a palavra Bling (fora a aba Status); os botões continuam (mesmas rotas).
+  {
+    const casos = BASE()
+    Object.assign(casos.find((c) => c.id === 'c1'), { acao_resumo: ['Status Bling → Em andamento', 'Mensagem Bling'] })
+    Object.assign(casos.find((c) => c.id === 'c5'), { chamado: null }) // Problemas sem chamado aberto
+    const w = mundo({ user: ADMIN, casos })
+    const t = await montar(w)
+    const semBling = (no, onde) => {
+      assert.ok(!/Bling/.test(texto(no)), `${onde}: sem "Bling" no texto`)
+      for (const el of no.querySelectorAll('[title], [placeholder]')) {
+        assert.ok(!/Bling/.test(el.getAttribute('title') || ''), `${onde}: sem "Bling" na dica ${el.getAttribute('title')}`)
+        assert.ok(!/Bling/.test(el.getAttribute('placeholder') || ''), `${onde}: sem "Bling" no campo`)
+      }
+    }
+    assert.equal(t.cartao('MLB-1').querySelector('.font-medium.truncate').textContent.trim(), 'MLB-1', 'o cartão do celular com o nº da plataforma')
+    assert.ok(t.chip('Problemas'), 'o cartão "Problemas" (era "Problemas no Bling")')
+    assert.ok(!t.chip('Problemas no Bling'))
+    // Onde agir: "Problemas sem chamado" com o nº da plataforma
+    const onde = t.$$('button, div').map(texto).find((x) => x.startsWith('Problemas sem chamado · 1'))
+    assert.ok(onde && onde.includes('MLB-5') && !onde.includes('B-MLB-5'), `Onde agir com o nº da plataforma (${onde})`)
+    semBling(t.el, 'a tela')
+    // Raio-X: os botões com os nomes novos e a regra traduzida só na exibição
+    await t.clicar(t.linha('MLB-1').children[2])
+    assert.equal(t.raioX(), 'Raio-X · MLB-1')
+    const botoes = t.$$('button').map(texto)
+    assert.ok(botoes.includes('Aplicar situação') && botoes.includes('Mensagem no pedido'), 'os botões continuam, com os nomes novos')
+    assert.ok(texto(t.el).includes('Regra da aba Status: Situação → Em andamento · Mensagem no pedido'), 'a regra sem "Bling" na exibição')
+    semBling(t.el, 'a tela com o Raio-X')
+    await t.clicar(t.$$('button').find((b) => texto(b) === 'Aplicar situação'))
+    assert.ok(w.chamadas.some(([m, u]) => m === 'POST' && u === '/api/logistica/c1/alterar-status-bling'), 'a mesma rota de hoje')
+    assert.ok(w.confirmacoes.some((m) => m.startsWith('Vai mudar a situação do pedido:\n')), 'a pergunta sem "no Bling"')
+    assert.deepEqual(w.avisos.at(-1), ['success', 'Situação alterada', 'ML MLB-1 → Em andamento'], 'o aviso com a plataforma e o nº dela')
+    assert.ok(!w.confirmacoes.some((m) => /Bling/.test(m)), 'nenhuma pergunta cita o Bling')
+    // o link "Ver na aba Chamados" procura pelo nº da plataforma
+    await t.clicar(t.linha('MLB-4').children[2])
+    const link = t.$$('a').find((a) => texto(a) === 'Ver na aba Chamados')
+    assert.ok(link, 'o link do Chamados')
+    assert.equal(link.getAttribute('href'), '/chamados?search=MLB-4')
     t.fechar()
   }
 
