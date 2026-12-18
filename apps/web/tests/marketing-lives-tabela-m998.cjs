@@ -11,11 +11,15 @@
 //  4. a busca e os filtros (o da barra é o mesmo do "Filtrar" do Layout; botão cheio quando ligado);
 //  5. o Excel só com as linhas e colunas à vista; o Atualizar limpa a seleção e relê;
 //  6. a janela: produtos do Estoque (até 8, a 1ª na cor do cabeçalho, etiquetas com ×, teclado),
-//     "Escrito antes", o link do MEGA (colar; travado quando veio do gravador; inválido avisa),
+//     o link do MEGA (colar; travado quando veio do gravador; inválido avisa),
 //     NÚMEROS DA LIVE (o que veio da plataforma travado; o resto à mão; Tempo calculado; fim antes
 //     do início avisa) e o PATCH só com o que mudou.
+// M-1034 (Prévia 184, 17/12/2026): "Quem apresenta" saiu (coluna, filtro, Excel e janela) e virou o
+// Usuário (a caixa com os ativos; no Incluir quem está logado, no Editar o da live; vai só quando
+// mudou e a tabela mostra o nome novo); sem os textos de ajuda ("Escrito antes", "Só produtos…",
+// "A gravação já começou", "veio da plataforma"), com as travas iguais.
 const assert = require('node:assert/strict')
-const { window, TELA, LOJAS, PRODUTOS, uuid, live, dubleServidor, montar, esperar, texto } = require('./marketing-lives-montar.cjs')
+const { window, TELA, LOJAS, PRODUTOS, USUARIOS, EU, uuid, live, dubleServidor, montar, esperar, texto } = require('./marketing-lives-montar.cjs')
 
 const tpl = TELA.descriptor.template.content
 const script = TELA.descriptor.scriptSetup.content
@@ -80,7 +84,8 @@ const agoraMenos = (min) => new Date(Date.now() - min * 60000).toISOString()
       'Espectadores média', 'Espectadores total', 'Seguidores', 'Live'])
     const doLayout = t.$$('[data-menu-layout] [data-layout-item]').map((x) => [x.dataset.layoutItem, x.querySelector('input').checked])
     assert.deepEqual(doLayout.filter(([, v]) => !v).map(([k]) => k), ['cadastrada', 'comentarios', 'compartilhamentos', 'curtidas',
-      'espectadores_pico', 'link', 'observacao', 'apresentador', 'situacao'], 'as desligadas A–Z')
+      'espectadores_pico', 'link', 'observacao', 'situacao'], 'as desligadas A–Z')
+    assert.ok(!t.$('[data-menu-layout] [data-layout-item="apresentador"]'), 'M-1034: sem "Quem apresenta" no Layout')
     assert.deepEqual(t.linhas().map((l) => l.dataset.live), [uuid(2), uuid(3), uuid(1), uuid(4)], 'início mais novo primeiro (sem início: cadastro)')
     // As células.
     const c1 = (c) => texto(t.celula(uuid(1), c))
@@ -187,8 +192,18 @@ const agoraMenos = (min) => new Date(Date.now() - min * 60000).toISOString()
     assert.equal(t.tituloEdicao(), 'Incluir live')
     assert.ok(t.edicao().querySelector('[data-acao="fechar"][aria-label="Fechar"]'), 'Fechar no canto')
     const rotulos = [...t.edicao().querySelectorAll('label, legend')].map((x) => texto(x).split(' ').slice(0, 2).join(' '))
-    for (const r of ['Link da', 'Conta *', 'Quem apresenta', 'Descrição', 'Live (link', 'Números da', 'Início', 'Fim', 'Espectadores média',
+    // M-1034: o rótulo Usuário (a caixa tem os nomes dentro: só a 1ª palavra conta).
+    assert.ok([...t.edicao().querySelectorAll('label')].some((x) => texto(x).split(' ')[0] === 'Usuário'), 'campo Usuário')
+    for (const r of ['Link da', 'Conta *', 'Descrição', 'Live (link', 'Números da', 'Início', 'Fim', 'Espectadores média',
       'Espectadores total', 'Seguidores', 'Tempo (min)', 'Observação']) assert.ok(rotulos.includes(r), `campo ${r}`)
+    assert.ok(!rotulos.includes('Quem apresenta'), 'M-1034: sem "Quem apresenta"')
+    assert.equal(t.edicao().querySelector('#live-apresentador'), null)
+    // M-1034: o Usuário é a caixa de escolha (como a Conta), com os ativos A–Z e quem está logado já escolhido.
+    assert.equal(t.campo('usuario').tagName, 'SELECT')
+    assert.equal(t.campo('usuario').className, t.campo('conta').className, 'o mesmo visual da caixa Conta')
+    assert.deepEqual([...t.campo('usuario').options].map((o) => [o.value, texto(o)]), USUARIOS.map((u) => [u.id, u.nome]))
+    assert.equal(t.campo('usuario').value, EU.id, 'no Incluir já vem quem está logado')
+    assert.ok(servidor.calls.some((c) => c.method === 'GET' && c.url === '/api/marketing/lives/usuarios'))
     await t.digitar(t.campo('link'), 'https://www.tiktok.com/@zzteste-m998/live')
     assert.equal(texto(t.edicao().querySelector('[data-plataforma-form]')), 'TikTok')
     assert.ok(t.edicao().querySelector('[data-plataforma-form] [data-simbolo="tiktok"]'), 'o símbolo da plataforma embaixo do link')
@@ -241,8 +256,8 @@ const agoraMenos = (min) => new Date(Date.now() - min * 60000).toISOString()
     // O × tira.
     await t.clicar(etiquetas()[1].querySelector('[data-acao="tirar-produto"]'))
     assert.deepEqual(etiquetas().map((e) => e.dataset.produto), ['zz017'])
-    assert.match(texto(t.edicao().querySelector('[data-campo="produtos"]')), /Só produtos de composição Simples do Estoque › Produtos; pode escolher vários\./)
-    assert.equal(t.edicao().querySelector('[data-texto-antigo]'), null, 'live nova: sem "Escrito antes"')
+    // M-1034: sem o texto de ajuda dos produtos.
+    assert.doesNotMatch(texto(t.edicao().querySelector('[data-campo="produtos"]')), /Só produtos de composição|Escrito antes/)
     // O link do MEGA colado: inválido avisa e não deixa salvar.
     await t.digitar(t.campo('link_mega'), 'https://mega.nz/folder/AbCd#chave')
     assert.equal(texto(t.edicao().querySelector('[data-erro-campo="link_mega"]')), 'Esse é o link de uma pasta da MEGA. Abra o vídeo e copie o link do próprio vídeo')
@@ -266,12 +281,24 @@ const agoraMenos = (min) => new Date(Date.now() - min * 60000).toISOString()
     assert.equal(t.edicao(), null, 'cadastrou')
     const post = servidor.calls.filter((c) => c.method === 'POST' && c.url === '/api/marketing/lives').at(-1).body
     assert.deepEqual(post, {
-      link: 'https://www.tiktok.com/@zzteste-m998/live', integration_id: LOJAS[0].id, apresentador: '', observacao: '',
+      link: 'https://www.tiktok.com/@zzteste-m998/live', integration_id: LOJAS[0].id, observacao: '',
       produtos_codigos: ['zz017'], link_mega: MEGA, inicio_em: '2026-12-17T20:00:00', fim_em: '2026-12-17T21:45:00', espectadores_media: 1200,
     })
     const nova = servidor.banco.lives.find((l) => l.link.includes('zzteste-m998'))
     assert.equal(texto(t.celula(nova.id, 'descricao')), 'Mala de mentira preta 24')
     assert.equal(texto(t.celula(nova.id, 'espectadores_media')), '1.200')
+    assert.equal(texto(t.celula(nova.id, 'usuario')), EU.nome, 'sem mudar: quem está logado')
+    // M-1034: Incluir escolhendo outro Usuário manda o usuario_id; a tabela mostra o nome da resposta.
+    await t.clicar('[data-acao="incluir"]')
+    await t.digitar(t.campo('link'), 'https://www.tiktok.com/@zzteste-m1034/live')
+    await t.digitar(t.campo('conta'), LOJAS[0].id, 'change')
+    await t.digitar(t.campo('usuario'), USUARIOS[1].id, 'change')
+    await t.salvar()
+    assert.equal(t.edicao(), null, 'cadastrou')
+    assert.deepEqual(servidor.calls.filter((c) => c.method === 'POST' && c.url === '/api/marketing/lives').at(-1).body,
+      { link: 'https://www.tiktok.com/@zzteste-m1034/live', integration_id: LOJAS[0].id, usuario_id: USUARIOS[1].id, observacao: '' })
+    const outra = servidor.banco.lives.find((l) => l.link.includes('zzteste-m1034'))
+    assert.equal(texto(t.celula(outra.id, 'usuario')), 'Bia de mentira')
     t.fechar()
   }
 
@@ -293,11 +320,14 @@ const agoraMenos = (min) => new Date(Date.now() - min * 60000).toISOString()
     await esperar()
     await t.clicar(t.celula(uuid(1), 'conta'))
     assert.equal(t.tituloEdicao(), 'Editar live')
-    assert.equal(texto(t.edicao().querySelector('[data-texto-antigo]')), 'Escrito antes: Mala ABS 28')
+    // M-1034: sem "Escrito antes" e sem "veio da plataforma"; as travas continuam.
+    assert.doesNotMatch(texto(t.edicao()), /Escrito antes|veio da plataforma|Só produtos de composição|A gravação já começou/)
+    assert.equal(t.campo('link').disabled, true, 'gravada: o link continua travado')
+    assert.equal(t.campo('usuario').value, USUARIOS[3].id, 'no Editar, o Usuário da live')
     for (const k of ['inicio_em', 'fim_em', 'espectadores_media']) {
       assert.equal(t.campo(k).disabled, true, `${k} travado`)
       assert.match(t.campo(k).className, /disabled:bg-muted/, `${k} com fundo cinza`)
-      assert.equal(texto(t.edicao().querySelector(`[data-veio="${k}"]`)), 'veio da plataforma')
+      assert.equal(t.edicao().querySelector(`[data-veio="${k}"]`), null)
     }
     assert.equal(t.campo('inicio_em').value, '2026-11-03T18:00', 'o início em São Paulo (21:00 UTC)')
     assert.equal(t.campo('espectadores_media').value, '61')
@@ -320,7 +350,6 @@ const agoraMenos = (min) => new Date(Date.now() - min * 60000).toISOString()
     assert.equal(t.campo('fim_em').disabled, false)
     assert.equal(t.campo('link_mega').disabled, false, 'o gravador ainda não mandou: dá para colar')
     assert.deepEqual([...t.edicao().querySelectorAll('[data-produto]')].map((e) => texto(e)), ['Nécessaire de mentira'])
-    assert.equal(t.edicao().querySelector('[data-texto-antigo]'), null, 'sem texto antigo')
     // O Estoque fora: a busca avisa embaixo da caixa.
     await t.digitar(t.edicao().querySelector('[data-campo="busca-produto"]'), 'mala')
     await dormir(300)
@@ -338,6 +367,12 @@ const agoraMenos = (min) => new Date(Date.now() - min * 60000).toISOString()
     await t.digitar(t.campo('seguidores_ganhos'), '')
     await t.salvar()
     assert.deepEqual(servidor.calls.filter((c) => c.method === 'PATCH').at(-1).body, { seguidores_ganhos: null })
+    // M-1034: trocar o Usuário no Editar manda só o usuario_id; a coluna mostra o nome novo.
+    await t.clicar(t.celula(uuid(2), 'conta'))
+    await t.digitar(t.campo('usuario'), USUARIOS[0].id, 'change')
+    await t.salvar()
+    assert.deepEqual(servidor.calls.filter((c) => c.method === 'PATCH').at(-1).body, { usuario_id: USUARIOS[0].id })
+    assert.equal(texto(t.celula(uuid(2), 'usuario')), 'Ana de mentira')
     // A conta que saiu da lista (arquivada): fica a de antes, sem pedir de novo.
     await t.clicar(t.celula(uuid(3), 'usuario'))
     assert.equal(t.campo('conta').selectedOptions[0].textContent.trim(), 'Conta que saiu de mentira')

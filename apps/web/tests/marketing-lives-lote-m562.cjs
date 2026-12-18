@@ -8,8 +8,8 @@
 // e o aviso do pagamento continuam iguais. Os TESTES do pedido:
 //  (a) 7 linhas com caixinha; "7 lives · 0 selecionadas"; sem "+ Nova live", Editar e lixeira
 //      na linha; … Atualizar | + Incluir … Selecionar todos | lixeira | contador;
-//  (b) + Incluir: 2 lives com link TikTok/Shopee inexistente, Conta da plataforma, sem
-//      apresentador, Observação "TESTE"; aguardando/erro, sem arquivo, fora do pagamento; "9 lives";
+//  (b) + Incluir: 2 lives com link TikTok/Shopee inexistente, Conta da plataforma, o Usuário
+//      já com quem está logado (M-1034), Observação "TESTE"; aguardando/erro, sem arquivo, fora do pagamento; "9 lives";
 //      pagamento igual;
 //  (c) clicar numa de teste abre a edição e salva; caixinha e o "Abrir" não abrem; a que deu erro
 //      tem o "Tentar de novo" dentro da janela;
@@ -24,7 +24,7 @@
 // E mais: a marcada que some na recarga sai da seleção (e a janela aberta fecha); a janela mostra
 // o status de agora; acima de 1.000 a janela avisa e não liga.
 const assert = require('node:assert/strict')
-const { TELA, LOJAS, uuid, quando, live, erro, dubleServidor, montar, texto } = require('./marketing-lives-montar.cjs')
+const { TELA, LOJAS, EU, uuid, quando, live, erro, dubleServidor, montar, texto } = require('./marketing-lives-montar.cjs')
 
 const { fonte, descriptor } = TELA
 const tpl = descriptor.template.content
@@ -100,7 +100,7 @@ const dataHora = (iso) => {
       assert.equal(t.tituloEdicao(), 'Incluir live')
       await t.digitar(t.campo('link'), link)
       assert.equal(t.campo('conta').value, '', 'Conta "—"')
-      assert.equal(t.campo('apresentador').value, '', 'sem apresentador')
+      assert.equal(t.campo('usuario').value, EU.id, 'M-1034: o Usuário já vem com quem está logado')
       await t.digitar(t.campo('observacao'), 'TESTE')
       await t.salvar()
       assert.equal(texto(t.edicao().querySelector('[data-erro-janela]')), 'Escolha a conta da live.', 'sem conta não cadastra')
@@ -112,8 +112,8 @@ const dataHora = (iso) => {
     await criar('https://live.shopee.com.br/share?from=live&session=000000562', LOJAS[1].id)
     const criados = t.servidor.calls.filter((c) => c.url === '/api/marketing/lives' && c.method === 'POST')
     assert.deepEqual(criados.map((c) => c.body), [
-      { link: 'https://www.tiktok.com/@zzteste-m562-inexistente/live', integration_id: LOJAS[0].id, apresentador: '', observacao: 'TESTE' },
-      { link: 'https://live.shopee.com.br/share?from=live&session=000000562', integration_id: LOJAS[1].id, apresentador: '', observacao: 'TESTE' },
+      { link: 'https://www.tiktok.com/@zzteste-m562-inexistente/live', integration_id: LOJAS[0].id, observacao: 'TESTE' },
+      { link: 'https://live.shopee.com.br/share?from=live&session=000000562', integration_id: LOJAS[1].id, observacao: 'TESTE' },
     ], 'só o que tem valor (sem produtos, MEGA ou números)')
     assert.equal(t.contador(), '9 lives · 0 selecionadas')
     const [tk, sp] = t.servidor.banco.lives.filter((l) => l.observacao === 'TESTE').map((l) => l.id)
