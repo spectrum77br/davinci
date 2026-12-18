@@ -86,7 +86,7 @@ const texto = (no) => (no?.textContent || '').replace(/\s+/g, ' ').trim()
   const app = Vue.createApp({ render: () => Vue.h(mod.exports.default) })
   // Chave repetida numa atualização = aviso do Vue: aqui vira erro.
   app.config.warnHandler = (msg) => { throw new Error(`aviso do Vue: ${msg}`) }
-  for (const nome of ['SenhaExtraTrava', 'FinanceiroBloquear', 'GerenteArea']) app.component(nome, { render: () => Vue.h('div') })
+  for (const nome of ['SenhaExtraTrava', 'FinanceiroBloquear', 'GerenteArea', 'ValuationDashboard']) app.component(nome, { render: () => Vue.h('div') })
   resposta = relatorio([equipe(2, 'Equipe 2', 20), equipe(3, 'Equipe 3', 30), equipe(10, 'Equipe 10', 100), equipe(4, 'Total', 40), equipe(null, 'Sem equipe', 7)])
   app.mount(el)
   token.value = 'chave'

@@ -14,6 +14,12 @@
 // sem ?tab=, o Gerente, depois da senha extra como hoje); a sub-aba do Gerente, no ?gerente=
 // (tarefas|resumo; o link do sino abre o Resumo), que sai fora do Gerente. O Gerente não carrega nada
 // da Valuation (nem o Recarregar aparece); as outras abas não mudam por dentro.
+//
+// M-1064 (Prévia 156, 17/12/2026): a aba Dashboard, a ÚLTIMA, depois do Resumo (decisão do dono, fora
+// do A–Z da M-802), com a mesma senha. A tela mora em components/ValuationDashboard.vue (Dia | Mês,
+// filtros, Indicadores, Comparar, gráficos só em barras e Vendas por horário), que recebe o `api` da
+// Valuation (manda o X-Valuation-Token), carrega sozinha ao abrir e tem o próprio Atualizar: aqui o
+// Recarregar some nela (como no Gerente). Trancar desmonta a aba (some tudo o que ela leu).
 import { computed, onMounted, ref, watch } from 'vue'
 import { Info, Loader2, RefreshCw } from 'lucide-vue-next'
 import { usePlataformas } from '~/composables/usePlataformas'
@@ -115,13 +121,15 @@ type SaldoSnapshot = {
   total_disponivel: number
 }
 
-type Tab = 'gerente' | 'saldo' | 'estoque' | 'resumo'
-// M-802: o Gerente primeiro; as demais em A–Z (A Receber, Estoque Bling, Resumo).
+type Tab = 'gerente' | 'saldo' | 'estoque' | 'resumo' | 'dashboard'
+// M-802: o Gerente primeiro; as demais em A–Z (A Receber, Estoque Bling, Resumo). M-1064: o Dashboard
+// por último, depois do Resumo (decisão do dono, fora do A–Z).
 const ABAS: { valor: Tab; rotulo: string }[] = [
   { valor: 'gerente', rotulo: 'Gerente' },
   { valor: 'saldo', rotulo: 'A Receber' },
   { valor: 'estoque', rotulo: 'Estoque Bling' },
   { valor: 'resumo', rotulo: 'Resumo' },
+  { valor: 'dashboard', rotulo: 'Dashboard' },
 ]
 function ehTab(v: unknown): v is Tab {
   return typeof v === 'string' && ABAS.some((a) => a.valor === v)
@@ -330,8 +338,9 @@ async function loadSaldo() {
 
 function setTab(t: Tab) {
   tab.value = t
-  // M-802: o Gerente não carrega nada da Valuation (o GerenteArea lê as tarefas dele).
-  if (t === 'gerente') return
+  // M-802: o Gerente não carrega nada da Valuation (o GerenteArea lê as tarefas dele). M-1064: o
+  // Dashboard carrega sozinho ao abrir (ValuationDashboard).
+  if (t === 'gerente' || t === 'dashboard') return
   if (!unlockToken.value) return
   if (t === 'resumo' && !resumo.value && !loadingResumo.value) void loadResumo()
   if (t === 'estoque' && !estoque.value && !loadingEstoque.value) void loadEstoque()
@@ -340,11 +349,12 @@ function setTab(t: Tab) {
 
 function reload() {
   if (!unlockToken.value) return
-  // M-802: no Gerente, nada (sem cair no A Receber).
-  if (tab.value === 'gerente') return
+  // M-802: no Gerente, nada (sem cair no A Receber). M-1064: no Dashboard também (ele tem o
+  // próprio Atualizar e carrega sozinho ao montar, inclusive depois da senha).
+  if (tab.value === 'gerente' || tab.value === 'dashboard') return
   if (tab.value === 'resumo') void loadResumo()
   else if (tab.value === 'estoque') void loadEstoque()
-  else void loadSaldo()
+  else if (tab.value === 'saldo') void loadSaldo()
 }
 
 watch(unlockToken, (chave) => {
@@ -447,7 +457,7 @@ function colTotalDisp(m: string): number {
   return (saldo.value?.lojas ?? []).reduce((s, l) => s + (l.saldos[m]?.disponivel ?? 0), 0)
 }
 const loading = computed(() =>
-  tab.value === 'gerente'
+  tab.value === 'gerente' || tab.value === 'dashboard'
     ? false
     : tab.value === 'resumo'
       ? loadingResumo.value
@@ -469,14 +479,17 @@ const loading = computed(() =>
           ? 'Tarefas e resumo do Gerente da Valuation.'
           : tab === 'resumo'
             ? 'Faturamento, custo, rentabilidade e margem dos últimos 3 meses.'
+            : tab === 'dashboard'
+              ? 'Faturamento, rentabilidade e % vendido do estoque por dia ou mês, com filtros e comparativo.'
             : tab === 'estoque'
               ? 'Estoque Bling por local — snapshot diário.'
               : 'Saldo das contas por marketplace — snapshot diário.' }}
       </span>
       <FinanceiroBloquear class="ml-auto" @click="lockOut" />
-      <!-- M-802: no Gerente, sem o Recarregar (ele não carrega nada da Valuation). -->
+      <!-- M-802: no Gerente, sem o Recarregar (ele não carrega nada da Valuation). M-1064: no
+           Dashboard também (ele tem o Atualizar dele). -->
       <button
-        v-if="tab !== 'gerente'"
+        v-if="tab !== 'gerente' && tab !== 'dashboard'"
         class="inline-flex items-center gap-1.5 rounded-md border px-3 py-1.5 text-sm hover:bg-muted disabled:opacity-50"
         :disabled="loading"
         @click="reload"
@@ -505,6 +518,9 @@ const loading = computed(() =>
 
     <!-- M-802: o Gerente (Tarefas | Resumo, a lista da Valuation). -->
     <GerenteArea v-if="tab === 'gerente'" v-model:aba="gerenteAba" area="valuation" />
+
+    <!-- M-1064: o Dashboard (a mesma senha: o api da Valuation manda o X-Valuation-Token). -->
+    <ValuationDashboard v-if="tab === 'dashboard'" :api="api" />
 
     <!-- ─────────────────────────────────────────  Aba RESUMO  ───────────────────── -->
     <template v-if="tab === 'resumo'">

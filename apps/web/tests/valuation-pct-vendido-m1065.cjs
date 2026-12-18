@@ -94,7 +94,7 @@ const texto = (no) => (no?.textContent || '').replace(/\s+/g, ' ').trim()
   const el = document.body.appendChild(document.createElement('div'))
   const app = Vue.createApp({ render: () => Vue.h(mod.exports.default) })
   app.config.warnHandler = (msg) => { throw new Error(`aviso do Vue: ${msg}`) }
-  for (const nome of ['SenhaExtraTrava', 'FinanceiroBloquear', 'GerenteArea']) app.component(nome, { render: () => Vue.h('div') })
+  for (const nome of ['SenhaExtraTrava', 'FinanceiroBloquear', 'GerenteArea', 'ValuationDashboard']) app.component(nome, { render: () => Vue.h('div') })
   app.mount(el)
   token.value = 'chave'
   await esperar()
