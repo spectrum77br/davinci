@@ -2,7 +2,8 @@
 Contas › Pagar, no nome do parceiro escolhido na janela (nada vai para fora: o Bling saiu daqui).
 
 Cobre:
-1. sem `parceiro_id` = 422 e nada gravado; o parceiro que não existe = recusa da porta;
+1. sem `parceiro_id` = 422 e nada gravado; o parceiro que não existe = recusa da porta; o valor
+   com 3 casas = 422 e nada gravado (o total gravado no lote é sempre o das contas);
 2. o exemplo do texto: mala04, 30.000 em 3 mensais → mala04/1..3, no nome do parceiro escolhido
    (não o sugerido), Empresa compradora, a categoria da linha DUIMP, o centro do lote, a observação
    "DUIMP <nº> · lote <nome>", a emissão de hoje, o Mês de referência, a origem 'duimp' + o lote, o
@@ -263,16 +264,29 @@ async def test_mala04_em_3_mensais_no_nome_do_escolhido(client, db, auth_as, cen
 
 async def test_os_centavos_vao_na_ultima_e_o_mes_sem_o_dia(client, db, auth_as, cena):
     auth_as(cena["compras"])
+    # 3 casas (a IA do Gerente pela API, por exemplo; em texto ou em número): recusa sem gravar
+    # nada — senão o lote guardaria um total e as contas somariam outro.
+    for valor in ("1000.005", 1000.005, "0.004"):
+        r = await client.post(_url(cena["lote"]), json=_corpo(cena["escolhido"], valor=valor))
+        assert r.status_code == 422, r.text
+        assert any(e["loc"][-1] == "valor_total" for e in r.json()["detail"]), r.text
+    assert await _contas(db) == []
+    assert (await _lote(db, cena["lote"])).di_pagamento is None
+
     r = await client.post(
         _url(cena["lote"]),
         json=_corpo(cena["escolhido"], valor="1000.01", primeiro="2027-01-31"),
     )
     assert r.status_code == 200, r.text
-    assert [(c.vencimento, c.valor) for c in await _contas(db)] == [
+    contas = await _contas(db)
+    assert [(c.vencimento, c.valor) for c in contas] == [
         (date(2027, 1, 31), Decimal("333.33")),
         (date(2027, 2, 28), Decimal("333.33")),
         (date(2027, 3, 31), Decimal("333.35")),
     ]
+    # O total gravado no lote é o mesmo das contas.
+    total = Decimal((await _lote(db, cena["lote"])).di_pagamento["valor_total"])
+    assert total == sum(c.valor for c in contas) == Decimal("1000.01")
 
 
 # ============================================================== 3. não lança duas vezes
@@ -446,7 +460,11 @@ async def test_ia_do_gerente_le_e_lanca_so_com_o_aviso(client, db, cena, gerenta
     assert nivel == "financeiro"
     assert "Contas › Pagar" in aviso_texto and "Bling" not in aviso_texto
     assert POST not in gerente_rotas.BLOQUEADAS
+    # O GET (a prévia da janela) está escrito em gerente_rotas como leitura conferida e liberada.
+    assert "GET /api/importacao/lotes/{lote_id}/di-pagamento" in gerente_rotas.CONFERIDAS
     assert "GET /api/importacao/lotes/{lote_id}/di-pagamento" not in gerente_rotas.BLOQUEADAS
+    assert "GET /api/importacao/lotes/{lote_id}/di-pagamento" not in gerente_rotas.CUIDADOS
+    assert not gerente_regras.bloqueio("GET", _url(cena["lote"]))
     assert not gerente_regras.bloqueio("POST", _url(cena["lote"]))
     h = {"X-Gerente-Token": SENHA}
     assert (await client.get(_url(cena["lote"]), headers=h)).status_code == 200

@@ -2519,6 +2519,9 @@ CONFERIDAS: frozenset[str] = frozenset(
         "GET /api/historico/acesso",
         # Só leitura, e o Gerentão não vê o Histórico (não está na lista nem em grupo): 404 para ele.
         "GET /api/historico/excel",
+        # M-1109 (18/12/2026): só a prévia da janela "Pagamento da DUIMP" (parceiro sugerido, empresa,
+        # categoria, centro, nº e origem; sem PIX nem conta) — leitura liberada; lançar é o POST (CUIDADOS).
+        "GET /api/importacao/lotes/{lote_id}/di-pagamento",
         "GET /api/ouvidoria/robos/{chave}",
         "GET /api/threema/envios/{chave}",
         "GET /api/threema/envios/{chave}/quem-recebe",

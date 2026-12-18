@@ -1689,7 +1689,7 @@ async def exportar_lote_excel(
 # ── Simulação + DI (migration 0214) ────────────────────────────────────
 
 _DI_PDF_MAX_BYTES = 8 * 1024 * 1024  # 8MB
-# M-1109 (18/12/2026): o pagamento da DUIMP não vai mais ao Bling (o contato fixo isatrading e a
+# M-1109 (18/12/2026): o pagamento da DUIMP não vai mais ao Bling (o contato fixo de antes e a
 # categoria "importado" de lá saíram): lança em Contas › Pagar, no nome do parceiro escolhido.
 
 

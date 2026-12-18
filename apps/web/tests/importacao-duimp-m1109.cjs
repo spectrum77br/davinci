@@ -11,7 +11,8 @@
 //     falha não impede de lançar; o "+" só do administrador (o nome em minúsculas, POST
 //     /api/financeiro/parceiros, o novo fica escolhido; a recusa do servidor na janelinha; nome
 //     vazio); Esc fecha primeiro a janelinha do "+", depois a janela; `ja_lancado` = "Já lançado";
-//  3. sem "Bling", "isatrading" nem "Sem integração" no componente.
+//  3. sem "Bling" nem "Sem integração" no componente; sem o "Lançamento parcial" (o servidor lança tudo
+//     ou nada). O parceiro vem da janela, nunca de um nome fixo (os itens 1 e 2).
 const assert = require('node:assert/strict')
 const fs = require('node:fs')
 const path = require('node:path')
@@ -347,8 +348,7 @@ function componenteDe(rel) {
   // ═══════════════════════════════════════════════════════════════ 3. nada de fora
   {
     const fonte = semComentario(ler('../components/ImportacaoLotePagamento.vue'))
-    assert.doesNotMatch(fonte, /Bling|isatrading|Sem integração|bling_sem_integracao/)
-    assert.doesNotMatch(semComentario(ler('../lib/importacaoLote.ts')), /isatrading/)
+    assert.doesNotMatch(fonte, /Bling|Sem integração|bling_sem_integracao|di_pagamento_parcial|Lançamento parcial|onRecarregar/)
   }
 
   if (app) app.unmount()

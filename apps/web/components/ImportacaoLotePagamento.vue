@@ -6,15 +6,16 @@
 // importacao.edit; administrador). Textos sem "Bling" nem "DI" (pedido).
 // O valor é texto (não type=number) para aceitar o formato digitado: "208.500,00"; a linha embaixo
 // confere a conta ("R$ 208.500,00 em 3x de R$ 69.500,00"), contra o erro de casa decimal.
-// `onAtualizado` e `onRecarregar` são funções (não eventos): a resposta que chega depois de a
-// janela fechar ainda chega a quem abriu.
+// `onAtualizado` é função (não evento): a resposta que chega depois de a janela fechar ainda chega a
+// quem abriu.
 // M-1109 (Financeiro passo 3, 18/12/2026): as contas vão para Contas › Pagar no nome do PARCEIRO
-// escolhido aqui (não mais fixo em isatrading). O campo "Parceiro *" no topo é o mesmo seletor do
+// escolhido aqui (não mais o contato fixo de antes). O campo "Parceiro *" no topo é o mesmo seletor do
 // Parceiro do lote (ImportacaoFornecedor: ativos A–Z), com o "+" (só administrador: a rota de incluir
 // parceiro é dele) e vem preenchido com o parceiro da linha DUIMP da Regra de lançamento, se houver
 // (GET …/di-pagamento, que também traz o que se mostra embaixo só para ler: Empresa compradora do lote,
 // Categoria da linha DUIMP, Nº do documento, Centro de custo do lote e Origem). Sem parceiro: "Escolha o
-// parceiro." e nada é enviado. O aviso "Sem integração" saiu (nada vai mais para fora).
+// parceiro." e nada é enviado. O aviso "Sem integração" saiu (nada vai mais para fora). O lançamento é
+// tudo ou nada (uma transação só no servidor): o aviso "Lançamento parcial" e o reler os lotes saíram.
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
 import { Plus, X } from 'lucide-vue-next'
 import { isoToday } from '~/lib/date'
@@ -27,8 +28,6 @@ const props = defineProps<{
   lote: LoteImportacao
   api?: (path: string, opts?: any) => Promise<any>
   onAtualizado?: (lote: LoteImportacao) => void
-  // Lançamento parcial: o servidor gravou o que deu; quem abriu relê os lotes.
-  onRecarregar?: () => void
 }>()
 const emit = defineEmits<{ fechar: [] }>()
 
@@ -193,13 +192,6 @@ async function lancar() {
     } else if (code === 'agente_invalido') {
       // O parceiro saiu do cadastro enquanto a janela estava aberta: escolher outro.
       erroParceiro.value = mensagem(e) || MSG_ESCOLHA_PARCEIRO
-    } else if (code === 'di_pagamento_parcial') {
-      toasts.error(
-        'Lançamento parcial',
-        `Parte das parcelas falhou (${e?.data?.detail?.lancadas ?? 0} lançadas). Confira as contas a pagar antes de tentar de novo.`,
-      )
-      props.onRecarregar?.()
-      emit('fechar')
     } else {
       toasts.error('Falha no lançamento', mensagem(e) || 'Erro ao lançar o pagamento.')
     }

@@ -104,7 +104,6 @@ async function ler(): Promise<boolean> {
     carregando.value = false
   }
 }
-const recarregar = () => { void ler() }
 
 // ── Busca e filtros (não ficam guardados) ───────────────────────────────────────
 // Guardam as DESMARCADAS (tudo marcado = sem filtro; nada = nenhuma linha; centro novo entra marcado).
@@ -735,7 +734,6 @@ defineExpose({ releituraAutomatica, motivoParaPular, passoVigia })
         @fechamento="aoFechamento"
         @excluido="aoExcluido"
         @erro="aoErro"
-        @recarregar="recarregar"
         @fechar="fecharPainel"
       />
     </div>
@@ -755,7 +753,6 @@ defineExpose({ releituraAutomatica, motivoParaPular, passoVigia })
       :lote="loteDoPagamento"
       :api="chamar"
       @atualizado="atualizar"
-      @recarregar="recarregar"
       @fechar="pagamentoId = null"
     />
   </div>

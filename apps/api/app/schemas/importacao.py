@@ -336,9 +336,11 @@ class DiPagamentoIn(BaseModel):
     última), vencimentos espaçados por período a partir do 1º vencimento.
     `parceiro_id` (obrigatório): o parceiro escolhido na janela (Cadastros ›
     Financeiro › Parceiro), em nome de quem saem as contas.
+    `valor_total` em reais, até 2 casas (3 casas = 422): o que fica gravado no
+    lote (`di_pagamento.valor_total`) é o mesmo total das contas.
     """
     parceiro_id: UUID
-    valor_total: Decimal = Field(gt=0)
+    valor_total: Decimal = Field(gt=0, decimal_places=2)
     parcelas: int = Field(ge=1, le=60)
     periodo: Literal["mensal", "semanal"] = "mensal"
     primeiro_vencimento: date

@@ -313,7 +313,7 @@ const tick = async () => { for (let i = 0; i < 6; i++) { await Promise.resolve()
     for (const n of [...document.body.childNodes]) n.remove()
     servidor.lotes = Object.fromEntries(lotes.map((l) => [l.id, copia(l)]))
     const estado = Vue.reactive({ lotes, aberto, produtos, pecas, vigiando: false })
-    const registro = { atualizados: [], fechamentos: [], excluidos: [], erros: [], recarregar: 0, fechar: 0 }
+    const registro = { atualizados: [], fechamentos: [], excluidos: [], erros: [], fechar: 0 }
     const painelRef = Vue.ref(null)
     const lote = Vue.computed(() => estado.lotes.find((l) => l.id === estado.aberto) || null)
     const troca = (l) => {
@@ -333,7 +333,6 @@ const tick = async () => { for (let i = 0; i < 6; i++) { await Promise.resolve()
           onFechamento: (l) => { registro.fechamentos.push(l) },
           onExcluido: (l) => { registro.excluidos.push(l.id); estado.aberto = null; estado.lotes = estado.lotes.filter((x) => x.id !== l.id) },
           onErro: (m) => { registro.erros.push(m) },
-          onRecarregar: () => { registro.recarregar++ },
           onFechar: () => { registro.fechar++; estado.aberto = null },
         }) : null)
       },
@@ -966,9 +965,8 @@ const tick = async () => { for (let i = 0; i < 6; i++) { await Promise.resolve()
     assert.equal(janela(), null, 'fecha')
     assert.equal(texto(linha('pagamento').querySelector('.painel-valor')), 'lançado')
     assert.equal(registro.atualizados.at(-1).di_pagamento.status, 'ok')
-    // Erros do lançamento: sem "Bling" nem "DI" nos avisos; parcial relê os lotes.
+    // Erros do lançamento: sem "Bling" nem "DI" nos avisos. M-1109: tudo ou nada, sem o "Lançamento parcial".
     for (const [codigo, aviso] of [
-      ['di_pagamento_parcial', ['error', 'Lançamento parcial', 'Parte das parcelas falhou (0 lançadas). Confira as contas a pagar antes de tentar de novo.']],
       ['di_sem_numero', ['warning', 'Falta o nº da DUIMP', 'Preencha o nº da DUIMP no lote antes de lançar.']],
       ['di_pagamento_ja_lancado', ['warning', 'Já lançado', 'O pagamento desta DUIMP já foi lançado.']],
       ['ja_lancado', ['warning', 'Já lançado', 'O pagamento desta DUIMP já foi lançado.']],
@@ -982,11 +980,9 @@ const tick = async () => { for (let i = 0; i < 6; i++) { await Promise.resolve()
       digitar(janela().querySelector('[data-campo="valor_total"]'), '10,00')
       servidor.falhar['POST /api/importacao/lotes/ag299/di-pagamento'] = codigo
       avisos = []
-      const antes = registro.recarregar
       clicar(acao('lancar', janela()))
       await tick()
       assert.deepEqual(avisos, [aviso], codigo)
-      assert.equal(registro.recarregar - antes, codigo === 'di_pagamento_parcial' ? 1 : 0, `${codigo}: relê os lotes`)
       if (janela()) clicar(acao('lancar', janela()).previousElementSibling)
       await tick()
       delete servidor.falhar['POST /api/importacao/lotes/ag299/di-pagamento']
@@ -1239,7 +1235,6 @@ const tick = async () => { for (let i = 0; i < 6; i++) { await Promise.resolve()
       'on:fechamento': 'aoMudarFechamento',
       'on:excluido': 'aoExcluirLote',
       'on:erro': 'aoErroLote',
-      'on:recarregar': 'loadLotesOnly',
       'on:fechar': 'fecharPainelLote',
     })
     // A grade e o painel lado a lado; o que saiu da página (janela do pagamento, anexar/baixar).
@@ -1336,7 +1331,7 @@ const tick = async () => { for (let i = 0; i < 6; i++) { await Promise.resolve()
       // M-803 (11/12/2026): o Gerente da Compras (a 1ª aba de cima); aqui só o dublê.
       app.component('GerenteArea', { render: () => null })
       app.component('ImportacaoLotePainel', {
-        props: ['lote', 'produtos', 'pecas', 'vigiando', 'api', 'onAtualizado', 'onFechamento', 'onExcluido', 'onErro', 'onRecarregar'],
+        props: ['lote', 'produtos', 'pecas', 'vigiando', 'api', 'onAtualizado', 'onFechamento', 'onExcluido', 'onErro'],
         emits: ['fechar'],
         setup(p) { recebido.push(p); return () => Vue.h('aside', { 'data-painel-lote': p.lote.id }) },
       })

@@ -238,8 +238,8 @@ export function perguntaApagarPdf(lote: Pick<LoteImportacao, 'nome'>, tipo: Tipo
   return `Apagar o PDF da ${NOME_PDF[tipo]} do lote ${nomeDoLote(lote)}?`
 }
 
-/** Inserida a DUIMP, a oferta do pagamento (a de antes, sem "Bling" nem "DI"). M-1109: sem o nome fixo
- *  (isatrading): o parceiro se escolhe na janela. */
+/** Inserida a DUIMP, a oferta do pagamento (a de antes, sem "Bling" nem "DI"). M-1109: sem o contato
+ *  fixo de antes: o parceiro se escolhe na janela. */
 export function perguntaPagamento(lote: Pick<LoteImportacao, 'nome'>): string {
   return `Inserir o pagamento da DUIMP para o lote ${nomeDoLote(lote)}?`
 }

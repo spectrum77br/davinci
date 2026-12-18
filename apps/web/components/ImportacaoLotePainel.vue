@@ -25,7 +25,7 @@
 //
 // Pelo departamento DO LOTE (lote.categoria), não o aberto na tela: a aba Lote (outro pedido) usa o
 // mesmo painel. As respostas vão para quem abriu por funções (`onAtualizado`, `onFechamento`,
-// `onExcluido`, `onErro`, `onRecarregar`), não eventos: a gravação que termina depois de o painel
+// `onExcluido`, `onErro`), não eventos: a gravação que termina depois de o painel
 // fechar (fechar grava o pendente) ainda chega à lista. Textos sem "Bling" nem "DI".
 //
 // M-754 (Prévia 143, 11/12/2026): linha "Fornecedor" logo acima da DUIMP — a lista de Cadastros ›
@@ -67,7 +67,6 @@ const props = defineProps<{
   onFechamento?: (lote: LoteImportacao) => void
   onExcluido?: (lote: LoteImportacao) => void
   onErro?: (mensagem: string) => void
-  onRecarregar?: () => void
 }>()
 const emit = defineEmits<{ fechar: [] }>()
 
@@ -421,9 +420,8 @@ function aoPdf(tipo: TipoPdf, novo: LoteImportacao, info: { inserido: boolean })
 }
 const aoPdfDuimp = (novo: LoteImportacao, info: { inserido: boolean }) => aoPdf('duimp', novo, info)
 const aoPdfSimulacao = (novo: LoteImportacao, info: { inserido: boolean }) => aoPdf('simulacao', novo, info)
-// A janela do pagamento: o lote lançado vai para a lista; o parcial relê os lotes.
+// A janela do pagamento: o lote lançado vai para a lista (M-1109: tudo ou nada, sem o "parcial").
 const aoPagamento = (novo: LoteImportacao) => props.onAtualizado?.(novo)
-const aoRecarregar = () => props.onRecarregar?.()
 // Inserida a DUIMP, a oferta do pagamento (como antes): já lançado, nada; sem o número, o aviso;
 // senão, a pergunta e a janela do pagamento — as duas com o lote do envio (`novo`), mesmo que o
 // painel já esteja em outro.
@@ -832,7 +830,6 @@ defineExpose({ gravarPendente })
       :lote="lotePagamento"
       :api="api"
       @atualizado="aoPagamento"
-      @recarregar="aoRecarregar"
       @fechar="pagamentoDe = null"
     />
   </aside>
