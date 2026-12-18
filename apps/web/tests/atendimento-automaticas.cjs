@@ -131,6 +131,9 @@ const constPy = (fonte, prefixo) => Object.fromEntries([...fonte.matchAll(new Re
     'POST /automacoes/{automacao}/simular-nas-lojas-do-duoke',
     'POST /automacoes/previa',
     'GET /automacoes/registro/{registro_id}/previa',
+    // M-1059 (17/12/2026): as leituras da aba Atendimento › Mensagens (só administrador).
+    'GET /mensagens',
+    'GET /mensagens/{mensagem}/historico',
   ], 'as rotas da aba')
   assert.match(corpoDef(rota, 'previa_do_registro'), /user: Annotated\[User, Depends\(_view\)\]/, 'a prévia da linha: só leitura, a trava da aba')
   assert.match(corpoDef(rota, 'previa_do_registro'), /if x is None or not _no_escopo\(scope, x\.integration_id\):/, 'fora da equipe: 404')
