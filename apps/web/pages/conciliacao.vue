@@ -317,6 +317,11 @@ type DialogoRateio = {
 }
 const rateioDialogo = ref<DialogoRateio>({ aberto: false, loja: '', integrationId: null, linhas: [], de: null, ate: null, inicio: null, criterio: 'proporcional', descricao: null, pedidosDeAntes: null })
 
+// 17/12 (M-1083): os pedidos que deixaram de ser venda, pelo nº na plataforma quando vier
+// (o Refazer segue comparando o pedidos_cancelados, o nº de hoje)
+function cancelados(r: RateioRecebido): string[] {
+  return r.pedidos_cancelados_plataforma?.length ? r.pedidos_cancelados_plataforma : (r.pedidos_cancelados || [])
+}
 function avisoDoRateio(r: RateioRecebido) {
   return temPedidoCancelado(r) || !!r.este_cancelado || SITUACOES_AVISO_RATEIO.includes(raiox.value?.pedido.situacao || '')
 }
@@ -1346,7 +1351,7 @@ await carregar()
                   <template v-if="r.valor_total != null">{{ fmtMoney(r.valor_total) }}<template v-if="r.n_pedidos"> entre {{ r.n_pedidos }} pedido{{ r.n_pedidos === 1 ? '' : 's' }}</template> · </template><template v-if="r.criterio">{{ rotuloCriterio(r.criterio).toLowerCase() }} · </template>rateado por {{ r.criado_por || '—' }} em {{ fmtDiaHora(r.criado_em) }}<template v-if="r.origens?.length"> · {{ resumoOrigens(r.origens) }}</template>
                 </div>
                 <div v-if="avisoDoRateio(r)" class="rounded border border-amber-300 bg-amber-50 px-2 py-1 text-amber-900 dark:border-amber-800 dark:bg-amber-950/30 dark:text-amber-200" data-aviso-rateio-cancelado>
-                  <template v-if="r.este_cancelado">Este pedido</template><template v-else-if="r.pedidos_cancelados?.length">{{ r.pedidos_cancelados.length === 1 ? 'O pedido' : 'Os pedidos' }} {{ r.pedidos_cancelados.join(', ') }}</template><template v-else>Um pedido deste rateio</template> deixou de ser venda depois do rateio (cancelado, devolvido, estornado ou saiu da conta): a parte continua nele. Para dividir de novo entre os pedidos que valem, use <b>Refazer</b>.
+                  <template v-if="r.este_cancelado">Este pedido</template><template v-else-if="cancelados(r).length">{{ cancelados(r).length === 1 ? 'O pedido' : 'Os pedidos' }} {{ cancelados(r).join(', ') }}</template><template v-else>Um pedido deste rateio</template> deixou de ser venda depois do rateio (cancelado, devolvido, estornado ou saiu da conta): a parte continua nele. Para dividir de novo entre os pedidos que valem, use <b>Refazer</b>.
                 </div>
                 <div v-if="canEdit && desfazerRateio?.id !== r.rateio_id" class="flex flex-wrap gap-1.5 pt-0.5">
                   <button type="button" class="rounded border bg-card px-2 py-0.5 font-semibold hover:bg-muted" :disabled="salvando" data-desfazer-rateio @click="pedirDesfazerRateio(r, false)">Desfazer</button>

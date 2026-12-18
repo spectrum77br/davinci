@@ -285,8 +285,10 @@ export type RateioRecebido = {
   origens?: OrigemRateio[]
   avisos?: { tem_pedido_cancelado?: boolean; orfao?: boolean } | null
   tem_pedido_cancelado?: boolean
-  // os nº dos pedidos do rateio que deixaram de ser venda depois
+  // os nº dos pedidos do rateio que deixaram de ser venda depois (a chave do Refazer)
   pedidos_cancelados?: string[]
+  // 17/12 (M-1083): os mesmos pelo nº na plataforma, na mesma ordem (o que a tela mostra)
+  pedidos_cancelados_plataforma?: string[]
   // ESTE pedido deixou de ser venda depois do rateio
   este_cancelado?: boolean
   orfao?: boolean
@@ -378,7 +380,8 @@ function detalheEmTexto(x: unknown): string {
   if (typeof x === 'string' || typeof x === 'number') return String(x)
   if (!x || typeof x !== 'object') return ''
   const o = x as Record<string, unknown>
-  const quem = [o.pedido_bling, o.numero, o.descricao, o.tipo_label, o.data ? fmtDia(String(o.data)) : null].filter((v) => v !== null && v !== undefined && v !== '').join(' ')
+  // 17/12 (M-1083): o pedido pelo nº na plataforma (sem ele, o nº de hoje)
+  const quem = [o.numeroloja || o.pedido_bling, o.numero, o.descricao, o.tipo_label, o.data ? fmtDia(String(o.data)) : null].filter((v) => v !== null && v !== undefined && v !== '').join(' ')
   const porque = o.motivo ?? o.message ?? o.mensagem ?? o.msg
   return [quem, porque].filter(Boolean).join(': ')
 }
@@ -407,8 +410,12 @@ export function erroDoRateio(e: any, reserva = 'Não consegui fazer o rateio ago
   const detalhes: string[] = []
   // "detalhes" ([{pedido_bling, motivo}]) diz mais que "pedidos" (só os nºs): vale ele
   const comDetalhes = Array.isArray(obj?.detalhes)
+  // 17/12 (M-1083): "pedidos_plataforma"/"faltando_plataforma" (o nº na plataforma), quando
+  // vierem, no lugar de "pedidos"/"faltando"
+  const naPlataforma: Record<string, string> = { pedidos: 'pedidos_plataforma', faltando: 'faltando_plataforma' }
   for (const k of ['linhas', comDetalhes ? 'detalhes' : 'pedidos', 'faltando', 'sobrando', 'motivos', 'itens']) {
-    const lista = obj?.[k]
+    const alt = naPlataforma[k]
+    const lista = alt && Array.isArray(obj?.[alt]) ? obj?.[alt] : obj?.[k]
     if (Array.isArray(lista)) detalhes.push(...lista.map((x) => (k === 'linhas' && nomeDaLinha ? linhaEmTexto(x, nomeDaLinha) : detalheEmTexto(x))).filter(Boolean))
   }
   const texto = (code && FRASE_DA_TELA.has(code) ? ERROS_RATEIO[code] : null) || doServidor?.trim() || (code && ERROS_RATEIO[code]) || reserva
