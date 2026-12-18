@@ -360,6 +360,12 @@ async function run() {
   // cabeçalho (título + botões) e ficam entre ele e a barra de filtros.
   const header = html.match(/<div class="stock-header[\s\S]*?Transferir estoque\s*<\/button><\/div>/)
   assert.ok(header, 'header keeps title and action buttons together')
+  // M-1057 (17/12/2026): sai o botão "Atualizar Bling" (e os avisos dele); o "Recarregar" fica.
+  assert.doesNotMatch(header[0], /Atualizar Bling|Atualizando…|Iniciando atualização/)
+  assert.match(text(header[0]), /Recarregar/)
+  assert.equal(admin.state.atualizarBling, undefined)
+  assert.equal(admin.state.blingJobToast, undefined)
+  assert.equal(admin.state.blingJobRunning, undefined)
   assert.doesNotMatch(header[0], /stock-tabs|Upload NF/, 'tabs are no longer inside the header row')
   const posTabs = html.indexOf('class="stock-tabs')
   assert.ok(posTabs > header.index + header[0].length, 'tabs come right after the header')

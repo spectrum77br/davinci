@@ -16,7 +16,7 @@
 import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import {
   Boxes, Truck, ClipboardList, Loader2, RefreshCw,
-  AlertTriangle, Download, Printer, FileText,
+  AlertTriangle, Printer, FileText,
   ArrowUp, ArrowDown, Megaphone, Check, LifeBuoy, Send, Video, Package,
   ChevronDown, ArrowLeftRight,
 } from 'lucide-vue-next'
@@ -221,10 +221,8 @@ const informarEstoqueOpen = ref(false)
 // Transferir estoque (05/11/2026, só admin): troca a loja "Centro de Distribuição" do Bling.
 const transferirOpen = ref(false)
 
-// "Atualizar Bling" (job refresh-bling-stock) libera pra quem pode editar o
-// Controle de Estoque — mesma permissão do botão "Recarregar" (sync-stocks).
-// Antes era admin-only; operadores de conferência precisam puxar o Bling.
-// Backend valida o mesmo controle_estoque:edit, então segurança não muda.
+// Quem pode editar o Controle de Estoque (controle_estoque:edit): Conferir, Obs e
+// Conferir todos. O servidor valida a mesma permissão, então segurança não muda.
 const podeEditarEstoque = computed(
   () => isAdmin.value || auth.user?.permissions?.controle_estoque?.edit === true,
 )
@@ -336,76 +334,6 @@ async function syncFromBling() {
     setTimeout(() => { syncToast.value = null }, 4000)
   }
 }
-
-// ── Atualizar Bling (job assíncrono /api/jobs/refresh-bling-stock) ─────
-// Pagina o /produtos do Bling, regrava estoque e — no fim — marca como
-// excluído (situacao='E') os produtos que sumiram da listagem do Bling
-// (foram apagados lá). Diferente do "Recarregar" (sync-stocks), que só
-// atualiza o saldo dos produtos já cadastrados e NÃO remove os excluídos.
-// Roda no worker e leva alguns minutos; acompanhamos por polling do job.
-const blingJobRunning = ref(false)
-const blingJobToast = ref<string | null>(null)
-let blingPollHandle: number | null = null
-
-function stopBlingPoll() {
-  if (blingPollHandle) { clearInterval(blingPollHandle); blingPollHandle = null }
-}
-
-async function atualizarBling() {
-  if (blingJobRunning.value) return
-  blingJobRunning.value = true
-  blingJobToast.value = 'Iniciando atualização do Bling…'
-  try {
-    const r = await api<{ job_id: string }>('/api/jobs/refresh-bling-stock', {
-      method: 'POST',
-    })
-    pollBlingJob(r.job_id)
-  } catch (e: any) {
-    blingJobRunning.value = false
-    blingJobToast.value = `Falha: ${e?.data?.detail?.code || e?.message || 'erro'}`
-    setTimeout(() => { blingJobToast.value = null }, 6000)
-  }
-}
-
-function pollBlingJob(jobId: string) {
-  stopBlingPoll()
-  const tick = async () => {
-    try {
-      const j = await api<{
-        status: string; processed?: number; result?: Record<string, any>
-      }>(`/api/jobs/${jobId}`)
-      if (j.status === 'running' || j.status === 'pending') {
-        blingJobToast.value = `Atualizando do Bling… ${j.processed ?? 0} produtos`
-        return
-      }
-      stopBlingPoll()
-      blingJobRunning.value = false
-      if (j.status === 'succeeded') {
-        const excl = Number(j.result?.reconciled_excluido ?? 0)
-        blingJobToast.value = excl > 0
-          ? `Pronto — estoque atualizado e ${excl} produto(s) excluído(s) no Bling removido(s).`
-          : 'Pronto — estoque atualizado (nenhum excluído encontrado).'
-        // O sweep do /produtos refresca só o saldo VIRTUAL (stock). O
-        // reserved_stock fica com o último valor do webhook e pode estar
-        // preso (reserva de um pedido que já saiu no Bling), errando a
-        // coluna Reserva da grade. Encadeia o reconcile de reserva
-        // (/sync-stocks: puxa saldoFisico/Virtual do Bling e recalcula
-        // reserved_stock = físico - virtual); ele recarrega a
-        // grade já corrigida ao terminar.
-        void syncFromBling()
-      } else {
-        blingJobToast.value = 'Falha ao atualizar o estoque do Bling.'
-      }
-      setTimeout(() => { blingJobToast.value = null }, 10000)
-    } catch {
-      // erro transitório no polling — tenta de novo no próximo tick
-    }
-  }
-  void tick()
-  blingPollHandle = window.setInterval(tick, 2000)
-}
-
-onBeforeUnmount(stopBlingPoll)
 
 const statusFilter = ref<'all' | 'enviado' | 'nao_enviado' | 'previsao'>('all')
 // Filtro por estado da etiqueta (aba Pedidos) — 100% client-side: as
@@ -2118,21 +2046,6 @@ async function conferirTodos() {
         v-if="syncToast"
         class="text-xs text-muted-foreground bg-muted/40 border rounded px-2 py-1"
       >{{ syncToast }}</span>
-      <button
-        v-if="podeEditarEstoque"
-        class="inline-flex items-center gap-1.5 rounded-md border px-3 py-1.5 text-sm hover:bg-muted disabled:opacity-50"
-        :disabled="blingJobRunning"
-        :title="'Puxa os produtos do Bling, atualiza o estoque e remove os que foram excluídos no Bling'"
-        @click="atualizarBling"
-      >
-        <Loader2 v-if="blingJobRunning" class="size-3.5 animate-spin" />
-        <Download v-else class="size-3.5" />
-        {{ blingJobRunning ? 'Atualizando…' : 'Atualizar Bling' }}
-      </button>
-      <span
-        v-if="blingJobToast"
-        class="text-xs text-muted-foreground bg-muted/40 border rounded px-2 py-1"
-      >{{ blingJobToast }}</span>
       <button
         v-if="isAdmin"
         class="inline-flex items-center gap-1.5 rounded-md border px-3 py-1.5 text-sm hover:bg-muted"
