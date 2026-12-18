@@ -2521,7 +2521,7 @@ test('08/12: the button of Imprimir etiqueta, in the theme colour, opens the lab
  // Estoque compartilhado: a janela antes; Cancelar não abre nada; "Imprimir mesmo assim" abre a etiqueta.
  assert.equal(clicar(KIT),true,'o link espera a confirmação');
  assert.equal(e.dialogo().querySelector('h2').textContent,'Atenção: estoque compartilhado');
- assert.deepEqual([...e.dialogo().querySelectorAll('.fx-confirma p')].map(p=>p.textContent),['O pedido 310854 sai de mais de um armazém.','Parte dos itens da declaração está em outro armazém.','Fale com o responsável do outro estoque antes de despachar, para o pedido sair completo.']);
+ assert.deepEqual([...e.dialogo().querySelectorAll('.fx-confirma p')].map(p=>p.textContent),['O pedido ML 2000016301250687 sai de mais de um armazém.','Parte dos itens da declaração está em outro armazém.','Fale com o responsável do outro estoque antes de despachar, para o pedido sair completo.']);
  assert.equal(e.dialogo().querySelector('[data-fx-sim]').textContent,'Imprimir mesmo assim');
  await e.confirmar(false);assert.deepEqual(abertas,[]);
  clicar(KIT);await e.confirmar(true);
@@ -2529,7 +2529,7 @@ test('08/12: the button of Imprimir etiqueta, in the theme colour, opens the lab
  assert.deepEqual(e.f.calls.filter(c=>c.path.startsWith('/api/erp-local/store-sales/labels')),[],'nada é pedido à conta');
 });
 test('08/12: "Imprimir selecionadas" joins in one PDF the ready labels of the marked orders, in list order, by the Controle de Estoque route; warns before printing again and for shared stock; says what stayed out; "Etiquetas + relatório" asks for the report; refusals say why',async()=>{
- const e=etqJanela(await setup({expedicao:{'311214':etq(),'310854':etq({impressa_em:'2026-11-30T10:41:00+00:00',compartilhado:true})},guardado:{'erp.pedidos2.colunas':'{"imprimir":false,"devolucao":false}'}})),d=e.d,ML='2000019863142634',KIT='2000016301250687',SHOPEE='261130KQCTTCRB';
+ const e=etqJanela(await setup({expedicao:{'311214':etq(),'310854':etq({impressa_em:'2026-11-30T10:41:00+00:00',compartilhado:true})},guardado:{'erp.pedidos2.colunas':'{"imprimir":false,"devolucao":false}'},cauda:";window.__foraDaPagina=n=>{storeSales.items=storeSales.items.filter(v=>v.bling_number!==n);};"})),d=e.d,ML='2000019863142634',KIT='2000016301250687',SHOPEE='261130KQCTTCRB';
  const marcar=(...ns)=>{for(const n of ns)e.change(e.row(n).querySelector('[data-pv-pick]'),true);},botao=q=>d.querySelector(`[data-pv-etiquetas="${q}"]`);
  assert.equal(d.querySelector('[data-pv-etiquetas]'),null,'sem marcados, sem os botões');
  // Marcados fora da ordem da lista, um sem etiqueta e um sem número no sistema.
@@ -2539,13 +2539,13 @@ test('08/12: "Imprimir selecionadas" joins in one PDF the ready labels of the ma
  // Cancelar no aviso de reimpressão: nada sai e os marcados ficam.
  botao('etiquetas').click();await settle();
  assert.deepEqual(e.calls(EXP_ROTA).at(-1).body,{numeros:['311214','310854','311299']},'o que o sistema tem dos marcados, na ordem da lista');
- assert.deepEqual([...e.dialogo().querySelectorAll('.fx-confirma p')].map(p=>p.textContent),['1 etiqueta já foi impressa (310854).']);
+ assert.deepEqual([...e.dialogo().querySelectorAll('.fx-confirma p')].map(p=>p.textContent),['1 etiqueta já foi impressa (ML 2000016301250687).']);
  assert.equal(botao('etiquetas').textContent,'Gerando…');assert.ok(botao('etiquetas').disabled&&botao('relatorio').disabled);
  await e.confirmar(false);
  assert.deepEqual(e.calls(ETQ_ROTA),[]);assert.equal(botao('etiquetas').textContent,'Imprimir selecionadas (4)');assert.equal(botao('etiquetas').disabled,false);
  // Confirmando os dois avisos: as prontas, na ordem da lista; o PDF baixa, os marcados somem, a tela diz o que ficou de fora.
  botao('etiquetas').click();await settle();await e.confirmar(true);
- assert.deepEqual([...e.dialogo().querySelectorAll('.fx-confirma p')].map(p=>p.textContent)[0],'O pedido 310854 sai de mais de um armazém.');
+ assert.deepEqual([...e.dialogo().querySelectorAll('.fx-confirma p')].map(p=>p.textContent)[0],'O pedido ML 2000016301250687 sai de mais de um armazém.');
  await e.confirmar(true);await settle();
  assert.deepEqual(e.calls(ETQ_ROTA).map(c=>[c.method,c.body,c.credentials]),[['POST',{pedidos:['311214','310854'],incluir_relatorio:false,guardar:true},'same-origin']]);
  assert.deepEqual(e.downloads,['etiquetas_lote_2.pdf']);
@@ -2565,12 +2565,16 @@ test('08/12: "Imprimir selecionadas" joins in one PDF the ready labels of the ma
  e.f.etiquetasResp=[404,{detail:'nf_etiqueta_nao_encontrada'}];botao('etiquetas').click();await settle();await settle();
  assert.match(e.notice(),/^Nenhum dos pedidos marcados tem etiqueta pronta ainda\./);
  e.f.etiquetasResp=[403,{detail:{code:'pedido_de_outra_equipe',pedidos:['311214']}}];botao('etiquetas').click();await settle();await settle();
- assert.equal(e.notice(),'Pedido de conta de outra equipe entre os marcados: 311214. Nada foi impresso.');
+ assert.equal(e.notice(),'Pedido de conta de outra equipe entre os marcados: ML 2000019863142634. Nada foi impresso.');
  e.f.etiquetasResp=[422,{detail:'nf_etiqueta_lote_invalido'}];botao('etiquetas').click();await settle();await settle();
  assert.equal(e.notice(),'Não foi possível gerar o PDF das etiquetas.');
  // Sem o endereço do DaVinci na resposta: não baixa nada e os marcados ficam.
  for(const baixar of [undefined,'https://outro.exemplo/x.pdf','blob:x']){e.f.etiquetasResp=[200,{baixar,total:1}];botao('etiquetas').click();await settle();await settle();assert.equal(e.notice(),'Não foi possível gerar o PDF das etiquetas.');}
  assert.equal(d.querySelectorAll('[data-pv-pick]:checked').length,1);assert.equal(e.downloads.length,2);
+ // M-1046: o marcado de outra página (fora da lista à vista) sai pelo pvPicks; um nº desconhecido sai como veio.
+ e.w.__foraDaPagina('311214');
+ e.f.etiquetasResp=[403,{detail:{code:'pedido_de_outra_equipe',pedidos:['311214','999999']}}];botao('etiquetas').click();await settle();await settle();
+ assert.equal(e.notice(),'Pedido de conta de outra equipe entre os marcados: ML 2000019863142634, 999999. Nada foi impresso.');
 });
 
 // 11/12/2026 (Eduardo: "quando o pedido estiver em aguardando cancelamento, não pode aparecer para imprimir etiqueta"):
@@ -2595,15 +2599,15 @@ test('11/12: an order in Aguardando cancelamento or Cancelado shows the short na
  marcar(SHOPEE,ML,KIT);botao('etiquetas').click();await settle();await settle();
  assert.deepEqual(e.calls(ETQ_ROTA).map(c=>c.body),[{pedidos:['310854'],incluir_relatorio:false,guardar:true}]);
  assert.deepEqual(e.downloads,['etiquetas_lote_1.pdf']);
- assert.equal(e.notice(),'1 etiqueta no PDF baixado. Ficaram de fora 311214 (Aguardando cancelamento) e 311299 (Cancelado), que não imprimem etiqueta.');
+ assert.equal(e.notice(),'1 etiqueta no PDF baixado. Ficaram de fora ML 2000019863142634 (Aguardando cancelamento) e Shopee 261130KQCTTCRB (Cancelado), que não imprimem etiqueta.');
  // Só desses marcados: nada sai, os marcados ficam e a tela avisa.
  marcar(ML);botao('etiquetas').click();await settle();await settle();
  assert.equal(e.calls(ETQ_ROTA).length,1);assert.deepEqual(e.downloads,['etiquetas_lote_1.pdf']);
- assert.equal(e.notice(),'Nada foi impresso: 311214 (Aguardando cancelamento) não imprime etiqueta.');
+ assert.equal(e.notice(),'Nada foi impresso: ML 2000019863142634 (Aguardando cancelamento) não imprime etiqueta.');
  assert.equal(d.querySelectorAll('[data-pv-pick]:checked').length,1);
  marcar(SHOPEE);botao('relatorio').click();await settle();await settle();
  assert.equal(e.calls(ETQ_ROTA).length,1);
- assert.equal(e.notice(),'Nada foi impresso: 311214 (Aguardando cancelamento) e 311299 (Cancelado) não imprimem etiqueta.');
+ assert.equal(e.notice(),'Nada foi impresso: ML 2000019863142634 (Aguardando cancelamento) e Shopee 261130KQCTTCRB (Cancelado) não imprimem etiqueta.');
  d.querySelector('[data-pv-picks-clear]').click();
  // O 310854 mudou para Aguardando cancelamento depois da leitura: a rota recusa o lote inteiro (409) e a frase é a dela;
  // nada baixa, os marcados ficam e a lista é lida de novo (o botão dá lugar à situação).
@@ -2613,11 +2617,17 @@ test('11/12: an order in Aguardando cancelamento or Cancelado shows the short na
  e.f.hold(ETQ_ROTA);botao('etiquetas').click();await settle();await settle();
  assert.equal(e.calls(EXP_ROTA).length,lidas+1,'leu os marcados: o 310854 ainda imprimia');assert.equal(e.calls(ETQ_ROTA).length,2);
  e.f.expedicao['310854'].nao_imprime=AG_CANC;e.f.release(ETQ_ROTA);await settle();await settle();
- assert.equal(e.notice(),frase);assert.deepEqual(e.downloads,['etiquetas_lote_1.pdf']);
+ // M-1046: com as situações ({pedido, nome}) a tela monta a frase com o nome da plataforma + o nº.
+ assert.equal(e.notice(),'Nada foi impresso. Pedido cancelado ou aguardando cancelamento não imprime etiqueta: ML 2000016301250687 (Aguardando cancelamento). Tire da seleção e imprima de novo.');assert.deepEqual(e.downloads,['etiquetas_lote_1.pdf']);
  assert.equal(d.querySelectorAll('[data-pv-pick]:checked').length,1);
  await wait(20);await settle();
  assert.equal(e.calls(EXP_ROTA).length,lidas+2,'a lista é lida de novo');
  assert.equal(e.cell(KIT,'Imprimir').textContent,'Aguardando cancelamento');assert.equal(e.cell(KIT,'Imprimir').querySelector('a'),null);
+ // M-1046: um 409 sem as situações mostra a frase do servidor como veio.
+ e.f.expedicao['310854'].nao_imprime=undefined;await wait(20);await settle();
+ e.f.etiquetasResp=[409,{detail:{code:'pedidos_nao_imprimem',message:frase,pedidos:['310854']}}];
+ botao('etiquetas').click();await settle();await settle();
+ assert.equal(e.notice(),frase);
 });
 
 // 08/12/2026 (Marco, ao lado da lista do Controle de Estoque, que começa no pedido mais antigo: "qual a ordem

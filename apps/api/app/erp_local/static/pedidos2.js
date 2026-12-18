@@ -1924,8 +1924,16 @@ const PV_IMPRIMIR_CANCELAMENTO='Pedido cancelado ou aguardando cancelamento: a e
 const PV_SEM_IMPRESSAO={83955:'Aguardando cancelamento',12:'Cancelado'};
 const pvSemImpressao=(x,s)=>String(x?.nao_imprime?.nome||(s?PV_SEM_IMPRESSAO[String(s.bling_situation)]:'')||'');
 const pvVendaDoNumero=n=>(storeSales?.items||[]).find(v=>String(v.bling_number||'')===n)||null;
-// "313138 (Aguardando cancelamento) e 313140 (Cancelado)".
-const pvListaSemImpressao=(ns,lido)=>{const l=ns.map(n=>`${n} (${pvSemImpressao(lido[n],pvVendaDoNumero(n))})`);return l.length<2?l.join(''):`${l.slice(0,-1).join(', ')} e ${l.at(-1)}`;};
+// M-1046 (17/12/2026, Prévia 185): o pedido nos avisos de imprimir é o nome da plataforma + o nº NA PLATAFORMA
+// ("Shopee 2612162AWPSD54"). O nº para a pessoa: a venda à vista; senão o marcado de outra página (pvPicks).
+// As chaves (o POST {pedidos}, lido[n], data-pv-imprimir, pvEtiquetaUrl, pvPicks, pvPickPedido) seguem com o nº de hoje.
+function pvPedidoRotulo(numero){
+ const b=String(numero||''),s=pvVendaDoNumero(b);if(s)return pvPedidoTexto(s)||b;
+ for(const [k,x] of pvPickPedido)if(x===b){const v=pvPicks.get(k),n=String(v?.number||'').trim();if(!n||n===b)return b;const nome=nomePlataforma(v.channel)||'';return nome?`${nome} ${n}`:n;}
+ return b;
+}
+// "Shopee 2612162AWPSD54 (Aguardando cancelamento) e ML 2000016301250687 (Cancelado)".
+const pvListaSemImpressao=(ns,lido)=>{const l=ns.map(n=>`${pvPedidoRotulo(n)} (${pvSemImpressao(lido[n],pvVendaDoNumero(n))})`);return l.length<2?l.join(''):`${l.slice(0,-1).join(', ')} e ${l.at(-1)}`;};
 const PV_IMPRIMIR_CAIXA='Saem 3 páginas: etiqueta, NF de 1% (vai com a etiqueta) e NF de 100% — a última vai DENTRO DA CAIXA';
 // Os desenhos do botão (os mesmos de lá: a impressora e, com a nota da caixa, a caixinha).
 const pvIcone12=(paths,extra='')=>`<svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"${extra}>${paths}</svg>`;
@@ -1937,7 +1945,9 @@ const PV_ETQ_NENHUMA='Nenhum dos pedidos marcados tem etiqueta pronta ainda. A e
 const PV_ETQ_MAX=200;
 const pvEtiquetaUrl=numero=>`/api/estoque/pedidos/${encodeURIComponent(numero)}/etiqueta`;
 // Pedido que sai de mais de um armazém: a mesma confirmação de lá antes de imprimir.
+// M-1046: quem chama passa o nº de hoje; a frase leva o nome da plataforma + o nº (pvPedidoRotulo).
 function pvCompartilhado(pedidos){
+ pedidos=pedidos.map(pvPedidoRotulo);
  const frase=pedidos.length===1?`O pedido ${pedidos[0]} sai de mais de um armazém.`:`Os pedidos ${pedidos.join(', ')} saem de mais de um armazém.`;
  return fxConfirmar('Atenção: estoque compartilhado',[frase,'Parte dos itens da declaração está em outro armazém.','Fale com o responsável do outro estoque antes de despachar, para o pedido sair completo.'],'Imprimir mesmo assim');
 }
@@ -1978,15 +1988,17 @@ async function pvImprimirLote(qual){
   if(!prontos.length){message(listaSem?`Nada foi impresso: ${listaSem} ${naoImprime} etiqueta.`:PV_ETQ_NENHUMA,true);if(listaSem)pvExpReler(0);return;}
   // Imprimir de novo pode (a etiqueta rasga), mas avisa, para não duplicar sem querer.
   const impressas=prontos.filter(n=>lido[n].impressa_em);
-  if(impressas.length&&!await fxConfirmar('Imprimir de novo?',[`${plural(impressas.length,'etiqueta já foi impressa','etiquetas já foram impressas')} (${impressas.join(', ')}).`],'Imprimir de novo'))return;
+  if(impressas.length&&!await fxConfirmar('Imprimir de novo?',[`${plural(impressas.length,'etiqueta já foi impressa','etiquetas já foram impressas')} (${impressas.map(pvPedidoRotulo).join(', ')}).`],'Imprimir de novo'))return;
   const divididos=prontos.filter(n=>lido[n].compartilhado);
   if(divididos.length&&!await pvCompartilhado(divididos))return;
   let r;try{r=await fetch('/api/estoque/pedidos/etiquetas',{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json'},body:JSON.stringify({pedidos:prontos,incluir_relatorio:qual==='relatorio',guardar:true})});}catch(_){message('Sem resposta do DaVinci. Tente de novo.',true);return;}
   if(r.status===404){message(PV_ETQ_NENHUMA,true);return;}
   if(!r.ok){
    const det=(await r.json().catch(()=>null))?.detail;
-   // 409: algum mudou para Aguardando cancelamento ou Cancelado depois da leitura; a frase é a do servidor.
-   message(r.status===409&&det?.message?String(det.message):r.status===403&&det?.code==='pedido_de_outra_equipe'?`Pedido de conta de outra equipe entre os marcados: ${(det.pedidos||[]).join(', ')}. Nada foi impresso.`:r.status===403?'Sem permissão para imprimir etiquetas.':'Não foi possível gerar o PDF das etiquetas.',true);
+   // 409: algum mudou para Aguardando cancelamento ou Cancelado depois da leitura. M-1046: com as situações
+   // ({pedido, nome}) a frase é montada aqui, com o nome da plataforma + o nº; sem elas, a do servidor.
+   const situacoes=Array.isArray(det?.situacoes)&&det.situacoes.length?det.situacoes:null;
+   message(r.status===409&&situacoes?`Nada foi impresso. Pedido cancelado ou aguardando cancelamento não imprime etiqueta: ${situacoes.map(x=>`${pvPedidoRotulo(x.pedido)} (${x.nome})`).join(', ')}. Tire da seleção e imprima de novo.`:r.status===409&&det?.message?String(det.message):r.status===403&&det?.code==='pedido_de_outra_equipe'?`Pedido de conta de outra equipe entre os marcados: ${(det.pedidos||[]).map(pvPedidoRotulo).join(', ')}. Nada foi impresso.`:r.status===403?'Sem permissão para imprimir etiquetas.':'Não foi possível gerar o PDF das etiquetas.',true);
    if(r.status===409)pvExpReler(0);
    return;
   }
