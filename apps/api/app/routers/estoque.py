@@ -1616,8 +1616,8 @@ async def _linhas_relatorio(
             "data_envio": o.em_andamento_data.isoformat() if o.em_andamento_data else "",
             "loja": (store_name_by_id.get(bsid) if bsid is not None else None) or (o.loja or ""),
             "corte": corte,
-            "pedido_bling": o.numero or "",
-            "pedido_marketplace": o.numeroloja or "",
+            # O nº da plataforma; sem ele (balcão, pedido interno), o nº que a venda já tem.
+            "pedido_marketplace": o.numeroloja or o.numero or "",
             "cliente": o.nome_destinatario or "",
             "sku": o.item_codigo or "",
             "quantidade": quantidade_da_linha(o),

@@ -24,7 +24,6 @@ _COLUNAS: list[tuple[str, str, str]] = [
     # (chave, rótulo, classe css)
     ("data_envio", "Data Envio", "c"),
     ("loja", "Nome da Loja", "loja"),
-    ("pedido_bling", "Pedido Bling", "c"),
     ("pedido_marketplace", "Pedido Marketplace", "mono"),
     ("cliente", "Cliente", "l"),
     ("sku", "Código (SKU)", "mono"),
