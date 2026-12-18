@@ -3,8 +3,8 @@
 Contextos:
 - `logistica`: manda a lista dos pedidos ACOMPANHADOS no painel Logística
   (mesma regra de visibilidade do painel, incluindo o passe-livre de
-  "Problemas"), no formato `pedido marketplace - conta - status plataforma -
-  status bling`.
+  "Problemas"), no formato `pedido marketplace - conta - status plataforma`
+  (a situação do Bling saiu na Prévia 185, M-1079).
 - `controle_estoque`: manda os pedidos movidos pra Aguardando Cancelamento por
   falta de estoque (marca `sem_estoque` na nf_faturamento) que AINDA estão
   nessa situação no Bling.
@@ -90,6 +90,8 @@ from app.services import (
 from app.services.equipes import equipes_do_cadastro, rotulo_da_loja
 from app.services.logistica_ingest import _ids_pendentes
 from app.services.margem_auto_hold import _motivo as _motivo_margem
+from app.services.pedido_texto import pedido_rotulo
+from app.services.plataformas import plataformas_do_cadastro
 from app.services.threema_catalogo import CATALOGO, EnvioDef, K
 from app.services.verificar_margem import SNAPSHOT_TABLE
 
@@ -432,7 +434,9 @@ async def _linhas_logistica_amazon(session: AsyncSession) -> list[str]:
 async def _linhas_estoque(session: AsyncSession) -> list[str]:
     """Pedidos com a marca `sem_estoque` que AINDA estão em Aguardando
     Cancelamento no Bling. Rótulo da loja igual ao aviso automático do sweep
-    (`plataforma conta Nome da equipe`, M-943); SKUs saem do erro gravado na marca."""
+    (`plataforma conta Nome da equipe`, M-943); SKUs saem do erro gravado na marca.
+    Prévia 185 (M-1079): com o nº da plataforma, "Pedido Shopee 2612162AWPSD54 (oliveira
+    Equipe 2)"; sem ele, como antes. A chave segue pelo número de hoje."""
     marcados = (
         await session.execute(
             select(NfFaturamento.pedido_bling, NfFaturamento.erro_faturamento).where(
@@ -444,31 +448,40 @@ async def _linhas_estoque(session: AsyncSession) -> list[str]:
         return []
     numeros = [m.pedido_bling for m in marcados]
     equipes = await equipes_do_cadastro(session)
-    lojas = {
-        numero: rotulo_da_loja(plataforma, conta, equipe, equipes)
-        for numero, plataforma, conta, equipe in (
-            await session.execute(
-                select(
-                    BlingOrder.numero,
-                    func.max(func.lower(StoreInfo.platform)),
-                    func.max(StoreInfo.account_name),
-                    func.max(StoreInfo.commercial_team),
-                )
-                .join(StoreInfo, StoreInfo.bling_store_id == BlingOrder.loja)
-                .where(BlingOrder.numero.in_(numeros))
-                .where(
-                    BlingOrder.situacao == str(_SITUACAO_AGUARDANDO_CANCELAMENTO)
-                )
-                .group_by(BlingOrder.numero)
+    plataformas = await plataformas_do_cadastro(session)
+    # {numero: (nº mostrado, rótulo da loja)}
+    lojas: dict[str, tuple[str, str]] = {}
+    for numero, plataforma, conta, equipe, numeroloja in (
+        await session.execute(
+            select(
+                BlingOrder.numero,
+                func.max(func.lower(StoreInfo.platform)),
+                func.max(StoreInfo.account_name),
+                func.max(StoreInfo.commercial_team),
+                func.max(BlingOrder.numeroloja),
             )
-        ).all()
-    }
+            .join(StoreInfo, StoreInfo.bling_store_id == BlingOrder.loja)
+            .where(BlingOrder.numero.in_(numeros))
+            .where(
+                BlingOrder.situacao == str(_SITUACAO_AGUARDANDO_CANCELAMENTO)
+            )
+            .group_by(BlingOrder.numero)
+        )
+    ).all():
+        if (numeroloja or "").strip():
+            lojas[numero] = (
+                pedido_rotulo(plataforma, numeroloja, numero, plataformas),
+                rotulo_da_loja(None, conta, equipe, equipes),
+            )
+        else:
+            lojas[numero] = (numero, rotulo_da_loja(plataforma, conta, equipe, equipes))
     entries: list[tuple[str, str, str]] = []
     for m in marcados:
         if m.pedido_bling not in lojas:
             continue  # já saiu de Aguardando Cancelamento — não informa
         skus = (m.erro_faturamento or "").partition("saldo negativo:")[2].strip()
-        entries.append((m.pedido_bling, lojas[m.pedido_bling], skus))
+        mostrado, loja = lojas[m.pedido_bling]
+        entries.append((mostrado, loja, skus))
     return informar.linhas_estoque(entries)
 
 
@@ -483,6 +496,7 @@ async def _linhas_devolucoes(session: AsyncSession) -> list[str]:
 
     rows = await acompanhamento_rows(session)
     hoje = datetime.now(SAO_PAULO).date()
+    plataformas = await plataformas_do_cadastro(session) if rows else None
     vistos: set[str] = set()
     entries: list[tuple[str, str, int | None, str | None, str | None]] = []
     for r in rows:  # grão de ITEM → dedup por pedido, mantendo a ordem da aba
@@ -491,11 +505,20 @@ async def _linhas_devolucoes(session: AsyncSession) -> list[str]:
             continue
         vistos.add(pedido)
         entrada = r.get("aguardando_devolucao_data")
-        loja = " ".join(
-            p
-            for p in ((r.get("plataforma") or "").strip(), (r.get("loja") or "").strip())
-            if p
-        )
+        # Prévia 185 (M-1079): com o nº da plataforma, "Pedido Shopee 2612162AWPSD54 (oliveira)";
+        # sem ele, como antes ("Pedido 314711 (shopee oliveira)"). O dedup segue pelo pedido_bling.
+        if (r.get("pedido_marketplace") or "").strip():
+            mostrado = pedido_rotulo(
+                r.get("plataforma"), r.get("pedido_marketplace"), pedido, plataformas
+            )
+            loja = (r.get("loja") or "").strip()
+        else:
+            mostrado = pedido
+            loja = " ".join(
+                p
+                for p in ((r.get("plataforma") or "").strip(), (r.get("loja") or "").strip())
+                if p
+            )
         # Prazo de resposta da loja (16/09): a mesma coluna da aba, em BRT.
         prazo = r.get("prazo_resposta")
         prazo_txt = None
@@ -505,7 +528,7 @@ async def _linhas_devolucoes(session: AsyncSession) -> list[str]:
             prazo_txt = prazo.astimezone(SAO_PAULO).strftime("%d/%m %H:%M")
         entries.append(
             (
-                pedido,
+                mostrado,
                 loja,
                 (hoje - entrada).days if entrada else None,
                 r.get("localizacao"),

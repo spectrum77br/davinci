@@ -128,6 +128,12 @@ const Lancar = duble('DevolucaoLancar', {
 })
 const ChamadoBloco = duble('DevolucaoChamado', { recarregar: async () => {} })
 const Informar = duble('InformarThreemaModal')
+// M-1090: o símbolo da plataforma (components/PlataformaSimbolo.vue) no título da janela.
+const Simbolo = Vue.defineComponent({
+  name: 'PlataformaSimbolo',
+  props: { plataforma: { type: String, default: null }, tamanho: { type: Number, default: 16 }, decorativo: Boolean },
+  setup(p) { return () => Vue.h('i', { 'data-duble-simbolo': '', 'data-plataforma': p.plataforma, 'data-tamanho': p.tamanho }) },
+})
 
 // ---------------------------------------------------------------- os dados (de mentira)
 const lanc = (over = {}) => ({
@@ -239,6 +245,7 @@ async function montar({ permissoes = { edit: true, delete: true }, lista = paine
   app.component('DevolucaoLancar', Lancar)
   app.component('DevolucaoChamado', ChamadoBloco)
   app.component('InformarThreemaModal', Informar)
+  app.component('PlataformaSimbolo', Simbolo)
   const erros = []
   app.config.errorHandler = (e) => { erros.push(e) }
   app.config.warnHandler = (m) => { erros.push(new Error(`aviso do Vue: ${m}`)) }
@@ -323,10 +330,11 @@ const AIRFRYER = 'MK700003 · e010 · Airfryer'
     // "+ Incluir" faz o mesmo que o "nova devolução" de antes: o número do pedido.
     respostaPrompt = null
     await t.clicar(incluir)
-    assert.deepEqual(perguntas, ['Número do pedido (do Bling ou da plataforma):'])
+    assert.deepEqual(perguntas, ['Número do pedido na plataforma:'])
     respostaPrompt = '700002'
     await t.clicar(incluir)
-    assert.match(texto(t.el), /Devolução · 700002 · Celular/, 'abre a janela do pedido, como antes')
+    // M-1090: o título com o nº da plataforma (a busca segue aceitando o nº de hoje).
+    assert.match(texto(t.el), /Devolução · ML700002 · Celular/, 'abre a janela do pedido, como antes')
     t.fim()
   }
 
@@ -473,16 +481,16 @@ const AIRFRYER = 'MK700003 · e010 · Airfryer'
   {
     const t = await montar()
     await t.clicar(t.caixa(CELULAR).closest('td'))
-    assert.doesNotMatch(texto(t.el), /Devolução · 700002/, 'a célula da caixinha não abre a janela')
+    assert.doesNotMatch(texto(t.el), /Devolução · ML700002/, 'a célula da caixinha não abre a janela')
     await t.clicar(t.caixa(CELULAR))
-    assert.doesNotMatch(texto(t.el), /Devolução · 700002/, 'a caixinha não abre a janela')
+    assert.doesNotMatch(texto(t.el), /Devolução · ML700002/, 'a caixinha não abre a janela')
     await t.clicar(t.linha(CELULAR).querySelector('[data-obs]'))
     assert.ok(t.$('[data-obs-edit]'), '+ obs. abre o campo da observação, como hoje')
-    assert.doesNotMatch(texto(t.el), /Devolução · 700002/, '+ obs. não abre a janela')
+    assert.doesNotMatch(texto(t.el), /Devolução · ML700002/, '+ obs. não abre a janela')
     t.$('[data-obs-edit]').dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Escape' }))
     await esperar()
     await t.clicar(t.linha(CELULAR).children[7])
-    assert.match(texto(t.el), /Devolução · 700002 · Celular/, 'clicar na linha abre a janela grande')
+    assert.match(texto(t.el), /Devolução · ML700002 · Celular/, 'clicar na linha abre a janela grande')
     t.fim()
   }
 
@@ -586,7 +594,8 @@ const AIRFRYER = 'MK700003 · e010 · Airfryer'
     await t.clicar(aba('Outras'))
     assert.equal(t.contador(), '1 produto · 0 selecionados')
     await t.clicar(aba('Todas'))
-    // O Excel: o Nome do cadastro; não reconhecida, o texto gravado.
+    // O Excel: o Nome do cadastro; não reconhecida, o texto gravado. M-1089: sem a coluna 'Bling',
+    // Plataforma é a [2] e Conta a [3].
     let blob = null
     const criar = URL.createObjectURL
     URL.createObjectURL = (b) => { blob = b; return 'blob:teste' }
@@ -595,10 +604,10 @@ const AIRFRYER = 'MK700003 · e010 · Airfryer'
     URL.createObjectURL = criar
     const csv = await blob.text()
     const linhaCsv = (pedido) => csv.split('\r\n').find((l) => l.includes(`"${pedido}"`)).split(';')
-    assert.equal(linhaCsv('A1')[3], '"ML"')
-    assert.equal(linhaCsv('A1')[4], '"Jlas 2"')
-    assert.equal(linhaCsv('A3')[3], '"Temu"')
-    assert.equal(linhaCsv('A5')[3], '"Melhor Envio"')
+    assert.equal(linhaCsv('A1')[2], '"ML"')
+    assert.equal(linhaCsv('A1')[3], '"Jlas 2"')
+    assert.equal(linhaCsv('A3')[2], '"Temu"')
+    assert.equal(linhaCsv('A5')[2], '"Melhor Envio"')
     // A janela: Nome no topo; o bloco Chamado recebe o MESMO valor de antes ("Mercado Livre").
     await t.clicar(t.linha('A1 · s1 · P1'))
     assert.ok(texto(t.el).includes('Jlas 2 · ML'), 'topo da janela com o Nome do cadastro')
@@ -612,6 +621,146 @@ const AIRFRYER = 'MK700003 · e010 · Airfryer'
     await esperar()
     t.fim()
   }
+  // ---------------------------------------------------------------- M-1089 (Prévia 185): sem "Bling" e "Status Bling"
+  {
+    const M1089 = () => ({
+      ...painel(false),
+      items: [
+        ...painel(false).items,
+        // Balcão: sem nº da plataforma, a célula mostra o nº que o pedido já tem.
+        item({ pedido_bling: '313800', pedido_marketplace: null, plataforma: null, loja: 'Balcão', sku: 'x9', produto: 'Fone', situacao_bling_nome: 'Atendido' }),
+      ],
+      total_pedidos: 4,
+    })
+    const t = await montar({ lista: M1089 })
+    const cabecalho = [...t.el.querySelectorAll('thead tr:nth-child(2) th')].map(texto)
+    assert.deepEqual(cabecalho.slice(0, 7), ['Data', 'Nº na plataforma', 'Conta', 'Cliente', 'SKU', 'Produto', 'Etapa'], 'a coluna Bling saiu')
+    assert.ok(!cabecalho.includes('Bling') && !cabecalho.includes('Status Bling'), 'sem "Bling" e sem "Status Bling"')
+    assert.equal(cabecalho[cabecalho.length - 2], 'Chamado', 'depois do Chamado vem a Obs. (o Status Bling saiu)')
+    assert.doesNotMatch(texto(t.el), /Status Bling/, 'a faixa "Status Bling dos pedidos" saiu')
+    assert.doesNotMatch(texto(t.el), /clique numa etiqueta/)
+    // As larguras: cada <col> casa com uma coluna, e os grupos de cima somam o mesmo.
+    const cols = t.el.querySelectorAll('colgroup col').length
+    const grupos = [...t.el.querySelectorAll('thead tr:first-child th')].reduce((s, th) => s + Number(th.getAttribute('colspan') || 1), 0)
+    assert.equal(cols, 18, '18 colunas sem custo (eram 20)')
+    assert.equal(grupos, cols)
+    assert.equal([...t.linha(MALA18).children].length, cols)
+    assert.deepEqual([...t.el.querySelectorAll('thead tr:first-child th')].map((th) => th.getAttribute('colspan')), [null, '6', '5', '3', '3'])
+    assert.match(t.el.querySelector('table').className, /min-w-\[1670px\]/)
+    // A célula do nº: negrito na 1ª linha do pedido e apagada na 2ª; o balcão com o nº de hoje.
+    const numero = (nome) => t.linha(nome).querySelector('[data-numero-pedido]')
+    assert.equal(texto(numero(MALA18)), 'MK700001')
+    assert.match(numero(MALA18).className, /font-bold/)
+    assert.doesNotMatch(numero(MALA18).className, /text-muted-foreground/)
+    assert.match(numero(MALA24).className, /text-muted-foreground/, '2ª linha do mesmo pedido apagada')
+    assert.equal(texto(numero('313800 · x9 · Fone')), '313800', 'sem nº da plataforma: o nº de hoje')
+    assert.doesNotMatch(texto(t.linha('313800 · x9 · Fone')), /Atendido/, 'a situação não aparece na linha')
+    // O Excel: sem 'Bling' e sem 'Status Bling'; o balcão leva o nº de hoje em 'Nº na plataforma'.
+    let blob = null
+    const criar = URL.createObjectURL
+    URL.createObjectURL = (b) => { blob = b; return 'blob:teste' }
+    window.HTMLAnchorElement.prototype.click = function () {}
+    await t.clicar([...t.el.querySelectorAll('button')].find((b) => (b.title || '').startsWith('Baixa as')))
+    URL.createObjectURL = criar
+    const csv = (await blob.text()).replace(/^﻿/, '')
+    const [cab, ...linhas] = csv.split('\r\n').map((l) => l.split(';').map((c) => c.replace(/^"|"$/g, '')))
+    assert.deepEqual(cab.slice(0, 3), ['Data', 'Nº na plataforma', 'Plataforma'])
+    assert.ok(!cab.includes('Bling') && !cab.includes('Status Bling'), 'o Excel sem as duas colunas')
+    assert.equal(cab[cab.length - 1], 'Observação')
+    assert.equal(cab[cab.length - 2], 'Chamado')
+    assert.ok(linhas.every((l) => l.length === cab.length), 'cada linha com o mesmo nº de colunas do cabeçalho')
+    assert.ok(linhas.some((l) => l[1] === '313800'), 'balcão: o nº de hoje na coluna do nº da plataforma')
+    assert.ok(!csv.includes('Aguardando Devolução') && !csv.includes('Atendido'), 'a situação não vai pro Excel')
+    t.fim()
+  }
+  // ---------------------------------------------------------------- M-1090 (Prévia 185): janela, avisos e lixeira com o nº da plataforma
+  {
+    const M1090 = () => ({
+      ...painel(false),
+      items: [
+        ...painel(false).items,
+        item({ pedido_bling: '313800', pedido_marketplace: null, plataforma: null, loja: 'Balcão', sku: 'x9', produto: 'Fone' }),
+      ],
+      total_pedidos: 4, pode_resolver: true, como_terminou: ['Perdimento'],
+    })
+    const t = await montar({ lista: M1090 })
+    const base = servidor
+    const DET = (pedido) => ({
+      texto: TEXTO_D1, pedido_bling: pedido, situacao_bling_nome: 'Aguardando Devolução', tem_chamado: false, outras_decidem: false,
+      pecas: [{ id: `D-${pedido}`, sku: 'b009.18', quantidade: 1, condicao_produto: 'Usado', manutencao: false }],
+    })
+    servidor = Object.assign(async (url, metodo, body) => {
+      if (metodo === 'GET' && url === '/api/devolutions/situacoes-bling') return { items: [{ id: 83957, nome: 'Aguardando Devolução' }, { id: 9, nome: 'Atendido' }] }
+      if (metodo === 'POST' && url === '/api/devolutions/pedido/700001/situacao-bling') return { situacao_nome: 'Atendido', via_desvio: true }
+      if (metodo === 'POST' && url === '/api/devolucoes-painel/700001/resolver') return { situacao_bling_nome: 'Resolvido', via_desvio: true }
+      if (metodo === 'GET' && url === '/api/devolucoes-painel?pedido=999') return { items: [] }
+      if (metodo === 'POST' && url === '/api/devolutions/remover-lancamentos' && body.so_conferir) {
+        return { detalhes: { [ID_LANCADA]: DET('700001'), '700002|c001.ci': DET('700002') }, recusados: [] }
+      }
+      return base(url, metodo, body)
+    }, { estado: base.estado })
+    const janelaGrande = () => t.$('[data-titulo-janela]')?.closest('.fixed')
+    // Shopee: o símbolo + o nº da plataforma no título; o bloco Pedido sem "Pedido Bling".
+    await t.clicar(t.linha(MALA18))
+    const titulo = t.$('[data-titulo-janela]')
+    assert.equal(texto(titulo), 'Devolução · MK700001 · Mala 18')
+    const simbolo = titulo.querySelector('[data-duble-simbolo]')
+    assert.ok(simbolo, 'com o símbolo da plataforma')
+    assert.equal(simbolo.dataset.plataforma, 'shopee')
+    assert.equal(simbolo.dataset.tamanho, '14')
+    assert.ok(titulo.firstChild.textContent.startsWith('Devolução ·') && titulo.textContent.indexOf('MK700001') > titulo.textContent.indexOf('·'), 'o símbolo vem antes do nº')
+    assert.equal(texto(t.$('[data-numero-janela]')), 'MK700001')
+    assert.doesNotMatch(texto(janelaGrande()), /Pedido Bling/)
+    assert.doesNotMatch(texto(janelaGrande()), /Bling/, 'a janela sem a palavra Bling')
+    assert.match(texto(janelaGrande()), /Situação: /)
+    assert.match(texto(janelaGrande()), /Nova situação/)
+    assert.match(texto(janelaGrande()), /Situação atual: Aguardando Devolução/)
+    // O bloco do lançamento recebe o pedido de hoje (rotas) e o texto dos avisos.
+    assert.equal(ATTRS_DOS_DUBLES.DevolucaoLancar.pedido, '700001', 'a prop pedido não muda')
+    assert.equal(ATTRS_DOS_DUBLES.DevolucaoLancar['pedido-texto'], 'Shopee MK700001')
+    assert.equal(ATTRS_DOS_DUBLES.DevolucaoChamado.pedido, '700001', 'o bloco Chamado segue pelo pedido de hoje')
+    // Mudar a situação: a pergunta e o aviso com o nome + nº; a rota segue pelo nº de hoje.
+    const sel = [...janelaGrande().querySelectorAll('select')].find((x) => [...x.options].some((o) => o.value === '9'))
+    await t.escolher(sel, '9')
+    assert.equal(perguntas.at(-1), 'Mudar o pedido Shopee MK700001 para “Atendido”?')
+    const aviso = avisos.find((a) => a.title === 'Pedido Shopee MK700001 → Atendido')
+    assert.ok(aviso, 'aviso com o nome e o nº da plataforma')
+    assert.deepEqual(aviso.lines, ['Só aceitou passando por Aguardando Devolução antes.'])
+    assert.ok(chamadas.some((c) => c.metodo === 'POST' && c.url === '/api/devolutions/pedido/700001/situacao-bling'))
+    // Resolver: o aviso com o nome + nº e a situação sem a palavra Bling.
+    const como = [...janelaGrande().querySelectorAll('select')].find((x) => [...x.options].some((o) => o.value === 'Perdimento'))
+    await t.escolher(como, 'Perdimento')
+    await t.clicar([...janelaGrande().querySelectorAll('button')].find((b) => texto(b) === 'resolver'))
+    const resolvido = avisos.find((a) => a.title === 'Pedido Shopee MK700001 resolvido')
+    assert.ok(resolvido, 'aviso do Resolver com o nome e o nº da plataforma')
+    assert.deepEqual(resolvido.lines, ['Situação: Resolvido (só aceitou passando por Aguardando Devolução)'])
+    assert.ok(chamadas.some((c) => c.metodo === 'POST' && c.url === '/api/devolucoes-painel/700001/resolver'), 'a rota segue pelo nº de hoje')
+    assert.ok(!avisos.some((a) => /Bling/.test(`${a.title} ${(a.lines || []).join(' ')}`)), 'nenhum aviso com a palavra Bling')
+    // Balcão (sem nº da plataforma): o nº de hoje, sem símbolo.
+    await t.clicar(t.linha('313800 · x9 · Fone'))
+    assert.equal(texto(t.$('[data-titulo-janela]')), 'Devolução · 313800 · Fone')
+    assert.equal(t.$('[data-titulo-janela] [data-duble-simbolo]'), null, 'sem símbolo')
+    assert.equal(texto(t.$('[data-numero-janela]')), '313800', 'sem nº da plataforma: o de hoje')
+    assert.equal(ATTRS_DOS_DUBLES.DevolucaoLancar['pedido-texto'], '313800')
+    await t.clicar([...janelaGrande().querySelectorAll('button')].find((b) => /^fechar/.test(texto(b))))
+    // Incluir com um número que não existe: a dica nova.
+    respostaPrompt = '999'
+    await t.clicar('[data-acao="incluir"]')
+    assert.deepEqual(avisos.at(-1).lines, ['Confira o número do pedido na plataforma.'])
+    assert.equal(t.$('[data-acao="incluir"]').title, 'Lançar a devolução de um pedido que não está na lista (digite o número do pedido na plataforma)')
+    // Lixeira em lote com dois pedidos: o nº da plataforma de cada um.
+    await t.clicar(t.caixa(MALA18))
+    await t.clicar(t.caixa(CELULAR))
+    await t.clicar(t.lixeira())
+    const desfaz = texto(janelaSel().querySelector('[data-desfaz]'))
+    assert.match(desfaz, /— pedidos MK700001, ML700002/)
+    assert.doesNotMatch(desfaz, /\b70000[12]\b/, 'sem o nº de hoje')
+    await t.clicar(janelaSel().querySelector('[data-acao="cancelar-selecao"]'))
+    // O reabrir também avisa com o nome + nº (o pedido resolvido não está na lista de abertas).
+    assert.match(fonte, /`Pedido \$\{pedidoTexto\(p\)\} voltou pra lista de abertas`/)
+    assert.match(fonte, /'Tem lançamento sendo gravado \(pode demorar alguns segundos\)\.'/)
+    t.fim()
+  }
   // O filtro guardado aceita qualquer código do cadastro ('temu'), 'outras' e 'todas'; o resto não.
   for (const [p, esperado] of [['temu', 'Temu'], ['outras', 'Outras'], ['todas', 'Todas'], ['xyz', 'Todas']]) {
     const t = await montar({ filtroSalvo: { p, c: 'all', e: 'all' } })
@@ -623,6 +772,8 @@ const AIRFRYER = 'MK700003 · e010 · Airfryer'
   // O servidor desenha com a reserva; depois de montar, as abas são redesenhadas (a :key muda), para a aba
   // marcada não ficar no lugar errado depois de reordenar o cadastro (a hidratação não acerta a classe).
   const fonteDev = ler('../pages/devolucoes.vue')
+  // M-1089: a faixa da situação e as funções que só ela usava saíram (o recorte 'bling:' também).
+  assert.doesNotMatch(fonteDev, /statusPills|SITUACAO_DOT|duasLinhas|'bling:'/)
   assert.match(fonteDev, /<div :key="montado \? 'abas' : 'abas-servidor'" class="flex flex-wrap gap-0\.5 text-xs font-semibold">\s*<button\s+v-for="t in PLATAFORMAS"/)
   assert.match(fonteDev, /onMounted\(\(\) => \{ montado\.value = true \}\)/)
 

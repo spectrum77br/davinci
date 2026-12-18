@@ -120,6 +120,8 @@ from app.services import (
 )
 from app.services.advisory_lock import SYNC_NAMESPACE
 from app.services.equipes import equipes_do_cadastro, rotulo_da_loja
+from app.services.pedido_texto import pedido_rotulo
+from app.services.plataformas import plataformas_do_cadastro
 from app.services.prioridade_estoque import aplicar_prioridade_estoque
 from app.services.saldo_lojas_erp import LIGADO, OBSERVAR
 from app.services.sku_tags import classify_sku_tag, z_do_centro
@@ -812,25 +814,33 @@ async def _linhas_pedidos(session, pedidos: dict[str, list[str]], titulo: str) -
     # Rótulo = "plataforma conta Nome da equipe" (ex. "shopee vortan Equipe 2")
     # — nome da loja + equipe de vendas a que ela pertence (pedido do
     # usuário 17/08), com o Nome do cadastro (M-943); equipe NULL fica de fora.
+    # Prévia 185 (M-1079): com o nº da plataforma, "Pedido Shopee 2612162AWPSD54 (vortan
+    # Equipe 2)"; sem ele, como antes. A ordem e as chaves seguem pelo número de hoje.
     equipes = await equipes_do_cadastro(session)
-    lojas = {
-        numero: rotulo_da_loja(plataforma, conta, equipe, equipes)
-        for numero, plataforma, conta, equipe in (
-            await session.execute(
-                select(
-                    BlingOrder.numero,
-                    func.max(func.lower(StoreInfo.platform)),
-                    func.max(StoreInfo.account_name),
-                    func.max(StoreInfo.commercial_team),
-                )
-                .join(StoreInfo, StoreInfo.bling_store_id == BlingOrder.loja)
-                .where(BlingOrder.numero.in_(list(pedidos)))
-                .group_by(BlingOrder.numero)
+    plataformas = await plataformas_do_cadastro(session)
+    mostrado: dict[str, str] = {}
+    lojas: dict[str, str] = {}
+    for numero, plataforma, conta, equipe, numeroloja in (
+        await session.execute(
+            select(
+                BlingOrder.numero,
+                func.max(func.lower(StoreInfo.platform)),
+                func.max(StoreInfo.account_name),
+                func.max(StoreInfo.commercial_team),
+                func.max(BlingOrder.numeroloja),
             )
-        ).all()
-    }
+            .join(StoreInfo, StoreInfo.bling_store_id == BlingOrder.loja)
+            .where(BlingOrder.numero.in_(list(pedidos)))
+            .group_by(BlingOrder.numero)
+        )
+    ).all():
+        if (numeroloja or "").strip():
+            mostrado[numero] = pedido_rotulo(plataforma, numeroloja, numero, plataformas)
+            lojas[numero] = rotulo_da_loja(None, conta, equipe, equipes)
+        else:
+            lojas[numero] = rotulo_da_loja(plataforma, conta, equipe, equipes)
     linhas = [
-        f"Pedido {numero}"
+        f"Pedido {mostrado.get(numero, numero)}"
         + (f" ({lojas[numero]})" if lojas.get(numero) else "")
         + ": " + ", ".join(skus)
         for numero, skus in sorted(pedidos.items())

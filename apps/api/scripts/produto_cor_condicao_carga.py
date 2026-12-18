@@ -183,13 +183,13 @@ async def planejar(session: AsyncSession, so: Iterable[str] | None = None) -> Pl
     # código criado → [(condição da devolução, sku original, sku da troca)]
     criados: dict[str, list[tuple[str, str, str]]] = {}
     grafia: dict[str, str] = {}
-    for mov_sku, condicao, original, troca in (
+    # M-1040 (17/12/2026): `devolutions.troca_sku` saiu do banco; o sku da troca fica vazio.
+    for mov_sku, condicao, original in (
         await session.execute(
             select(
                 Devolution.estoque_mov_sku,
                 Devolution.condicao_produto,
                 Devolution.sku,
-                Devolution.troca_sku,
             )
             .where(
                 Devolution.estoque_mov_action.like("product_created%"),
@@ -203,7 +203,7 @@ async def planejar(session: AsyncSession, so: Iterable[str] | None = None) -> Pl
             continue
         grafia.setdefault(codigo, mov_sku.strip())
         criados.setdefault(codigo, []).append(
-            ((condicao or "").strip(), original or "", troca or "")
+            ((condicao or "").strip(), original or "", "")
         )
 
     totais: Counter = Counter()

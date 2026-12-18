@@ -354,7 +354,7 @@ async def test_pronto_pra_resolver() -> None:
         contas.pronto_pra_resolver(
             situacao_bling="545902", situacao_nome="Resolvido", lancamentos=[], **base
         )
-        == "o Bling já está em Resolvido"
+        == "a situação já está em Resolvido"
     )
     # Lançada com estoque confirmado.
     assert (
@@ -563,7 +563,7 @@ async def test_lista_pega_quem_caiu_em_devolucao_e_so_sai_no_resolver(
     )
     b = por_pedido["700002"][0]
     assert b["situacao_bling_id"] == "545902"
-    assert b["pronto_resolver"] and b["pronto_resolver"].startswith("o Bling já está em")
+    assert b["pronto_resolver"] and b["pronto_resolver"].startswith("a situação já está em")
     assert por_pedido["700003"][0]["etapa"] == "manutencao"
 
     resolvidas = (await client.get("/api/devolucoes-painel?mostrar=resolvidas")).json()

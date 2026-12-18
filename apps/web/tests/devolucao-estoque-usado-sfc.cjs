@@ -72,12 +72,12 @@ const resolveFunction = ast.statements.find((node) => ts.isFunctionDeclaration(n
 assert.ok(resolveFunction, 'testa a função real da página')
 function resolver(condicaoManutencao = 'Usado') {
   const calls = []
-  const fn = new Function('isStockTrigger', 'isMalaOrEletro', 'askManutencao', 'askTrocaSku', 'askEstoque',
+  // M-1040: a janela da troca de SKU (askTrocaSku) saiu.
+  const fn = new Function('isStockTrigger', 'isMalaOrEletro', 'askManutencao', 'askEstoque',
     transpile(resolveFunction.getText(ast)) + '\nreturn resolveStockModals;')(
       () => true,
       (sku) => /^(b[0-9]|u)/i.test(sku),
       async () => ({ tipo: condicaoManutencao }),
-      async () => ({ sku: 'b037.28', condicao: 'Usado' }),
       async (sku, condicao) => {
         calls.push({ sku, condicao })
         return { nova_tag: '-' }
@@ -112,7 +112,7 @@ async function main() {
   assert.deepEqual(novo.state.existing.value.map((v) => v.sku), ['b037.28', 'b037.28.sp', 'b037.28.us'])
   assert.match(novo.html, /Tag de envio: escolha depois, no cadastro do produto · Condição: Novo/)
 
-  for (const condition of ['Usado', 'Manutenção', 'Trocado']) {
+  for (const condition of ['Usado', 'Manutenção']) {
     const r = resolver()
     const fields = await r.fn(condition, 'b037.28', true, true)
     assert.deepEqual(r.calls, [{ sku: 'b037.28', condicao: 'Usado' }], condition)

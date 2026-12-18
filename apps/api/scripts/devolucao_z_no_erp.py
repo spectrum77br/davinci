@@ -46,8 +46,9 @@ async def rodar(codigos: Sequence[str] = CODIGOS, *, gravar: bool = False) -> No
                 continue
             condicao = ", ".join((await produto_condicao.carregar_leitor(s)).nomes(codigo))
             tag = (await produto_tag_envio.tags_gravadas(s)).get(codigo)
+            # M-1040 (17/12/2026): `troca_sku` saiu do banco; o original é o sku da linha.
             original = await s.scalar(
-                select(func.coalesce(func.nullif(Devolution.troca_sku, ""), Devolution.sku))
+                select(Devolution.sku)
                 .where(
                     func.lower(Devolution.estoque_mov_sku) == codigo,
                     Devolution.estoque_mov_action.like("product_created%"),

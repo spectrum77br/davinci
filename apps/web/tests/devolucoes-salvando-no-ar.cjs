@@ -121,7 +121,6 @@ function linha(extra) {
     devolver_estoque: true,
     observacao: null,
     quantidade: 1,
-    troca_sku: null,
     troca_condicao: null,
     estoque_suffix: null,
     manutencao_destino: null,
@@ -199,7 +198,7 @@ async function main() {
     markDirty(row.id)
     estoqueModal.value = { ...estoqueModal.value, open: true, sku: 'dg011.pi', condicao: 'Usado', enviando: true, seq: 7 }
     // a janela respondeu (sem campos): é o que vai no PATCH
-    applyStockModalFields(row, { troca_sku: null, troca_condicao: null, estoque_suffix: null, manutencao_destino: null, estoque_destino_sku: null, estoque_nova_tag: '-', estoque_novo_campos: null })
+    applyStockModalFields(row, { troca_condicao: null, estoque_suffix: null, manutencao_destino: null, estoque_destino_sku: null, estoque_nova_tag: '-', estoque_novo_campos: null })
     const salvando = saveRow(row, { estoque: true, janela: true })
     await tick()
     assert.equal(ctx.chamadas[0].body.estoque_novo_campos, null)
@@ -247,7 +246,7 @@ async function main() {
     ctx.chamadas[0].responder(linha({ estoque_novo_campos: { cor_id: 'cor-azul' }, observacao: 'caixa amassada' }))
     await comum
     const r2 = ctx.items.value[0]
-    applyStockModalFields(r2, { troca_sku: null, troca_condicao: null, estoque_suffix: null, manutencao_destino: null, estoque_destino_sku: null, estoque_nova_tag: '-', estoque_novo_campos: { cor_id: 'cor-preto' } })
+    applyStockModalFields(r2, { troca_condicao: null, estoque_suffix: null, manutencao_destino: null, estoque_destino_sku: null, estoque_nova_tag: '-', estoque_novo_campos: { cor_id: 'cor-preto' } })
     markDirty(r2.id)
     const comJanela = saveRow(r2, { estoque: true })
     await tick()

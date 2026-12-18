@@ -97,7 +97,6 @@ class DevolutionOut(BaseModel):
     devolver_estoque: bool = False
     manutencao: bool = False
     observacao: str | None = None
-    troca_sku: str | None = None
     troca_condicao: str | None = None
     estoque_suffix: str | None = None
     quantidade: int = 1
@@ -212,7 +211,6 @@ class DevolutionCreate(BaseModel):
     tecnico: str | None = None
     devolver_estoque: bool = False
     observacao: str | None = None
-    troca_sku: str | None = None
     troca_condicao: str | None = None
     estoque_suffix: str | None = None
     quantidade: int = 1
@@ -232,7 +230,6 @@ class DevolutionCreate(BaseModel):
         "link_envio",
         "tecnico",
         "observacao",
-        "troca_sku",
         "troca_condicao",
         "estoque_suffix",
         "estoque_destino_sku",
@@ -282,7 +279,6 @@ class DevolutionPatch(BaseModel):
     tecnico: str | None = None
     devolver_estoque: bool | None = None
     observacao: str | None = None
-    troca_sku: str | None = None
     troca_condicao: str | None = None
     estoque_suffix: str | None = None
     quantidade: int | None = None
@@ -303,7 +299,6 @@ class DevolutionPatch(BaseModel):
         "link_envio",
         "tecnico",
         "observacao",
-        "troca_sku",
         "troca_condicao",
         "estoque_suffix",
         "estoque_destino_sku",
@@ -332,7 +327,6 @@ class StockCorrectionIn(BaseModel):
     produtos: str | None = None
     custo_produto: float | None = None
     observacao: str | None = None
-    troca_sku: str | None = None
     troca_condicao: str | None = None
     estoque_suffix: str | None = None
     estoque_destino_sku: str | None = None
@@ -343,7 +337,6 @@ class StockCorrectionIn(BaseModel):
     @field_validator(
         "produtos",
         "observacao",
-        "troca_sku",
         "troca_condicao",
         "estoque_suffix",
         "estoque_destino_sku",

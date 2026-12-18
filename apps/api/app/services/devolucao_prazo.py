@@ -23,12 +23,14 @@ from typing import Any
 from zoneinfo import ZoneInfo
 
 import structlog
-from sqlalchemy import and_, or_, select
+from sqlalchemy import and_, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.models import Devolution
+from app.models import BlingOrder, Devolution, StoreInfo
 from app.services import chamados_devolucao as cd
 from app.services import threema_envios
+from app.services.pedido_texto import pedido_rotulo
+from app.services.plataformas import plataformas_do_cadastro
 from app.services.threema_catalogo import K
 
 logger = structlog.get_logger()
@@ -162,14 +164,29 @@ async def atualizar_prazos(session: AsyncSession) -> dict[str, int]:
     return resumo
 
 
-def _texto_aviso(grupos: list[list[Devolution]]) -> str:
-    """Uma linha por pedido (o kit tem uma linha por peça), com o prazo mais curto."""
+def _texto_aviso(
+    grupos: list[list[Devolution]],
+    plataforma_do_pedido: dict[str, str] | None = None,
+    plataformas=None,
+) -> str:
+    """Uma linha por pedido (o kit tem uma linha por peça), com o prazo mais curto.
+
+    Prévia 185 (M-1078): o pedido vai com o nome e o nº da plataforma ("Pedido Shopee
+    2612162AWPSD54"); `plataforma_do_pedido` = {pedido_bling: código da plataforma da loja}. Sem
+    plataforma, só o nº da plataforma; sem ele, o nº de hoje."""
+    por_pedido = plataforma_do_pedido or {}
     linhas = []
     for linhas_do_pedido in grupos:
         d = linhas_do_pedido[0]
         prazos = [x.prazo_contestacao for x in linhas_do_pedido if x.prazo_contestacao]
         quando = min(prazos).astimezone(BRT).strftime("%d/%m %H:%M") if prazos else "?"
-        linhas.append(f"• Pedido {d.pedido_bling or '?'} ({d.conta}) — prazo {quando}")
+        pedido = pedido_rotulo(
+            por_pedido.get(d.pedido_bling or ""),
+            d.pedido_marketplace,
+            d.pedido_bling or "?",
+            plataformas,
+        )
+        linhas.append(f"• Pedido {pedido} ({d.conta}) — prazo {quando}")
     return (
         "Devolução SEM MOTIVO com prazo de contestação acabando (< 24 h). "
         "Preencha o motivo na aba Devoluções para o chamado sair a tempo:\n" + "\n".join(linhas)
@@ -178,6 +195,21 @@ def _texto_aviso(grupos: list[list[Devolution]]) -> str:
 
 def _chave(d: Devolution) -> tuple[str, str]:
     return (d.conta, d.pedido_bling or str(d.id))
+
+
+async def _plataformas_dos_pedidos(session: AsyncSession, devs: list[Devolution]) -> dict[str, str]:
+    """{pedido_bling: código da plataforma da loja} numa consulta só (a Devolution não guarda a
+    plataforma): BlingOrder.numero → StoreInfo.platform, o padrão de nf_auto_enfileirar."""
+    pedidos = sorted({d.pedido_bling for d in devs if d.pedido_bling})
+    if not pedidos:
+        return {}
+    rows = await session.execute(
+        select(BlingOrder.numero, func.max(func.lower(StoreInfo.platform)))
+        .join(StoreInfo, StoreInfo.bling_store_id == BlingOrder.loja)
+        .where(BlingOrder.numero.in_(pedidos))
+        .group_by(BlingOrder.numero)
+    )
+    return {numero: plataforma for numero, plataforma in rows.all() if plataforma}
 
 
 async def _pedidos_com_motivo(
@@ -239,10 +271,15 @@ async def avisar_prazos(session: AsyncSession) -> int:
     if not avisar:
         return 0
     devs = [d for linhas in avisar for d in linhas]
+    texto = _texto_aviso(
+        avisar,
+        await _plataformas_dos_pedidos(session, devs),
+        await plataformas_do_cadastro(session),
+    )
     # Quem recebe vem de Cadastros › Envios Threema (tarefa 16, F1).
     try:
         res = await threema_envios.enviar(
-            K.DEVOLUCOES_PRAZO_CONTESTACAO, _texto_aviso(avisar), session=session
+            K.DEVOLUCOES_PRAZO_CONTESTACAO, texto, session=session
         )
     except Exception as e:  # noqa: BLE001 — Threema fora do ar: tenta na próxima rodada
         logger.warning("devolucao_prazo_aviso_falhou", err=str(e)[:200])

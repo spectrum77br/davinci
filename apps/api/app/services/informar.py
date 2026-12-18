@@ -2,8 +2,8 @@
 
 Funções PURAS (sem banco) pra dar teste fácil:
 - `linhas_logistica`: uma linha por pedido acompanhado no painel Logística, no
-  formato pedido do usuário — `pedido marketplace - conta - status plataforma
-  - status bling`.
+  formato pedido do usuário — `pedido marketplace - conta - status plataforma`
+  (a situação do Bling saiu na Prévia 185, M-1079).
 - `linhas_estoque`: uma linha por pedido movido pra Aguardando Cancelamento
   por falta de estoque (espelha o aviso automático do sweep de NF).
 - `mensagem_margem_pedido`/`mensagens_margem`: UMA mensagem POR PEDIDO da
@@ -27,9 +27,9 @@ _MAX_BYTES_MENSAGEM = 3200
 
 
 def linhas_logistica(rows: Iterable[Logistica]) -> list[str]:
-    """`pedido marketplace - conta - status plataforma - status bling`, em
-    ordem de plataforma > conta > pedido (agrupa visualmente por marketplace).
-    Campo vazio vira "-"; sem pedido de marketplace cai no pedido Bling."""
+    """`pedido marketplace - conta - status plataforma`, em ordem de
+    plataforma > conta > pedido (agrupa visualmente por marketplace). Campo
+    vazio vira "-"; sem pedido de marketplace cai no nº de hoje."""
     itens: list[tuple[str, str, str, str]] = []
     for r in rows:
         assinatura = logistica_rules.assinatura_para(r.plataforma, r.meli_status or {})
@@ -39,7 +39,6 @@ def linhas_logistica(rows: Iterable[Logistica]) -> list[str]:
                 pedido or "-",
                 (r.conta or "").strip() or "-",
                 (assinatura or "").strip() or "-",
-                (r.status_bling or "").strip() or "-",
             ]
         )
         itens.append(

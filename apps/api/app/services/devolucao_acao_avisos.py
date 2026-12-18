@@ -127,7 +127,8 @@ def mensagem_aviso(
 ) -> str:
     """Texto do aviso: quem, o quê, até quando, e o que acontece se ninguém
     responder. `linha` = a linha da Logística do pedido (conta, marketplace,
-    cliente) — pode faltar; o pedido Bling vai sempre."""
+    cliente) — pode faltar. O pedido vai com o nome e o nº da plataforma
+    (Prévia 185, M-1078); sem o nº da plataforma, o nº de hoje."""
     agora = _utc(agora) or datetime.now(UTC)
     prazo = _utc(row.prazo_acao_auto)
     fonte = (row.fonte_auto or "").strip().lower()
@@ -146,9 +147,10 @@ def mensagem_aviso(
         cabecalho = f"⚠️ DaVinci — Devolução {plataforma}: {quanto} pra responder na plataforma"
     conta = (linha.conta or "").strip() if linha else ""
     mk = (linha.pedido_marketplace or "").strip() if linha else ""
+    pedido = f"{plataforma} {mk}" if mk else row.pedido_bling
     linhas = [
         cabecalho,
-        f"Pedido {row.pedido_bling} ({conta or '?'}) · {plataforma} {mk or '?'}",
+        f"Pedido {pedido} ({conta or '?'})",
     ]
     if linha and (linha.cliente_nome or "").strip():
         linhas.append(f"Cliente: {linha.cliente_nome.strip()}")

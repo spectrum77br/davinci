@@ -90,7 +90,7 @@ const linha = (over = {}) => ({
   id: 'L1', data: '2026-11-08T12:00:00Z', pedido_bling: '306120', pedido_marketplace: 'MKT1', conta: 'vortan', cliente: 'Marcos',
   situacao_bling_id: 1, situacao_bling_nome: 'Aguardando Devolução', sku: 'f105.ci', produtos: 'Fossibot F105', custo_produto: 612,
   condicao_produto: 'Manutenção', link_abertura: 'https://x.y/abertura', reembolso: true, motivo_devolucao: null, link_envio: null,
-  custo_manutencao: 80, tecnico: 'Shark', devolver_estoque: true, manutencao: true, observacao: null, troca_sku: null, troca_condicao: null,
+  custo_manutencao: 80, tecnico: 'Shark', devolver_estoque: true, manutencao: true, observacao: null, troca_condicao: null,
   estoque_suffix: null, quantidade: 1, estoque_destino_sku: 'f105.ci', estoque_nova_tag: null, estoque_novo_campos: null,
   manutencao_destino: 'Novo', tag: 'ci', data_devolvido_estoque: '2026-12-10T13:00:00Z', prazo: null, prazo_contestacao: null,
   estoque_mov_sku: null, estoque_mov_bling_id: null, estoque_mov_action: null, estoque_mov_qty: null, estoque_mov_revertido_at: null,
@@ -134,7 +134,7 @@ async function montar(linhas) {
   // O Button do shadcn: um <button> de verdade (o clique e o disabled passam pelos attrs).
   app.component('Button', { setup: (_, { slots }) => () => Vue.h('button', slots.default?.()) })
   app.component('NuxtLink', { props: ['to'], setup: (p, { slots }) => () => Vue.h('a', { href: String(p.to || '') }, slots.default?.()) })
-  for (const n of ['PageHeader', 'StatCard', 'ObservacaoPopover', 'InformarThreemaModal', 'DevolucaoEstoqueModal', 'DevolucaoManutencaoModal', 'DevolucaoTrocaSkuModal']) app.component(n, vazio(n))
+  for (const n of ['PageHeader', 'StatCard', 'ObservacaoPopover', 'InformarThreemaModal', 'DevolucaoEstoqueModal', 'DevolucaoManutencaoModal']) app.component(n, vazio(n))
   const erros = []
   app.config.errorHandler = (e) => { erros.push(e) }
   app.config.warnHandler = (m) => { erros.push(new Error(`aviso do Vue: ${m}`)) }

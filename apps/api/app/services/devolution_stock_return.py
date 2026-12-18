@@ -10,8 +10,8 @@ Estoque, por condição efetiva:
                       direta de N unidades nele);
                     * `estoque_nova_tag`     — criar um código novo (abaixo).
                   Mala e eletro Novo voltam no próprio código.
-  Trocado       → o item que volta é `troca_sku` (Novo/Usado em
-                  `troca_condicao`); mesma lógica de destino sobre esse SKU.
+  Trocado       → acabou (M-1040, 17/12/2026): a linha antiga não dá mais entrada
+                  (`trocado_encerrado`, sem chamar o Bling); lança-se à mão no Estoque.
   Manutenção    → `manutencao_destino` escolhido no modal:
                     * Novo/Usado → mesma lógica de estoque;
                     * Sucata     → não mexe no estoque (patch sucata no pedido).
@@ -121,6 +121,8 @@ logger = structlog.get_logger()
 _STOCK_CONDICOES = {"Novo", "Usado"}
 # Condições que disparam retorno de estoque a partir do router. Trocado e
 # Manutenção entram porque o destino/condição efetiva vêm do modal.
+# M-1040: Trocado FICA aqui (sem entrada nova: `trocado_encerrado`); tirar faria o PATCH limpar o
+# status de estoque das linhas antigas.
 _STOCK_TRIGGER_CONDICOES = _STOCK_CONDICOES | {"Trocado", "Manutenção"}
 
 # Situações do pedido no Bling (idSituacao).
@@ -1350,18 +1352,20 @@ async def return_product_to_bling_stock(
     if condicao not in _STOCK_TRIGGER_CONDICOES:
         return None
 
-    # Resolve SKU e condição efetivos (Trocado/Manutenção vêm do modal).
+    # Resolve SKU e condição efetivos (Manutenção vem do modal).
     if condicao == "Trocado":
-        eff_sku = (row.troca_sku or "").strip()
-        eff_condicao = (row.troca_condicao or "").strip()
-        if not eff_sku:
-            return _result(False, "no_troca_sku", message="Trocado sem SKU de retorno")
-        if eff_condicao not in _STOCK_CONDICOES:
-            return _result(
-                False, "no_troca_condicao", sku=eff_sku,
-                message="Trocado sem condição (Novo/Usado) selecionada",
-            )
-    elif condicao == "Manutenção":
+        # M-1040 (17/12/2026): a troca de código na devolução acabou e o `troca_sku` saiu do
+        # banco. A linha antiga não lança mais (nem o SKU do pedido, que é o VENDIDO): sem Bling e
+        # sem `limite` (o worker não tenta de novo sozinho).
+        return _result(
+            False,
+            "trocado_encerrado",
+            message=(
+                "Linha antiga Trocado: o DaVinci não dá mais entrada nela. "
+                "Lance à mão no Estoque."
+            ),
+        )
+    if condicao == "Manutenção":
         dest = (row.manutencao_destino or "").strip()
         if dest == "Sucata":
             return _result(True, "sucata_no_stock", message="Manutenção → Sucata: estoque mantido")
@@ -1661,12 +1665,10 @@ async def _id_no_bling(client: BlingClient, codigo: str) -> int | None:
 
 def sku_e_condicao_efetivos(row: Devolution) -> tuple[str, str] | None:
     """07/12/2026 (M-596): (o SKU que volta, "Novo"/"Usado") da linha, pela mesma regra de
-    `return_product_to_bling_stock` (Trocado: o item da troca; Manutenção: o destino). Sem entrada
-    (Sucata, nada escolhido, sem SKU): None."""
+    `return_product_to_bling_stock` (Manutenção: o destino). Sem entrada (Sucata, Trocado antigo
+    (M-1040), nada escolhido, sem SKU): None."""
     condicao = (row.condicao_produto or "").strip()
-    if condicao == "Trocado":
-        sku, efetiva = row.troca_sku, row.troca_condicao
-    elif condicao == "Manutenção":
+    if condicao == "Manutenção":
         sku, efetiva = row.sku, row.manutencao_destino
     elif condicao in _STOCK_CONDICOES:
         sku, efetiva = row.sku, condicao

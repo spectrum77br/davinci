@@ -282,8 +282,8 @@ def pronto_pra_resolver(
     a devolução e depois só ajusta o custo do chamado quando o chamado
     terminar" — a conta do Reembolso lê o chamado na hora). Sem lançamento
     terminado, chamado aberto segura (é ele que está resolvendo o caso); senão
-    basta um: o Bling já saiu de Aguardando Devolução/Manutenção, ou o chamado
-    foi concluído com valor ganho."""
+    basta um: a situação do pedido já saiu de Aguardando Devolução/Manutenção, ou
+    o chamado foi concluído com valor ganho."""
     # Produto com o técnico ou entrada no estoque que não confirmou: ainda há
     # o que fazer, mesmo com o chamado ganho ou o Bling já em outra situação.
     if any(
@@ -303,7 +303,8 @@ def pronto_pra_resolver(
         return f"{base} · o chamado segue aberto"
     sit = _txt(situacao_bling)
     if sit and sit not in SITUACOES_ABERTAS:
-        return f"o Bling já está em {situacao_nome or sit}"
+        # Prévia 185 (M-1078): sem a palavra Bling (a regra não muda).
+        return f"a situação já está em {situacao_nome or sit}"
     if terminado:
         rotulos = sorted({condicao_da_tela(x) or "" for x in lancamentos} - {""})
         return "lançada: " + ", ".join(rotulos) if rotulos else "lançada"

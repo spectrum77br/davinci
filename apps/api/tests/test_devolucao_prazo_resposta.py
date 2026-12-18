@@ -311,7 +311,9 @@ def test_mensagem_diz_o_que_fazer_e_ate_quando():
     prazo = AGORA + timedelta(hours=9)
     txt = avisos.mensagem_aviso(_row("292357", prazo), linha, AGORA)
     assert txt.splitlines()[0] == "⚠️ DaVinci — Devolução TikTok: faltam 9 h pra responder na plataforma"
-    assert "Pedido 292357 (jlas) · TikTok 5859" in txt
+    # Prévia 185 (M-1078): nome + nº da plataforma; o nº de hoje sai do texto.
+    assert txt.splitlines()[1] == "Pedido TikTok 5859 (jlas)"
+    assert "292357" not in txt
     assert "Cliente: Maria" in txt
     assert "Pacote de volta: AP1BR (Correios)" in txt
     assert "Situação: Cliente enviou o item de volta" in txt
@@ -321,7 +323,7 @@ def test_mensagem_diz_o_que_fazer_e_ate_quando():
     # Vencido: cabeçalho de alarme.
     txt2 = avisos.mensagem_aviso(_row("1", AGORA - timedelta(hours=2)), None, AGORA)
     assert txt2.startswith("🚨 DaVinci — Devolução TikTok: prazo de resposta VENCIDO (vencido há 2 h)")
-    assert "Pedido 1 (?) · TikTok ?" in txt2
+    assert txt2.splitlines()[1] == "Pedido 1 (?)"  # sem a linha da Logística: o nº de hoje
 
 
 async def _cadastra_destinatarios(db: AsyncSession, ids: str) -> None:
@@ -347,7 +349,7 @@ async def test_run_manda_uma_vez_por_prazo_e_so_pra_quem_esta_em_devolucao(db: A
     assert len(cli.enviados) == 1
     texto, dest = cli.enviados[0]
     assert dest == ["ABCDEFGH", "IJKLMNOP"]
-    assert f"Pedido {p1} (mini)" in texto and "Cliente: Fulano de Tal" in texto
+    assert f"Pedido TikTok mk-{p1} (mini)" in texto and "Cliente: Fulano de Tal" in texto
     r1 = await _rastreio(db, p1)
     assert r1.aviso_prazo_acao_at == AGORA and r1.aviso_prazo_acao_para == AGORA + timedelta(hours=9)
 

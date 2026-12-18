@@ -5307,7 +5307,6 @@ async def test_produto_de_volta_ao_estoque_zera_o_custo_em_qualquer_situacao(db,
             "2000030630100001",
             "b009.18",
             condicao_produto="Trocado",
-            troca_sku="b020.24",
             troca_condicao="Novo",
         )
     )
@@ -5318,7 +5317,6 @@ async def test_produto_de_volta_ao_estoque_zera_o_custo_em_qualquer_situacao(db,
             "2000030630200001",
             "b009.18",
             condicao_produto="Trocado",
-            troca_sku="b020.24",
             troca_condicao="Usado",
         )
     )

@@ -52,7 +52,6 @@ function linha(extra) {
     devolver_estoque: true,
     observacao: null,
     quantidade: 1,
-    troca_sku: null,
     troca_condicao: null,
     estoque_suffix: null,
     manutencao_destino: null,

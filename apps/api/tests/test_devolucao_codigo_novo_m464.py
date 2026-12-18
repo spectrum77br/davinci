@@ -692,14 +692,18 @@ async def test_estorno_em_z_que_ja_existe(db, cena, erp, antes, quantidade, depo
 
 
 async def test_estorno_depois_de_trocar_a_condicao(client, auth_as, db, cena, erp):
+    """M-1040 (17/12/2026): a linha antiga Trocado, já lançada no z0094 e sem o `troca_sku` (que
+    saiu do banco): o PATCH para Novo ainda estorna o z0094 (pelo estoque_mov_*) e lança no
+    destino novo."""
     auth_as(cena.admin)
-    await _ja_existe(db, cena, erp, "z0094", 1, 1)
-    destino = {"estoque_nova_tag": None, "estoque_destino_sku": "z0094"}
-    trocado = {"troca_sku": "z0094", "troca_condicao": "Novo"}
-    row = await _devolver(db, condicao="Trocado", **trocado, **destino)
-    await _lancar(db, row)
-    assert _saldos(cena, erp, "z0094") == (2, 2)
-    corpo = {"condicao_produto": "Novo", "troca_sku": None, "estoque_destino_sku": "dg077.pi"}
+    pid = await _ja_existe(db, cena, erp, "z0094", 2, 2)
+    lancada = {
+        "estoque_nova_tag": None, "estoque_destino_sku": "z0094", "troca_condicao": "Novo",
+        "estoque_mov_sku": "z0094", "estoque_mov_bling_id": pid, "estoque_mov_qty": 1,
+        "estoque_mov_action": "entry_existing", "estoque_status": dsr.ESTOQUE_OK,
+    }
+    row = await _devolver(db, condicao="Trocado", **lancada)
+    corpo = {"condicao_produto": "Novo", "estoque_destino_sku": "dg077.pi"}
     r = await client.patch(f"/api/devolutions/{row.id}", json=corpo)
     assert r.json()["bling_stock_result"]["sku"] == "dg077.pi", r.text
     assert _saldos(cena, erp, "z0094") == (1, 1)

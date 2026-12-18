@@ -37,6 +37,8 @@ from app.services import threema_envios
 from app.services.chamados_devolucao import TIPO_ABERTURA
 from app.services.chamados_devolucao_sync import ABERTURA_FALHOU_ACOMPANHA
 from app.services.chamados_tiktok_reembolso import e_chamado_reembolso
+from app.services.pedido_texto import pedido_rotulo
+from app.services.plataformas import plataformas_do_cadastro
 from app.services.threema_catalogo import K
 
 logger = structlog.get_logger()
@@ -118,14 +120,24 @@ def _dias(desde: datetime, agora: datetime) -> int:
     return max(0, (agora - desde).days)
 
 
-def _linha(ch: Chamado, erro: str | None, valor: float | None, dias: int) -> str:
+def _linha(
+    ch: Chamado, erro: str | None, valor: float | None, dias: int, plataformas=None
+) -> str:
+    """Prévia 185 (lote 2, M-1078): com o nº da plataforma, "• Shopee 2612162AWPSD54 (oliveira)";
+    sem ele, como antes ("• 314711 (shopee oliveira)"); sem pedido nenhum, "—"."""
     val = (
         f"R$ {valor:,.2f}".replace(",", "X").replace(".", ",").replace("X", ".")
         if valor
         else "sem valor"
     )
+    if (ch.pedido_marketplace or "").strip():
+        pedido = pedido_rotulo(ch.plataforma, ch.pedido_marketplace, ch.pedido_bling, plataformas)
+        loja = ch.conta or "?"
+    else:
+        pedido = pedido_rotulo(None, None, ch.pedido_bling)
+        loja = f"{ch.plataforma or '?'} {ch.conta or '?'}"
     return (
-        f"• {ch.pedido_bling} ({ch.plataforma or '?'} {ch.conta or '?'}) — {val}, "
+        f"• {pedido} ({loja}) — {val}, "
         f"parado há {dias} dia(s): {_TEXTO_ROTA.get((erro or '').strip(), erro or 'sem motivo')}"
     )
 
@@ -195,6 +207,8 @@ async def varrer(
     ).all()
 
     resumo = {"vistos": len(rows), "robo": 0, "humano": 0, "espera": 0, "acompanha": 0, "novo": 0}
+    # O nome da plataforma no texto (Prévia 185): o do cadastro, lido uma vez.
+    plataformas = await plataformas_do_cadastro(session) if rows else None
     avisos: list[str] = []
     avisos_por_contexto: dict[str, list[str]] = {}
     for msg, ch in rows:
@@ -213,7 +227,7 @@ async def varrer(
         dias = _dias(presa_desde, agora)
         motivo = _TEXTO_ROTA.get((msg.erro or "").strip(), msg.erro or "sem motivo")
         if dry_run:
-            avisos.append(_linha(ch, msg.erro, valor, dias))
+            avisos.append(_linha(ch, msg.erro, valor, dias, plataformas))
             continue
         if rota == "robo":
             # Entra na fila do lease da plataforma: o robô abre no Seller Center.
@@ -226,7 +240,7 @@ async def varrer(
         else:
             nota = f"{MARCA} ({msg.erro}) há {dias} dia(s): {motivo}. Precisa de gente."
         session.add(chamados_svc.registrar_sistema(ch, nota))
-        linha = _linha(ch, msg.erro, valor, dias)
+        linha = _linha(ch, msg.erro, valor, dias, plataformas)
         avisos.append(linha)
         # Abertura é usada também por chamados de logística/manuais. Separa
         # pela origem do caso, sem inferir o assunto pelo erro ou pelo texto.
