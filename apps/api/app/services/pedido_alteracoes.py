@@ -1001,19 +1001,52 @@ async def _nomes_sem_registro_ativo(
     for n, cs in codigos.items():
         if n in nomes:
             continue
-        nome = next(
-            (
-                p["nome"].strip()
-                for c in cs
-                if isinstance((p := lidos.get(c)), dict)
-                and isinstance(p.get("nome"), str)
-                and p["nome"].strip()
-            ),
-            None,
-        )
-        if nome:
+        if nome := _nome_lido(lidos, cs):
             nomes[n] = nome
     return nomes
+
+
+def _nome_lido(lidos: Mapping[str, Any], codigos: Sequence[str]) -> str | None:
+    """O primeiro nome preenchido destes códigos na leitura do Estoque (`_nomes_no_estoque`).
+    PURA."""
+    return next(
+        (
+            p["nome"].strip()
+            for c in codigos
+            if isinstance((p := lidos.get(c)), dict)
+            and isinstance(p.get("nome"), str)
+            and p["nome"].strip()
+        ),
+        None,
+    )
+
+
+async def _nome_para_gravar(
+    leitura: saldo_lojas_erp.Leitura, numero: str, cadastro: Sequence[Any]
+) -> str | None:
+    """O nome do produto que o Alterar e o Incluir gravam: o mesmo que a busca mostrou.
+
+    18/12/2026 (a revisão): a busca oferece o número que só o Estoque tem com o nome do Estoque,
+    mas o Alterar tirava o nome só da cópia; vinha None, a troca guardada ficava sem descrição
+    (`pedido_ajustes_locais._trocar` só troca a descrição que vem) e o espelho seguia com o código
+    novo e o nome do produto que SAIU. Agora: o nome da cópia do número (`_cadastro_do_numero`,
+    como sempre); sem registro ATIVO na cópia e sem nome nela, o do Estoque (os códigos ativos do
+    número, como `_nomes_sem_registro_ativo`). None = não sei: quem chama grava o código. O
+    número com registro ativo na cópia sai como hoje (o Estoque nem é lido); com o Estoque de
+    venda Desligado não há código do Estoque para ler; o Estoque fora para o nome não é erro."""
+    if nome := _nome_do_numero(cadastro):
+        return nome
+    if any(_ativo(r.situacao) for r in cadastro):
+        return None
+    codigos = sorted({_chave(c.sku) for c in leitura.do_numero(numero) if c.ativo} - {""})
+    if not codigos:
+        return None
+    try:
+        lidos = await _nomes_no_estoque(codigos)
+    except Exception as e:  # noqa: BLE001 — o Estoque não respondeu: o código no lugar do nome
+        logger.info("pedido_alteracao_nome_sem_leitura", numero=numero, err=type(e).__name__)
+        return None
+    return _nome_lido(lidos, codigos)
 
 
 async def buscar_pelo_numero(
@@ -3014,8 +3047,8 @@ async def _incluir_pelo_davinci(
         )
 
     # 6. O item (sem o id do produto: seria o de um armazém, e o armazém não é daqui) e 7. o
-    #    espelho, o pino e a linha da alteração.
-    nome = _nome_do_numero(cadastro)
+    #    espelho, o pino e a linha da alteração. O nome é o que a busca mostrou.
+    nome = await _nome_para_gravar(leitura, alvo, cadastro)
     local = await pedido_itens_locais.incluir(
         session,
         bling_id=int(p.bling_id),
@@ -3225,7 +3258,9 @@ async def _trocar_pelo_davinci(
         if saldo_lojas_erp.numero_do_codigo(codigo, tags) == alvo:
             raise AlteracaoRecusada("ja_no_pedido", _frase("ja_no_pedido", codigo or alvo))
     codigo_antigo = str(viva.get("codigo") or antes).strip()
-    nome_novo = _nome_do_numero(cadastro)
+    # O nome que a busca mostrou (o do Estoque para o número que só ele tem); sem nome, o código
+    # vai na descrição: nunca fica a do produto que saiu.
+    nome_novo = await _nome_para_gravar(leitura, alvo, cadastro)
     nome_antigo = (
         await _nome_no_cadastro(session, codigo_antigo)
         or (str(viva.get("descricao") or "").strip() or None)
@@ -3258,7 +3293,7 @@ async def _trocar_pelo_davinci(
             numero=numero,
             codigo=codigo_antigo,
             codigo_novo=alvo,
-            descricao_nova=nome_novo,
+            descricao_nova=nome_novo or alvo,
             por=usuario_id,
         )
     await _espelhar_do_pedido(session, p, bruto, evento="trocar")
