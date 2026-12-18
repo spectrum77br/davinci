@@ -134,7 +134,6 @@ from app.models.enums import (
     UserStatus,
     VerificacaoStatus,
 )
-from app.models.estoque_dia_finalizado import EstoqueDiaFinalizado
 from app.models.estoque_pedido_video import EstoquePedidoVideo
 from app.models.fatura import Fatura
 from app.models.financeiro_contas import FinanceiroAgente, FinanceiroConta
@@ -563,7 +562,6 @@ __all__ = [
     "DevolucaoMensagemComprador",
     "Devolution",
     "ImagemPublica",
-    "EstoqueDiaFinalizado",
     "EstoquePedidoVideo",
     "FinanceiroConsorcio",
     "FinanceiroSimulacao",

@@ -499,14 +499,10 @@ async def receive_bling_webhook(
                 StockMovement(
                     bling_product_id=int(product.bling_product_id or 0),
                     sku=product.sku,
-                    product_name=product.name,
                     date=datetime.now(UTC),
                     tipo=operacao_e,
                     quantidade=qtd_e,
                     observacao=obs_e,
-                    origem=None,  # filled lazily on first /api/estoque/produtos read
-                    saldo_fisico=saldo_fisico_e,
-                    saldo_virtual=float(stock_bling),
                 )
             )
         if do_erp is not None:

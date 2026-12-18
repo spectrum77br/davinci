@@ -1,10 +1,9 @@
-"""Trava do badge `conferencia_estoque` quando admin tica CONFERIDO em
-um dia (section='envio'). Antes, o badge regredia de "total" → "parcial"
-sempre que entrasse produto novo na tag, porque o `total_produtos`
-current era comparado com o histórico `estoque_conferidos`.
+"""Badge `conferencia_estoque` da aba Envios e o ✓ do admin no envio.
 
-Migration 0134 cria estoque_dia_finalizado. O router lê o set de datas
-travadas pro período e força "total" no badge nesses dias.
+Dia com o ✓ do envio (stock_checks section='envio', conferido=true) é "total"
+sem olhar os produtos: produto novo na tag não regride o dia para "parcial".
+Tirar o ✓ faz o dia voltar a ser contado pelos produtos (M-1038, 17/12/2026: a
+tabela estoque_dia_finalizado, que guardava o dia mesmo depois de desmarcar, saiu).
 """
 from __future__ import annotations
 
@@ -15,12 +14,10 @@ from datetime import UTC, date, datetime
 import pytest
 import pytest_asyncio
 from httpx import AsyncClient
-from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models import (
     BlingEnvioEvento,
-    EstoqueDiaFinalizado,
     Product,
     StockCheck,
     User,
@@ -107,10 +104,9 @@ async def test_dia_travado_continua_total_mesmo_com_produto_novo(
     db: AsyncSession, client: AsyncClient,
     auth_as: Callable[[User | None], None], admin: User,
 ):
-    """Lock em estoque_dia_finalizado força 'total' independente do
-    count atual de produtos. Reproduz o bug do operador: produto novo
-    entra na tag, total_produtos cresce, mas o dia FINALIZADO continua
-    travado em 'total'."""
+    """O ✓ do admin no envio força 'total' independente do count atual de
+    produtos. Reproduz o bug do operador: produto novo entra na tag,
+    total_produtos cresce, mas o dia com ✓ no envio continua 'total'."""
     auth_as(admin)
     await _seed_products_and_order(db, admin)
     # Confere só 1 dos 2 (espelha o cenário do bug).
@@ -118,8 +114,11 @@ async def test_dia_travado_continua_total_mesmo_com_produto_novo(
         user_id=admin.id, section="estoque",
         reference_id="aa1.sa", reference_date=_DIA, conferido=True,
     ))
-    # Admin tinha fechado o dia — carimba o lock.
-    db.add(EstoqueDiaFinalizado(data=_DIA))
+    # Admin tinha dado o ✓ do envio no dia.
+    db.add(StockCheck(
+        user_id=admin.id, section="envio",
+        reference_id=_DIA.isoformat(), reference_date=_DIA, conferido=True,
+    ))
     await db.commit()
 
     item = await _get_envios_dia(client)
@@ -127,47 +126,57 @@ async def test_dia_travado_continua_total_mesmo_com_produto_novo(
 
 
 @pytest.mark.asyncio
-async def test_toggle_admin_envio_grava_lock(
+async def test_check_admin_envio_deixa_o_dia_total(
     db: AsyncSession, client: AsyncClient,
     auth_as: Callable[[User | None], None], admin: User,
 ):
-    """POST /check (section=envio, admin, conferido=true) deve gravar
-    a row em estoque_dia_finalizado."""
+    """POST /check (section=envio, admin, conferido=true) deixa o dia
+    'total' na aba Envios, mesmo com 1 de 2 produtos conferidos."""
     auth_as(admin)
+    await _seed_products_and_order(db, admin)
+    db.add(StockCheck(
+        user_id=admin.id, section="estoque",
+        reference_id="aa1.sa", reference_date=_DIA, conferido=True,
+    ))
+    await db.commit()
+    assert (await _get_envios_dia(client))["conferencia_estoque"] == "parcial"
+
     r = await client.post(
         f"/api/estoque/check?section=envio&reference_id={_DIA.isoformat()}"
         f"&reference_date={_DIA.isoformat()}&conferido=true"
     )
     assert r.status_code == 200, r.text
-    rows = (await db.execute(
-        select(EstoqueDiaFinalizado).where(EstoqueDiaFinalizado.data == _DIA)
-    )).scalars().all()
-    assert len(rows) == 1
+    assert (await _get_envios_dia(client))["conferencia_estoque"] == "total"
 
 
 @pytest.mark.asyncio
-async def test_lock_nao_e_removido_no_destique(
+async def test_desmarcar_o_envio_volta_a_contar_pelos_produtos(
     db: AsyncSession, client: AsyncClient,
     auth_as: Callable[[User | None], None], admin: User,
 ):
-    """Lock é permanente: admin destickar não remove a trava. O badge
-    do dia continua 'total' (carimbado), mesmo se conferido=false."""
+    """Tirar o ✓ do envio faz o dia voltar a ser contado pelos produtos:
+    1 de 2 conferidos → 'parcial' de novo (M-1038)."""
     auth_as(admin)
+    await _seed_products_and_order(db, admin)
+    db.add(StockCheck(
+        user_id=admin.id, section="estoque",
+        reference_id="aa1.sa", reference_date=_DIA, conferido=True,
+    ))
+    await db.commit()
     # Tica.
-    await client.post(
+    r = await client.post(
         f"/api/estoque/check?section=envio&reference_id={_DIA.isoformat()}"
         f"&reference_date={_DIA.isoformat()}&conferido=true"
     )
-    # Destika.
+    assert r.status_code == 200, r.text
+    assert (await _get_envios_dia(client))["conferencia_estoque"] == "total"
+    # Destica.
     r = await client.post(
         f"/api/estoque/check?section=envio&reference_id={_DIA.isoformat()}"
         f"&reference_date={_DIA.isoformat()}&conferido=false"
     )
     assert r.status_code == 200, r.text
-    rows = (await db.execute(
-        select(EstoqueDiaFinalizado).where(EstoqueDiaFinalizado.data == _DIA)
-    )).scalars().all()
-    assert len(rows) == 1  # ainda lá
+    assert (await _get_envios_dia(client))["conferencia_estoque"] == "parcial"
 
 
 @pytest.mark.asyncio

@@ -55,14 +55,13 @@ const emPedidos = useRoute().path === '/erp-pedidos'
 
 // ── Types ─────────────────────────────────────────────────────────────
 type EntradaMov = { movement_id: string; qty: number; obs: string }
-type SaidaMov = { movement_id: string; qty: number; origem: string }
+type SaidaMov = { movement_id: string; qty: number }
 type ProdutoRow = {
   sku: string
   nome: string
   entradas: EntradaMov[]
   saidas: SaidaMov[]
   saida_qty_total: number
-  saida_origens: string
   saldo_fisico: number | null
   saldo_virtual: number | null
   reserva: number | null
@@ -1039,10 +1038,10 @@ async function patchMovementObs(movementId: string, newObs: string, row: Produto
   }
 }
 
-// Obs input on a SKU with NO entrada today — upserts a placeholder
-// `manual-note` movement via the dedicated endpoint. Once created, the
-// next loadEstoque() surfaces it as a regular entrada (with qty=0) and
-// subsequent edits go through patchMovementObs.
+// Obs input on a SKU with NO entrada today — a obs cria um movimento de
+// quantidade 0 pela rota própria. Once created, the next loadEstoque()
+// surfaces it as a regular entrada (with qty=0) and subsequent edits go
+// through patchMovementObs.
 async function saveSkuObs(row: ProdutoRow, newObs: string) {
   // No-op on empty → don't create an empty placeholder movement.
   if (!newObs.trim() && (!row._skuObsMovementId)) return
@@ -2476,9 +2475,9 @@ async function conferirTodos() {
             </div>
             <div>
               <h3 class="font-medium">Saídas: {{ row.saida_qty_total }} un.</h3>
-              <p v-if="!row.saidas.length" class="mt-1 text-muted-foreground">{{ row.saida_origens || 'Nenhuma saída no dia.' }}</p>
+              <p v-if="!row.saidas.length" class="mt-1 text-muted-foreground">Nenhuma saída no dia.</p>
               <ul v-else class="mt-1 space-y-2">
-                <li v-for="exit in row.saidas" :key="exit.movement_id"><span class="font-semibold">{{ exit.qty }} un.</span><span v-if="exit.origem" class="ml-1 text-muted-foreground">— {{ exit.origem }}</span></li>
+                <li v-for="exit in row.saidas" :key="exit.movement_id"><span class="font-semibold">{{ exit.qty }} un.</span></li>
               </ul>
             </div>
           </div>

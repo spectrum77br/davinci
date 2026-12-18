@@ -96,7 +96,7 @@ function facts(markup) {
 }
 const PRODUCT = {
   sku: 'mala.24', nome: 'Mala de viagem 24 polegadas', entradas: [{ movement_id: 'entry-1', qty: 12, obs: 'Recebido hoje' }],
-  saidas: [{ movement_id: 'exit-1', qty: 3, origem: 'Pedido 101' }], saida_qty_total: 3, saida_origens: 'Pedido 101',
+  saidas: [{ movement_id: 'exit-1', qty: 3 }], saida_qty_total: 3,
   saldo_fisico: 9, reserva: 2, saldo_virtual: 7, conferido: false,
 }
 const BASE_ORDER = {
@@ -319,7 +319,6 @@ async function run() {
   assert.match(mobile, /mala\.24/)
   assert.match(mobile, /<details\b/)
   assert.match(mobile, /Recebido hoje/)
-  assert.match(mobile, /Pedido 101/)
   assert.match(mobile, /12 un\./)
   assert.match(mobile, /3 un\./)
   admin.state.produtos = [{ ...PRODUCT, saldo_fisico: null, reserva: 0, saldo_virtual: null }]

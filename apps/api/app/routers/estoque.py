@@ -67,7 +67,6 @@ from app.models import (
     BlingEnvioEvento,
     BlingOrder,
     DevolucaoRastreio,
-    EstoqueDiaFinalizado,
     EstoquePedidoVideo,
     PrevisaoImpressa,
     Product,
@@ -698,7 +697,6 @@ async def list_estoque_produtos(
                 StockMovement.tipo,
                 StockMovement.quantidade,
                 StockMovement.observacao,
-                StockMovement.origem,
                 StockMovement.date,
             )
             .where(
@@ -716,13 +714,12 @@ async def list_estoque_produtos(
     # full lists so the front-end can render one "{qty} - {obs}" row per
     # entrada (matches what the operator sees in the Bling planilha).
     # `saida_qty_total` is a convenience sum — operators still want the
-    # day's total for the saída column. `saida_origens` is the
-    # comma-list of pedido numbers.
+    # day's total for the saída column.
     by_sku: dict[str, dict[str, Any]] = {}
     for m in movements:
         slot = by_sku.setdefault(
             m.sku,
-            {"entradas": [], "saidas": [], "saida_qty_total": 0, "saida_origens": []},
+            {"entradas": [], "saidas": [], "saida_qty_total": 0},
         )
         if m.tipo == "E":
             slot["entradas"].append({
@@ -734,11 +731,8 @@ async def list_estoque_produtos(
             slot["saidas"].append({
                 "movement_id": str(m.id),
                 "qty": int(m.quantidade or 0),
-                "origem": m.origem or "",
             })
             slot["saida_qty_total"] += int(m.quantidade or 0)
-            if m.origem:
-                slot["saida_origens"].append(m.origem)
 
     check_where = [
         StockCheck.section == "estoque",
@@ -785,7 +779,6 @@ async def list_estoque_produtos(
             "entradas": slot.get("entradas") or [],
             "saidas": slot.get("saidas") or [],
             "saida_qty_total": int(slot.get("saida_qty_total", 0)),
-            "saida_origens": ", ".join(slot.get("saida_origens") or []),
             "saldo_fisico": saldo_fisico,
             "saldo_virtual": virtual,
             "reserva": reserved,
@@ -2224,13 +2217,16 @@ async def list_estoque_envios(
     )
     if catalogo_hoje is not None:
         denom_by_day[today.isoformat()], estoque_checks_by_day[today.isoformat()] = catalogo_hoje
-    # Dias travados como "total" (admin já tinha ticado CONFERIDO no
-    # envio). Sem essa trava, o badge regredia pra "parcial" assim que
-    # entrasse produto novo na tag. Migration 0134.
-    locks = {row.data for row in (await session.execute(
-        select(EstoqueDiaFinalizado.data).where(
-            EstoqueDiaFinalizado.data.between(data_inicio, data_fim),
-        )
+    # Dias "total" pelo próprio ✓ do envio: dia com stock_checks section='envio' e
+    # conferido=true conta como conferido, sem olhar os produtos (senão produto novo na tag
+    # regredia o dia para "parcial"). Sem cruzar com users: o /check só aceita ✓ de envio de
+    # administrador. Tirar o ✓ faz o dia voltar a ser contado pelos produtos (M-1038).
+    locks = {row.reference_date for row in (await session.execute(
+        select(StockCheck.reference_date).where(
+            StockCheck.section == "envio",
+            StockCheck.conferido.is_(True),
+            StockCheck.reference_date.between(data_inicio, data_fim),
+        ).distinct()
     )).all()}
 
     locks_str = {d.isoformat() for d in locks}
@@ -2719,22 +2715,6 @@ async def toggle_estoque_check(
         constraint="uq_stock_checks_user_section_ref_date", set_=atualizar, where=or_(*mudou),
     ))
 
-    # Trava permanente do badge `conferencia_estoque` quando admin
-    # finaliza o dia (✓ em section='envio'). Migration 0134. Lock NÃO
-    # é removido se o admin destickar — é um carimbo "fechei esse dia",
-    # não um espelho do estado atual.
-    if (
-        section == "envio"
-        and conferido is True
-        and user.role == UserRole.ADMIN
-    ):
-        stmt = (
-            pg_insert(EstoqueDiaFinalizado)
-            .values(data=reference_date)
-            .on_conflict_do_nothing(index_elements=["data"])
-        )
-        await session.execute(stmt)
-
     await session.commit()
     return {"ok": True}
 
@@ -2891,8 +2871,8 @@ async def upsert_sku_obs(
       * If an entrada movement (`tipo='E'`) exists for the SKU within
         the day's UTC window, updates its observacao.
       * Otherwise inserts a placeholder movement (`tipo='E'`,
-        `quantidade=0`, `origem='manual-note'`) carrying the obs. The
-        next produtos GET surfaces it as a regular entrada with qty=0.
+        `quantidade=0`) carrying the obs. The next produtos GET surfaces
+        it as a regular entrada with qty=0.
 
     Returns the resolved movement_id so the FE can reuse the
     movement-level PATCH endpoint on subsequent edits."""
@@ -2937,7 +2917,6 @@ async def upsert_sku_obs(
         tipo="E",
         quantidade=0,
         observacao=obs,
-        origem="manual-note",
         date=datetime.now(UTC),
     )
     session.add(m)
