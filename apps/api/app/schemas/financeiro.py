@@ -483,6 +483,64 @@ class ValuationReportOut(BaseModel):
     por_categoria: list[FaturamentoMesSecaoOut]
 
 
+# ── Dashboard da Valuation (M-1062, Prévia 156, 17/12/2026) ─────────────
+# GET /api/financeiro/valuation/dashboard (services/valuation_dashboard). A régua é a da Margem
+# operacional do Resumo; o estoque que sobrou é o do Estoque do DaVinci (o ERP).
+
+
+class DashboardPlataformaOut(BaseModel):
+    codigo: str  # "" = sem plataforma
+    nome: str
+
+
+class DashboardCentroOut(BaseModel):
+    id: str  # "" = sem centro de custo
+    nome: str
+
+
+class DashboardOpcoesOut(BaseModel):
+    plataformas: list[DashboardPlataformaOut]
+    centros: list[DashboardCentroOut]
+    produtos: list[str]
+
+
+class DashboardTotaisOut(BaseModel):
+    faturamento: float
+    rentabilidade: float
+    rentabilidade_pct: float | None = None  # rentabilidade ÷ faturamento × 100
+    custo_vendido: float  # preço de custo × quantidade
+    # O estoque que sobrou no fim (null: antes de 03/12/2026 ou o ERP fora do ar).
+    estoque_fim: float | None = None
+    pct_vendido: float | None = None  # vendido ÷ (vendido + estoque) × 100, até 100
+    meses_para_vender: float | None = None  # estoque ÷ (vendido ÷ meses)
+    pedidos: int
+
+
+class DashboardPontoOut(BaseModel):
+    data: date  # o dia, ou o 1º dia do mês
+    faturamento: float
+    rentabilidade: float
+    base: float  # o divisor da Rentabilidade % do ponto
+    custo_vendido: float
+    pedidos: int
+
+
+class DashboardSerieOut(DashboardTotaisOut):
+    chave: str  # "total" sem Comparar; liga a série à rota /horario
+    nome: str
+    pontos: list[DashboardPontoOut]
+
+
+class ValuationDashboardOut(BaseModel):
+    inicio: date
+    fim: date
+    agrupar: str
+    comparar: list[str]
+    opcoes: DashboardOpcoesOut
+    totais: DashboardTotaisOut
+    series: list[DashboardSerieOut]
+
+
 # ── Estoque Bling (aba "Estoque Bling" da página Valuation) ──────────────
 
 

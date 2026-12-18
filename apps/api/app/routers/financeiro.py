@@ -20,7 +20,7 @@ import aiofiles
 import fitz
 import httpx
 import structlog
-from fastapi import APIRouter, Depends, File, HTTPException, Response, UploadFile, status
+from fastapi import APIRouter, Depends, File, HTTPException, Query, Response, UploadFile, status
 from fastapi.responses import FileResponse
 from sqlalchemy import ColumnElement, desc, select, text
 from sqlalchemy.exc import IntegrityError
@@ -72,6 +72,7 @@ from app.schemas.financeiro import (
     SimulacaoPatch,
     SuprimentosOut,
     SuprimentosPatch,
+    ValuationDashboardOut,
     ValuationMesOut,
     ValuationReportOut,
     ValuationUnlockIn,
@@ -79,7 +80,7 @@ from app.schemas.financeiro import (
 )
 from app.security import senha_extra
 from app.security.senha_extra import require_valuation_unlock
-from app.services import bancos
+from app.services import bancos, centro_custo_acesso, valuation_dashboard
 from app.services.bling_situacoes import SITUACOES_ENVIADO_ETIQUETA_STR
 from app.services.certificacao_produto import (
     Retrato,
@@ -2052,6 +2053,63 @@ async def valuation_report(
             [dict(r) for r in cat_rows], months, estoque_by_mes
         ),
     )
+
+
+
+# ── Valuation › Dashboard (M-1062, Prévia 156, 17/12/2026) ──────────────
+# Faturamento, Rentabilidade, % vendido do estoque e Meses para vender, por dia ou mês, com filtro e
+# comparativo. A conta mora em services/valuation_dashboard (a régua da Margem operacional do
+# Resumo; o estoque que sobrou, do Estoque do DaVinci). _agg_sql e o Resumo não mudam.
+
+
+def _filtros_do_dashboard(
+    inicio: str | None,
+    fim: str | None,
+    agrupar: str | None,
+    comparar: list[str] | None,
+    plataformas: list[str] | None,
+    centros: list[str] | None,
+    produtos: list[str] | None,
+) -> valuation_dashboard.Filtros:
+    try:
+        return valuation_dashboard.filtros(
+            inicio, fim, agrupar, comparar, plataformas, centros, produtos
+        )
+    except valuation_dashboard.FiltroInvalidoError as e:
+        raise HTTPException(422, detail={"code": "filtro_invalido", "message": str(e)}) from None
+
+
+def _centro_fora() -> HTTPException:
+    return HTTPException(
+        status.HTTP_503_SERVICE_UNAVAILABLE,
+        detail={"code": "centro_indisponivel", "message": centro_custo_acesso.MSG_SEM_LEITURA},
+    )
+
+
+@router.get("/valuation/dashboard", response_model=ValuationDashboardOut)
+async def valuation_dashboard_rota(
+    session: Annotated[AsyncSession, Depends(get_session)],
+    _u: Annotated[User, Depends(require_admin)],
+    _unlocked: Annotated[None, Depends(require_valuation_unlock)] = None,
+    inicio: Annotated[str | None, Query(max_length=10)] = None,
+    fim: Annotated[str | None, Query(max_length=10)] = None,
+    agrupar: Annotated[str, Query(max_length=3)] = "dia",
+    comparar: Annotated[list[str] | None, Query()] = None,
+    plataformas: Annotated[list[str] | None, Query()] = None,
+    centros: Annotated[list[str] | None, Query()] = None,
+    produtos: Annotated[list[str] | None, Query()] = None,
+) -> ValuationDashboardOut:
+    """A aba Dashboard da Valuation (M-1062): `inicio`/`fim` (AAAA-MM-DD, São Paulo; sem eles, os
+    últimos 30 dias), `agrupar` dia|mes, `comparar` (0 a 3: plataforma, centro, produto, na ordem
+    escolhida) e os filtros `plataformas` (códigos), `centros` (id) e `produtos` (nome), cada lista
+    como chave repetida."""
+    f = _filtros_do_dashboard(inicio, fim, agrupar, comparar, plataformas, centros, produtos)
+    try:
+        dados = await valuation_dashboard.dashboard(session, f)
+    except valuation_dashboard.CentroIndisponivelError as e:
+        logger.warning("valuation_dashboard.centro_fora", erro=str(e))
+        raise _centro_fora() from None
+    return ValuationDashboardOut.model_validate(dados)
 
 
 # Ordem fixa dos locais na resposta (mesma do snapshot e da rotina antiga).

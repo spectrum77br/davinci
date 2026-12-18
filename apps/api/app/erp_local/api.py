@@ -767,6 +767,26 @@ def create_app(database: str | Path, *, reference_source=None, refresh_seconds=3
             db.execute("BEGIN")
             return {"produtos": produtos_numeros_m518.tipos(db)}
 
+    @app.get("/api/erp-local/inventory/values")
+    def inventory_values(ate: str | None = Query(None, max_length=10)):
+        """M-1062 (17/12/2026): o valor do Estoque de cada número no fim do dia `ate` (AAAA-MM-DD;
+        sem ele ou de hoje em diante, o de agora), para a Valuation do DaVinci (Dashboard e Resumo).
+        {"valores": {número: valor ou null}}; null = custo desconhecido. Só lê
+        (estoque_valores)."""
+        from datetime import date
+
+        from app.erp_local import estoque_valores
+
+        dia = None
+        if ate:
+            try:
+                dia = date.fromisoformat(ate)
+            except ValueError:
+                raise ERPError("data_invalida", "Data no formato AAAA-MM-DD.", 422) from None
+        with erp.connection() as db:
+            db.execute("BEGIN")
+            return {"valores": estoque_valores.valores(db, dia)}
+
     @app.get("/api/erp-local/products/{sku}/links")
     def product_links(sku: str):
         from app.erp_local import price_table
