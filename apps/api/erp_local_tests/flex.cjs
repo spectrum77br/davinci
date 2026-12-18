@@ -118,7 +118,7 @@ test('Pedidos Flex reads Logística\'s Flex cases and draws them in the Produtos
  const e=await setup({aba:'pedidos'}),d=e.d,linha=id=>d.querySelector(`tr[data-fp-row="${id}"]`),cel=id=>[...linha(id).children].slice(0,-1).map(td=>td.textContent.replace(/\s+/g,' ').trim());
  // Leituras: a lista da Logística só com envio=flex, os pedidos sem peça e o resumo dos anúncios (a contagem da outra vista).
  assert.deepEqual(e.calls('/api/logistica').map(c=>[c.method,c.search,c.credentials]),[['GET','?envio=flex','same-origin']]);
- assert.deepEqual(e.calls('/api/flex/pedidos').map(c=>c.search),['?so_alerta=true&abertos=true']);assert.deepEqual(e.calls('/api/flex/anuncios').map(c=>c.search),['?limit=1']);
+ assert.deepEqual(e.calls('/api/flex/pedidos').map(c=>c.search),['?so_alerta=true&abertos=true']);assert.deepEqual(e.calls('/api/flex/anuncios'),[],'M-1114: sem a contagem do Aprovar');
  assert.deepEqual([...d.querySelectorAll('.fx-subtabs button')].map(b=>b.textContent.replace(/\s+/g,' ').trim()),[],'03/12: sem linha de abas');
  // Barra: busca, quatro menus e a Data, Atualizar e a contagem (de fábrica: só os a acompanhar).
  const bar=d.getElementById('fp-bar');

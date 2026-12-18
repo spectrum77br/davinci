@@ -71,10 +71,12 @@ async def test_recusa_por_promocao_diz_qual():
     assert res.texto() == "200 em promoção na Shopee: Oferta Relâmpago até 29/11 23:59"
     assert cli.lidas == [["58202772455"]]
     claro = flex_textos.motivo_claro(f"a plataforma recusou ligar: {res.texto()}")
+    # Revisão de 18/12/2026: o "Tentar novamente" saiu na M-1114 (nenhum texto manda clicar nele).
+    # Aqui a chave FLEX_PELO_ESTOQUE está desligada (os testes de antes, conftest).
     assert claro == (
         "A Shopee não deixa mudar o envio de anúncio em promoção — este está em Oferta "
         "Relâmpago até 29/11 23:59. Tire o anúncio da promoção no Seller Center (ou espere "
-        "ela acabar) e clique em Tentar novamente."
+        "ela acabar). O sistema não tenta de novo sozinho."
     )
 
 
@@ -95,4 +97,30 @@ async def test_outra_recusa_fica_como_veio():
 def test_recusa_antiga_sem_o_nome_ganha_frase():
     claro = flex_textos.motivo_claro(f"a plataforma recusou ligar: 200 {RECUSA}")
     assert claro.startswith("A Shopee não deixa mudar o envio de anúncio em promoção (")
-    assert "Tentar novamente" in claro
+    assert "Tentar novamente" not in claro
+    assert claro.endswith("O sistema não tenta de novo sozinho.")
+
+
+@pytest.mark.flex_pelo_estoque
+def test_com_a_chave_do_flex_pelo_estoque_a_varredura_tenta_de_novo():
+    claro = flex_textos.motivo_claro(f"a plataforma recusou ligar: 200 {RECUSA}")
+    assert claro.endswith("O sistema tenta de novo sozinho na varredura de 1 hora.")
+    assert flex_textos.motivo_claro("desligado por uma pessoa na tela").endswith(
+        "Volta a ligar pela regra do saldo."
+    )
+
+
+def test_sem_a_chave_do_flex_pelo_estoque_nao_promete_tentar_de_novo():
+    """Revisão de 18/12/2026: a volta pela chave (FLEX_PELO_ESTOQUE=false, como o conftest deixa
+    nos testes de antes) não tem o Aprovar nem o "Tentar de novo" (saíram na M-1114) — o texto
+    não manda clicar em botão que não existe."""
+    for motivo in (
+        "a plataforma recusou ligar: 200 em promoção na Shopee: Desconto da loja",
+        f"a plataforma recusou ligar: 200 {RECUSA}",
+        "a plataforma recusou ligar: 404 not found",
+        "desligado por uma pessoa na tela",
+    ):
+        claro = flex_textos.motivo_claro(motivo)
+        assert "Tentar" not in claro, claro
+        assert "aprovar outra vez" not in claro and "esperando aprovação" not in claro, claro
+        assert "sozinho" in claro, claro

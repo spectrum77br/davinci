@@ -175,7 +175,8 @@ def test_limite_por_familia_traduz_o_resto_tambem():
 
 def test_emergencia_e_desconhecido():
     assert _claro("emergência: desligado por uma pessoa") == "Desligado pelo botão de emergência."
-    assert _claro(fm.MOTIVO_DESLIGADO_POR_PESSOA).startswith(
+    # O "Desligar selecionados" saiu na M-1114 (18/12/2026); as linhas gravadas antes seguem claras.
+    assert _claro("desligado por uma pessoa na tela").startswith(
         "Desligado por uma pessoa (Desligar selecionados)."
     )
     # O que não casa volta como veio (nunca some da tela).

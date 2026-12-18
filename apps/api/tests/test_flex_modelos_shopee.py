@@ -50,6 +50,7 @@ from app.services.flex_motor import (
     lista_confiavel,
     modelos_da_resposta,
 )
+from tests.flex_aprovacao import aprovar
 from tests.test_flex_motor import (  # noqa: F401 — fixtures
     FakeShopee,
     _estados,
@@ -302,11 +303,11 @@ async def test_lista_vazia_com_variacao_vinculada_nao_vale(db, loja):
 
 
 @pytest.mark.asyncio
-async def test_aprovar_de_uma_pessoa_rele_a_lista_antes(db, loja):
-    """A pessoa aprova o anúncio com a lista guardada há 1 h sem a xx1 (criada
-    depois): a rodada da aprovação relê e não liga."""
+async def test_aprovado_rele_a_lista_antes(db, loja):
+    """O anúncio aprovado com a lista guardada há 1 h sem a xx1 (criada depois):
+    a rodada da aprovação relê e não liga."""
     await _aprovado_com_lista(db, loja, lida_ha=timedelta(hours=1), modelos=[PRETA])
-    await flex_motor.aprovar(loja["conta_id"], "888", por=loja["dono_id"])
+    await aprovar(loja["conta_id"], "888", por=loja["dono_id"])
     est = (await _estados(db))["888"]
     assert est.desejado == "inelegivel"
     assert loja["fake"].escritas == []

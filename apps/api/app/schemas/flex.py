@@ -140,6 +140,11 @@ class FlexConfigOut(BaseModel):
     kits: bool
     # 0481 (13/11/2026): o sistema aprova sozinho o LIGAR que passou em tudo.
     aprovar_sozinho: bool = False
+    # M-1110 (revisão de 18/12/2026): a chave FLEX_PELO_ESTOQUE — os textos da Logística › Flex
+    # mudam com ela (sem Bling nem aprovação; varredura de 1 hora; até 500 por conta).
+    flex_pelo_estoque: bool = False
+    # M-1111: com a chave, o LIGAR da rodada vai até este tanto por conta (sem o teto geral).
+    teto_ligar_por_conta: int = 0
     max_anuncios_por_familia: int
     teto_escritas_por_rodada: int
     shopee_canais: list[str]
@@ -232,29 +237,6 @@ class FlexAnunciosOut(BaseModel):
     total: int
     itens: list[FlexAnuncioOut]
     resumo: FlexResumoOut = Field(default_factory=FlexResumoOut)
-
-
-class FlexAprovarOut(BaseModel):
-    aprovado: bool
-    modo: str
-    aplicado: bool
-    estado: FlexAnuncioOut | None = None
-    motor: dict[str, Any] | None = None
-    # A rodada do motor estava em andamento: a ligação foi para a fila do
-    # worker (tenta de novo em seguida) — a aprovação continua valendo.
-    na_fila: bool = False
-
-
-class FlexDesligarOut(BaseModel):
-    """Uma pessoa desligou o Flex de um anúncio ("Desligar selecionados")."""
-
-    modo: str
-    # O tipo da escrita: ok, ja_desligado, ocupado (outro processo no anúncio),
-    # repetir (passageiro — inclui a Shopee confirmando), erro, inelegivel…
-    resultado: str
-    # Desligado agora ou já estava desligado na plataforma.
-    desligado: bool
-    estado: FlexAnuncioOut | None = None
 
 
 class FlexLiberarIn(BaseModel):
@@ -355,3 +337,60 @@ class FlexPedidoOut(BaseModel):
 class FlexAcertoOut(BaseModel):
     bling_id: int
     acertado_em: datetime
+
+
+# M-1112 (18/12/2026): o botão Flex de Estoque › Anúncios (por tag de armazém).
+class FlexTagContasOut(BaseModel):
+    plataforma: str  # "Mercado Livre" | "Shopee"
+    contas: list[str]
+
+
+class FlexTagContaOut(BaseModel):
+    """Uma conta da tag: se o robô liga e desliga pelo saldo nela, ou por que não."""
+
+    store_id: UUID
+    plataforma: str
+    conta: str
+    controla: bool
+    porque: str | None = None
+
+
+class FlexTagAndamentoOut(BaseModel):
+    """O trabalho do botão em andamento ("Desligando… N de M" / "Ligando… N de M")."""
+
+    id: int
+    acao: Literal["desligar", "ligar"]
+    feitos: int
+    total: int
+
+
+class FlexTagOut(BaseModel):
+    tag_id: UUID
+    tag: str
+    ligado: bool
+    desligada_em: datetime | None = None
+    desligada_por: str | None = None
+    contas_por_plataforma: list[FlexTagContasOut]
+    contas: list[FlexTagContaOut]
+    ligados: int
+    desligados_com_saldo: int
+    nao_autorizados: int
+    # "Mercado Livre", "Shopee": quem recusa ligar (a tela escreve "o Mercado Livre recusa ligar").
+    nao_autorizados_plataformas: list[str] = []
+    religados_30d: int
+    andamento: FlexTagAndamentoOut | None = None
+    # Revisão de 18/12/2026: com a tag ligada e sem trabalho rodando, quantos que o botão desligou
+    # não voltaram no último Ligar (a janela oferece "Tentar de novo").
+    nao_voltaram: int = 0
+
+
+class FlexTagsOut(BaseModel):
+    tags: list[FlexTagOut]
+    # Só administrador liga ou desliga (role ADMIN).
+    pode_mudar: bool
+
+
+class FlexTagIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    ligado: bool

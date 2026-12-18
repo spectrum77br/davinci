@@ -121,29 +121,6 @@ async def test_desligado_no_painel_volta_pela_regra(db, mundo, monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_desligar_selecionado_volta_pela_regra(db, mundo, monkeypatch):
-    _ligar_sozinho(mundo, monkeypatch)
-    ml = mundo["ml"]
-    await flex_motor.rodar_motor()
-    res = await flex_motor.desligar(mundo["conta_id"], "MLB1", por=mundo["dono_id"])
-    assert res["resultado"] == "ok"
-    est = (await _estados(db))["MLB1"]
-    assert est.observado == "desligado"
-    assert (est.desligado_mao_em, est.desligado_mao_por) == (None, None)
-
-    # A rodada seguinte quer ligar de novo (tem peça); a conta está no cache de
-    # 1 h, então liga na outra, que relê a conta.
-    ml.chamadas.clear()
-    resumo = await flex_motor.rodar_motor()
-    assert resumo["ligar_esperando_releitura"] == 1
-    await flex_motor.rodar_motor()
-    assert ("ligar", "MLB1") in ml.chamadas
-    est = await _estados(db)
-    assert (est["MLB1"].observado, est["MLB1"].aguardando_aprovacao) == ("ligado", False)
-    assert est["MLB2"].observado == "ligado"  # o outro segue ligado
-
-
-@pytest.mark.asyncio
 async def test_sistema_desliga_por_falta_de_peca_e_religa_quando_volta(db, mundo, monkeypatch):
     """Quem desligou foi o SISTEMA (a peça acabou): quando a peça volta, liga
     sozinho de novo — na rodada que relê a conta (cache de 1 h)."""

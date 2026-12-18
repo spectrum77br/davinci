@@ -4922,10 +4922,10 @@ async def flex_tag_conta_tick(ctx: dict) -> None:
 
 # Tentativas dos jobs do Flex que esperam a trava da rodada: devem casar com o
 # registro (flex_reavaliar_run usa o max_tries=3 da fila default;
-# flex_aprovado_run e flex_motor_run, max_tries=10). Na última, o job sai sem
-# erro e deixa para a varredura — em vez do "max retries exceeded" do arq.
+# flex_motor_run, max_tries=10). Na última, o job sai sem erro e deixa para a
+# varredura — em vez do "max retries exceeded" do arq. (M-1114, 18/12/2026: o
+# flex_aprovado_run, do Aprovar por anúncio que saiu, também saiu.)
 _FLEX_REAVALIAR_TENTATIVAS = 3
-_FLEX_APROVADO_TENTATIVAS = 10
 _FLEX_MOTOR_RUN_TENTATIVAS = 10
 
 
@@ -4979,36 +4979,13 @@ async def flex_reavaliar_run(ctx: dict) -> dict:
     return resumo
 
 
-async def flex_aprovado_run(
-    ctx: dict, integration_id: str, external_id: str, por: str | None = None
-) -> dict:
-    """Aprovação de LIGAR que chegou com a rodada do motor em andamento
-    (POST /api/flex/anuncios/…/aprovar): roda o motor só para aquele anúncio
-    assim que a rodada soltar a trava — antes ficava para "a próxima rodada",
-    atrás da fila inteira de desligar. Ocupado de novo: tenta em 1 min (até
-    `max_tries`; esgotado, a varredura liga — a aprovação continua valendo e
-    os aprovados são lidos primeiro)."""
-    try:
-        iid = UUID(integration_id)
-        quem = UUID(por) if por else None
-    except ValueError:
-        return {"motivo": "id inválido"}
-    await flex_config.carregar(forcar=True)
-    res = await flex_motor.aplicar_aprovado(iid, external_id, por=quem)
-    if res.get("ocupado"):
-        # Última tentativa: sai sem erro no arq (17/11/2026) — a aprovação
-        # continua valendo e a varredura liga.
-        if _tentativa_arq(ctx) >= _FLEX_APROVADO_TENTATIVAS:
-            logger.info("flex_aprovado_fica_para_a_varredura", external_id=external_id)
-            return {**res, "fica_para_a_varredura": True}
-        raise Retry(defer=60)
-    return res
-
-
 async def flex_emergencia_run(ctx: dict, emergencia_id: int) -> dict:
     """Botão "Desligar tudo (emergência)": o job que desliga o Flex das
     contas (POST /api/flex/emergencia já tirou as aprovações e criou a
-    linha). O andamento fica em `flex_emergencia.resumo` — a tela consulta."""
+    linha). O andamento fica em `flex_emergencia.resumo` — a tela consulta.
+    M-1112: também o do botão Flex de Estoque › Anúncios (PUT
+    /api/flex/tags/{tag_id}), que desliga ou liga de novo a tag. M-1114: a
+    emergência (só administrador) desliga todas as tags e põe este mesmo job."""
     await flex_config.carregar(forcar=True)
     return await flex_motor.executar_emergencia(int(emergencia_id))
 
@@ -6702,13 +6679,15 @@ class WorkerSettings:
         # Botão "Sincronizar" do Flex com a rodada ocupada: tenta a cada 1 min.
         func(flex_motor_run, timeout=900, max_tries=_FLEX_MOTOR_RUN_TENTATIVAS),
         func(flex_reavaliar_run, timeout=300),
-        # Aprovação com a rodada ocupada: tenta de minuto em minuto (a rodada
-        # segura a trava de 4 a 8 min) — 10 vezes cobre uma rodada longa.
-        func(flex_aprovado_run, timeout=300, max_tries=_FLEX_APROVADO_TENTATIVAS),
         # Emergência: até 3.000 anúncios, 4 de cada vez (~12 min) — e a
         # descoberta das contas antes. Uma tentativa só: o job relido de novo
         # não sabe o que já fez pela metade (apertar o botão de novo continua).
-        func(flex_emergencia_run, timeout=1800, max_tries=1),
+        # M-1112: o botão Flex desliga a tag inteira num job só: 1 h. Revisão
+        # de 18/12/2026: a .cd tem 22.749 alvos (6.756 ligados e 15.993 nunca
+        # lidos), acima do teto de 15.000; o job para sozinho aos 50 min
+        # (flex_motor._PRAZO_BOTAO_FLEX_S) e o que sobrar a rodada desliga e
+        # guarda na lista do botão, como o job (que guarda a cada escrita).
+        func(flex_emergencia_run, timeout=3600, max_tries=1),
         vigia_estoque_familia_tick,
         # Os 6 robôs da Ouvidoria de 22/09 (cada um sai na hora se o modo da
         # tela estiver `desligado`).

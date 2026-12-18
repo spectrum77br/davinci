@@ -45,6 +45,7 @@ from app.services.advisory_lock import SYNC_NAMESPACE
 from app.services.marketplaces import flex_api
 from app.services.marketplaces.flex_api import ResultadoFlex
 from app.services.marketplaces.ml import ML_API_BASE
+from tests.flex_aprovacao import aprovar
 
 T0 = datetime(2026, 9, 1, tzinfo=UTC)
 
@@ -455,9 +456,9 @@ async def test_piloto_desliga_sozinho_e_liga_so_aprovado(db, mundo, monkeypatch)
     ).scalars().first()
     assert (log.estado_antes, log.estado_depois, log.modo) == ("ligado", "desligado", "piloto")
 
-    # A pessoa aprova o MLB1: o motor roda só para ele e liga.
+    # Aprovado (hoje, só o "Aprovar sozinho" aprova — M-1114): o motor roda só para ele e liga.
     ml.chamadas.clear()
-    res = await flex_motor.aprovar(mundo["conta_id"], "MLB1", por=mundo["dono_id"])
+    res = await aprovar(mundo["conta_id"], "MLB1", por=mundo["dono_id"])
     assert res["aplicado"] is True
     assert ml.chamadas == [("ler", "MLB1"), ("ligar", "MLB1")]
     est = await _estados(db)
@@ -467,11 +468,7 @@ async def test_piloto_desliga_sozinho_e_liga_so_aprovado(db, mundo, monkeypatch)
     assert est["MLB1"].aprovado_em is None
     assert est["MLB2"].aguardando_aprovacao is True  # o outro continua esperando
     trilha = await _trilha(db, "MLB1")
-    assert trilha[-2:] == [("aprovar", "ok"), ("ligar", "ok")]
-    quem = (
-        await db.execute(select(FlexLog.por).where(FlexLog.acao == "aprovar"))
-    ).scalar_one()
-    assert quem == mundo["dono_id"]
+    assert trilha[-1] == ("ligar", "ok")
 
     # Alguém desliga no painel do ML: o motor NÃO religa sozinho.
     ml.estado["MLB1"] = False
@@ -483,35 +480,11 @@ async def test_piloto_desliga_sozinho_e_liga_so_aprovado(db, mundo, monkeypatch)
 
 
 @pytest.mark.asyncio
-async def test_aprovar_respeita_a_regra(db, mundo, monkeypatch):
-    with pytest.raises(flex_motor.FlexRegraError) as e:
-        await flex_motor.aprovar(mundo["conta_id"], "MLB1", por=None)
-    assert e.value.codigo == "nao_avaliado"
-    await flex_motor.rodar_motor()
-    with pytest.raises(flex_motor.FlexRegraError) as e:
-        await flex_motor.aprovar(mundo["conta_id"], "MLB9", por=None)
-    assert e.value.codigo == "nao_elegivel"
-    with pytest.raises(flex_motor.FlexRegraError) as e:
-        await flex_motor.aprovar(mundo["outra_id"], "MLB50", por=None)
-    assert e.value.codigo == "conta_nao_permitida"
-    # Em observar a aprovação fica registrada, sem escrever.
-    res = await flex_motor.aprovar(mundo["conta_id"], "MLB1", por=mundo["dono_id"])
-    assert (res["aprovado"], res["aplicado"]) == (True, False)
-    assert mundo["ml"].escritas == []
-    est = await _estados(db)
-    assert est["MLB1"].aprovado_por == mundo["dono_id"]
-    monkeypatch.setattr(mundo["cfg"], "flex_modo", "desligado")
-    with pytest.raises(flex_motor.FlexRegraError) as e:
-        await flex_motor.aprovar(mundo["conta_id"], "MLB1", por=None)
-    assert e.value.codigo == "flex_desligado"
-
-
-@pytest.mark.asyncio
 async def test_saldo_flex_histerese_e_pedidos_flex(db, mundo, monkeypatch):
     monkeypatch.setattr(mundo["cfg"], "flex_modo", "ativo")
     ml = mundo["ml"]
     await flex_motor.rodar_motor()
-    await flex_motor.aprovar(mundo["conta_id"], "MLB1", por=None)
+    await aprovar(mundo["conta_id"], "MLB1", por=None)
     assert ml.estado["MLB1"] is True
 
     # Venda Flex de 3 ainda reservando no .ci: saldo 5 - 3 = 2 → entre 1 e 3,
@@ -645,7 +618,7 @@ async def test_ligar_confere_o_saldo_no_bling(db, mundo, monkeypatch):
     ml = mundo["ml"]
     await flex_motor.rodar_motor()
     mundo["bling"]["dg053.sp"] = 1
-    res = await flex_motor.aprovar(mundo["conta_id"], "MLB1", por=None)
+    res = await aprovar(mundo["conta_id"], "MLB1", por=None)
     assert res["aplicado"] is False
     assert ("ligar", "MLB1") not in ml.chamadas
     assert ["dg053.sp"] in mundo["consultas_bling"]
@@ -787,7 +760,7 @@ async def test_recusa_403_nao_repete_ate_aprovar_de_novo(db, mundo, monkeypatch)
     ml.ligar_resposta["MLB1"] = ResultadoFlex(flex_api.INELEGIVEL, status_http=403,
                                               detalhe="item down")
     await flex_motor.rodar_motor()
-    await flex_motor.aprovar(mundo["conta_id"], "MLB1", por=None)
+    await aprovar(mundo["conta_id"], "MLB1", por=None)
     est = await _estados(db)
     assert est["MLB1"].desejado == "inelegivel"
     assert est["MLB1"].recusa == "403 item down"
@@ -801,9 +774,9 @@ async def test_recusa_403_nao_repete_ate_aprovar_de_novo(db, mundo, monkeypatch)
     assert ("ligar", "MLB1") not in ml.chamadas
     assert (await _estados(db))["MLB1"].desejado == "inelegivel"
 
-    # Uma pessoa manda tentar de novo (o anúncio foi corrigido): liga.
+    # Aprovado de novo (o anúncio foi corrigido): liga.
     del ml.ligar_resposta["MLB1"]
-    res = await flex_motor.aprovar(mundo["conta_id"], "MLB1", por=None)
+    res = await aprovar(mundo["conta_id"], "MLB1", por=None)
     assert res["aplicado"] is True
     est = await _estados(db)
     assert (est["MLB1"].observado, est["MLB1"].recusa) == ("ligado", None)
@@ -847,7 +820,7 @@ async def test_gancho_do_pedido_flex_so_desliga_sem_ler(db, mundo, monkeypatch):
     monkeypatch.setattr(mundo["cfg"], "flex_modo", "piloto")
     ml = mundo["ml"]
     await flex_motor.rodar_motor()
-    await flex_motor.aprovar(mundo["conta_id"], "MLB1", por=None)
+    await aprovar(mundo["conta_id"], "MLB1", por=None)
     assert ml.estado["MLB1"] is True
     # Estado lido há tempo (não fresco) — o passe barato desliga mesmo assim.
     await db.execute(
@@ -902,7 +875,7 @@ async def test_emergencia_em_observar_so_simula(db, mundo):
     faria)" — a aprovação dada na fase observar NÃO pode sumir (antes sumia:
     o UPDATE rodava antes do `if not escreve`)."""
     await flex_motor.rodar_motor()
-    await flex_motor.aprovar(mundo["conta_id"], "MLB1", por=None)
+    await aprovar(mundo["conta_id"], "MLB1", por=None)
     resumo = await flex_motor.emergencia(por=mundo["dono_id"])
     assert resumo["escreve"] is False
     assert resumo["simulados"] == 2  # MLB9 e MLB77 (os ligados conhecidos)
@@ -923,8 +896,8 @@ async def test_emergencia_em_piloto_desliga_tudo_das_contas_permitidas(db, mundo
     monkeypatch.setattr(mundo["cfg"], "flex_modo", "piloto")
     ml = mundo["ml"]
     await flex_motor.rodar_motor()
-    await flex_motor.aprovar(mundo["conta_id"], "MLB1", por=None)
-    await flex_motor.aprovar(mundo["conta_id"], "MLB2", por=None)
+    await aprovar(mundo["conta_id"], "MLB1", por=None)
+    await aprovar(mundo["conta_id"], "MLB2", por=None)
     ml.chamadas.clear()
     resumo = await flex_motor.emergencia(por=mundo["dono_id"])
     assert sorted(ml.escritas) == [("desligar", "MLB1"), ("desligar", "MLB2")]
@@ -1177,84 +1150,7 @@ async def test_shipment_check_pede_a_reavaliacao(mundo, monkeypatch):
     assert pedidos[0][1].startswith("flex_reavaliar:")
 
 
-# ---- Desligar selecionados (12/11/2026) ----------------------------------------------
-
-
-@pytest.mark.asyncio
-async def test_desligar_selecionado_desliga_so_ele_e_nao_religa(db, mundo, monkeypatch):
-    """A pessoa marca UM anúncio ligado e clica em Desligar selecionados: só
-    ele é desligado, a aprovação sai, a trilha guarda quem foi e a rodada
-    seguinte NÃO religa — pede aprovação de novo (tem peça)."""
-    monkeypatch.setattr(mundo["cfg"], "flex_modo", "piloto")
-    ml = mundo["ml"]
-    await flex_motor.rodar_motor()
-    await flex_motor.aprovar(mundo["conta_id"], "MLB1", por=None)
-    await flex_motor.aprovar(mundo["conta_id"], "MLB2", por=None)
-    assert {e: ml.estado[e] for e in ("MLB1", "MLB2")} == {"MLB1": True, "MLB2": True}
-    ml.chamadas.clear()
-
-    res = await flex_motor.desligar(mundo["conta_id"], "MLB1", por=mundo["dono_id"])
-    assert res == {"modo": "piloto", "resultado": "ok"}
-    assert ml.escritas == [("desligar", "MLB1")]
-    est = await _estados(db)
-    assert est["MLB1"].observado == "desligado"
-    assert est["MLB1"].motivo == flex_motor.MOTIVO_DESLIGADO_POR_PESSOA
-    assert (est["MLB1"].aprovado_em, est["MLB1"].aguardando_aprovacao) == (None, False)
-    assert est["MLB2"].observado == "ligado"  # o outro fica como estava
-    log = (
-        await db.execute(
-            select(FlexLog).where(FlexLog.external_id == "MLB1").order_by(FlexLog.id.desc())
-        )
-    ).scalars().first()
-    assert (log.acao, log.resultado, log.por) == ("desligar", "ok", mundo["dono_id"])
-    assert (log.estado_antes, log.estado_depois) == ("ligado", "desligado")
-
-    # De novo: já está desligado — nada é chamado.
-    ml.chamadas.clear()
-    res = await flex_motor.desligar(mundo["conta_id"], "MLB1", por=mundo["dono_id"])
-    assert res["resultado"] == "ja_desligado"
-    assert ml.escritas == []
-
-    # A rodada não religa: com peça, espera uma pessoa aprovar outra vez.
-    await flex_motor.rodar_motor()
-    assert ("ligar", "MLB1") not in ml.chamadas
-    est = await _estados(db)
-    assert (est["MLB1"].observado, est["MLB1"].aguardando_aprovacao) == ("desligado", True)
-    assert est["MLB2"].observado == "ligado"
-
-
-@pytest.mark.asyncio
-async def test_desligar_so_em_piloto_e_conta_pronta(db, mundo, monkeypatch):
-    """Em observar não escreve; conta fora de flex_contas, anúncio nunca
-    avaliado e conta saindo de outra cidade (Piracicaba) são recusados sem
-    nenhuma chamada à plataforma."""
-    ml = mundo["ml"]
-    await flex_motor.rodar_motor()  # observar: lê e grava, não escreve
-    with pytest.raises(flex_motor.FlexRegraError) as e:
-        await flex_motor.desligar(mundo["conta_id"], "MLB9", por=None)
-    assert e.value.codigo == "nao_escreve"
-
-    monkeypatch.setattr(mundo["cfg"], "flex_modo", "piloto")
-    with pytest.raises(flex_motor.FlexRegraError) as e:
-        await flex_motor.desligar(mundo["outra_id"], "MLB50", por=None)
-    assert e.value.codigo == "conta_nao_permitida"
-    with pytest.raises(flex_motor.FlexRegraError) as e:
-        await flex_motor.desligar(mundo["conta_id"], "MLB404", por=None)
-    assert e.value.codigo == "nao_avaliado"
-
-    # A saída do Flex da conta passa a ser Piracicaba: o Flex dela não é desta
-    # tela (o "Desligar tudo" desligava esse também — 12/11/2026).
-    ml.assinatura = flex_api.AssinaturaFlex(
-        True, "in", "assinatura do Flex ativa",
-        origem_cep=ORIGEM_PIRACICABA, origem_cidade="Piracicaba",
-    )
-    await flex_motor.rodar_motor(origem="manual", reler_contas=True)
-    ml.chamadas.clear()
-    with pytest.raises(flex_motor.FlexRegraError) as e:
-        await flex_motor.desligar(mundo["conta_id"], "MLB9", por=None)
-    assert e.value.codigo == "conta_nao_pronta"
-    assert "Piracicaba" in e.value.detalhe
-    assert ml.escritas == []
+# ---- Desligar selecionados (12/11/2026): saiu na M-1114 (18/12/2026) ----------------------
 
 
 # ---- 13/11/2026: ligado POR FORA do DaVinci não ganha a histerese ------------
@@ -1366,7 +1262,7 @@ async def test_religado_por_fora_depois_de_desligado_perde_a_histerese(db, mundo
     monkeypatch.setattr(mundo["cfg"], "flex_modo", "ativo")
     ml = mundo["ml"]
     await flex_motor.rodar_motor()
-    await flex_motor.aprovar(mundo["conta_id"], "MLB1", por=None)
+    await aprovar(mundo["conta_id"], "MLB1", por=None)
     assert ml.estado["MLB1"] is True
     # Desligado no painel; depois religado por fora (app da loja).
     ml.estado["MLB1"] = False

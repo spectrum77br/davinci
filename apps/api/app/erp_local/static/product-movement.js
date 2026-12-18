@@ -580,6 +580,11 @@ function movSoAbrir(){
  // Produtos, senão Movimentação, senão Anúncios. Eduardo 12/12/2026: o pessoal do estoque sem a caixinha "Estoque —
  // aba Gerente" do grupo fica só com a Movimentação e abre nela.
  page='products';productsView=movSoAbasLista()[0][0];editingProduct=null;
+ // M-1114 (18/12/2026): o ?aba=anuncios do link antigo da Logística › Flex › Anúncios Flex abre os Anúncios de quem os
+ // vê (listings-tab.js: anuAbrirAba confere e tira o ?aba= do endereço); quem não os vê fica na 1ª aba de sempre.
+ if(typeof anuAbaPedida==='function'&&anuAbaPedida()&&!anuAbrirAba()){
+  try{const q=new URLSearchParams(location.search);q.delete('aba');const qs=q.toString();history.replaceState(null,'',`${location.pathname}${qs?'?'+qs:''}#products`);}catch(_){}
+ }
  try{history.replaceState(null,'',`${location.pathname}${location.search}#products`);}catch(_){}
  // M-795: a lista da Produtos de consulta só quando a tela abre nela (as outras abas não a usam; o clique nela lê).
  if(productsView===CONS_VIEW)consLer();

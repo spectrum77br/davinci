@@ -160,6 +160,8 @@ from app.models.flex import (
     FlexPedido,
     FlexRoboNaoMexe,
     FlexTagConta,
+    FlexTagDesligada,
+    FlexTagDesligou,
     FlexTagLeitura,
 )
 from app.models.garantia import (
@@ -602,6 +604,8 @@ __all__ = [
     "FlexPedido",
     "FlexRoboNaoMexe",
     "FlexTagConta",
+    "FlexTagDesligada",
+    "FlexTagDesligou",
     "FlexTagLeitura",
     "Logistica",
     "LogisticaMensagemCliente",

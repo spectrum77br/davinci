@@ -127,7 +127,8 @@ async def carregar_estoque_venda() -> str:
 
         # 11/12: limitada pela chave das regras novas (ESTOQUE_VENDA_PRIORIDADE_FLEX, nasce
         # desligada): o Estoque de venda já estava Ligado quando a M-707 foi publicada.
-        return usar_estoque_venda(await saldo_lojas_erp.estado_regras())
+        # M-1110 (18/12): com a chave do Flex (FLEX_PELO_ESTOQUE, nasce ligada), a do ERP.
+        return usar_estoque_venda(await saldo_lojas_erp.estado_flex())
     except Exception as exc:  # noqa: BLE001 — sem a posição, vale a de fábrica
         logger.warning("flex_estoque_venda_nao_leu", erro=str(exc)[:200])
         return usar_estoque_venda(ESTOQUE_DESLIGADO)
@@ -136,9 +137,14 @@ async def carregar_estoque_venda() -> str:
 def sem_aprovacao() -> bool:
     """M-707 item 6: o LIGAR sem aprovação e sem "desligado à mão", em qualquer posição do Estoque
     de venda — só com a chave das regras novas em "ligado" (ESTOQUE_VENDA_PRIORIDADE_FLEX). Com ela
-    desligada ou em observar, a aprovação de sempre (13/11/2026), letra por letra."""
+    desligada ou em observar, a aprovação de sempre (13/11/2026), letra por letra.
+
+    M-1110 (18/12/2026): a chave do Flex pelo Estoque (FLEX_PELO_ESTOQUE, nasce ligada) é a que
+    vale — ligada, sem aprovação; desligada, a regra acima, como antes."""
     from app.services import saldo_lojas_erp
 
+    if saldo_lojas_erp.flex_pelo_estoque():
+        return True
     return saldo_lojas_erp.chave_regras() == saldo_lojas_erp.REGRAS_LIGADO
 
 

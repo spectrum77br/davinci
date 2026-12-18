@@ -337,29 +337,15 @@ async def test_jobs_do_flex_que_esperam_a_trava_saem_sem_erro_na_ultima_tentativ
     async def _ocupado(**kw):
         return {"ocupado": True, "rodou": False}
 
-    async def _aprovado_ocupado(iid, ext, *, por=None, modo=None):
-        return {"ocupado": True, "aplicado": False}
-
     monkeypatch.setattr(flex_motor, "rodar_motor", _ocupado)
-    monkeypatch.setattr(flex_motor, "aplicar_aprovado", _aprovado_ocupado)
 
     with pytest.raises(Retry):
         await worker.flex_reavaliar_run({"job_try": 1})
     r = await worker.flex_reavaliar_run({"job_try": worker._FLEX_REAVALIAR_TENTATIVAS})
     assert r["fica_para_a_varredura"] is True
 
-    iid = str(uuid.uuid4())
-    with pytest.raises(Retry):
-        await worker.flex_aprovado_run({"job_try": 9}, iid, "MLB1")
-    r = await worker.flex_aprovado_run(
-        {"job_try": worker._FLEX_APROVADO_TENTATIVAS}, iid, "MLB1"
-    )
-    assert r["fica_para_a_varredura"] is True
-    aprovado = next(
-        f for f in worker.WorkerSettings.functions
-        if getattr(f, "name", None) == "flex_aprovado_run"
-    )
-    assert aprovado.max_tries == worker._FLEX_APROVADO_TENTATIVAS
+    # (M-1114, 18/12/2026: o flex_aprovado_run, do Aprovar por anúncio, saiu.)
+    assert not hasattr(worker, "flex_aprovado_run")
     assert worker.WorkerSettings.max_tries == worker._FLEX_REAVALIAR_TENTATIVAS
 
     # O botão "Sincronizar" da tela Flex (achado da revisão): ocupado não sai

@@ -37,8 +37,31 @@ function productsEntrar(){
  if(productsEntrou||page!=='products')return;
  productsEntrou=true;
  if(editingProduct||location.hash.slice(1).split('/')[1])return;
+ if(anuAbaPedida()&&anuAbrirAba())return;
  if(typeof gerenteAbaVisivel==='function'&&gerenteAbaVisivel())productsView=GERENTE_VIEW;
 }
+// M-1114 (18/12/2026): o Estoque aberto já na aba Anúncios — /erp?embed=1&aba=anuncios#products (o quadro que nasce
+// pelo link) ou a mensagem erp-abrir-anuncios da moldura (components/ErpTelas.vue, o quadro já carregado). O link
+// antigo da sub-aba Logística › Flex › Anúncios Flex (que saiu) leva para cá, onde mora o botão Flex. Só para quem vê
+// a aba (o completo, ou a consulta com as abas de anúncios); o ?aba= sai do endereço (um F5 não abre de novo).
+const anuAbaPedida=()=>{try{return new URLSearchParams(location.search).get('aba')==='anuncios';}catch(_){return false;}};
+function anuAbrirAba(){
+ if(!(erpNivel==='completo'||erpPessoa?.anuncios===true))return false;
+ page='products';productsView='listings';editingProduct=null;
+ try{
+  const q=new URLSearchParams(location.search);
+  if(q.has('aba')){q.delete('aba');const qs=q.toString();history.replaceState(history.state,'',`${location.pathname}${qs?'?'+qs:''}#products`);}
+ }catch(_){}
+ return true;
+}
+window.addEventListener('message',e=>{
+ if(e.origin!==location.origin||e.source!==window.parent||e.data?.tipo!=='erp-abrir-anuncios')return;
+ // Um cadastro de produto aberto fica como está (a pessoa está nele).
+ if(editingProduct)return;
+ if(!anuAbrirAba())return;
+ productsEntrou=true;
+ if(erpNivel==='movimentacao'||typeof state!=='undefined'&&state)render();
+});
 function productViewTabs(){if(typeof flexAcessoEnsure==='function')flexAcessoEnsure();return `<div id="products-view-tabs" class="reference-tabs products-view-tabs" role="tablist" aria-label="Produtos e anúncios">${productViewsDaPessoa().map(([id,label])=>`<button type="button" role="tab" data-products-view="${id}" aria-selected="${productViewOn(id)}" class="${productViewOn(id)?'active':''}">${label}</button>`).join('')}</div>`;}
 
 // Colunas na ordem de fábrica (M-162 item 5): chave, nome (no Layout e no cabeçalho) e largura em px
@@ -514,21 +537,199 @@ function anuFiltrarMenu(){
  const menu=open?`<div class="catalog-bar-menu lst-menu lst-filtrar" data-lst-menu-box="filtrar" role="group" aria-label="Filtrar"><div class="catalog-bar-menu-head"><button type="button" data-lst-filtrar-all>Marcar todas</button><span aria-hidden="true">·</span><button type="button" data-lst-filtrar-none>Limpar</button></div><div class="catalog-bar-options">${ANU_FLEX_FILTROS.map(grupo).join('')}</div></div>`:'';
  return `<div class="catalog-bar-filter" data-lst-menu-wrap><button type="button" class="catalog-bar-button${on?' is-filtered':''}" data-lst-menu="filtrar" aria-haspopup="true" aria-expanded="${open}">Filtrar${catalogBarIcons.down}</button>${menu}</div>`;
 }
+// ─── M-1113 (18/12/2026): o botão "Flex" da aba Anúncios ─────────────────────────────────────────────────────────
+// Pedido do dono: "coloque dentro da tabela Estoque › Anúncios um Botão chamado flex. Nesse botão tem que existir uma
+// forma de desligar o flex das tags". Logo depois do "Atualizar", só nesta aba (o gancho anuTab.flex; a Produto x
+// Anúncio usa a mesma barra e não o tem). Aparece pela resposta de GET /api/flex/tags (M-1112): o DaVinci responde 404
+// a quem não vê o Flex; para quem entra na consulta com as abas de anúncios, nivel.js deixa só essa leitura sair. Com
+// alguma tag desligada fica cheio da cor do tema (.is-filtered). A janela "Flex": uma linha por tag (A–Z), o
+// interruptor só para administrador (pode_mudar; os outros o veem travado), as confirmações e o andamento do trabalho
+// ("Desligando… N de M"), relido a cada 10 s com a janela aberta. Quem manda é a rota (PUT /api/flex/tags/{tag_id}:
+// só administrador), que confere de novo.
+const ANU_FLEX_RELER_MS=10000;
+const ANU_FLEX_TOPO='O Flex fica ligado em todo anúncio com saldo no armazém da conta. A cada 1 hora o sistema confere as lojas e liga de novo o que estiver desligado. Só desliga com saldo 0 ou quando a tag é desligada aqui.';
+const ANU_FLEX_RODAPE='As tags e contas vêm de Cadastros › Contas, coluna Flex. Só administrador liga ou desliga.';
+const ANU_FLEX_NAO_CONTROLA='O sistema ainda não liga nem desliga pelo saldo nestas contas.';
+let anuFlex={state:'',dados:null,erroEm:0,promise:null};
+let anuFlexJanela=null;
+const anuFlexN=n=>Number(n||0).toLocaleString('pt-BR');
+const anuFlexMarca=d=>`${d?.tags?.length?'1':'0'}${(d?.tags||[]).some(t=>!t.ligado)?'1':'0'}`;
+// A leitura e a gravação daqui não dependem do flex-tab.js (há telas que carregam só parte dos arquivos): o mesmo
+// pedido do fxApi, com o erro do DaVinci em e.status/e.detail.
+async function anuFlexApi(url,{method='GET',body}={}){
+ const r=await fetch(url,{method,credentials:'same-origin',headers:{Accept:'application/json',...(body!==undefined?{'Content-Type':'application/json'}:{})},body:body!==undefined?JSON.stringify(body):undefined});
+ let d=null;try{d=await r.json();}catch(_){}
+ if(!r.ok){const e=new Error(String(r.status));e.status=r.status;e.detail=d&&typeof d==='object'?d.detail:null;throw e;}
+ return d;
+}
+const anuFlexErro=e=>{const det=e?.detail&&typeof e.detail==='object'&&!Array.isArray(e.detail)?e.detail:null;const c=Array.isArray(e?.detail)?'formulario':det?.code||null;return c==='so_admin'?'Só administrador liga ou desliga o Flex.':det?.detalhe||c||(e?.status?`erro ${e.status}`:'Sem resposta do DaVinci. Tente de novo.');};
+function anuFlexLer(){
+ if(anuFlex.state==='loading')return anuFlex.promise;
+ const antes=anuFlex.state==='ok'?anuFlexMarca(anuFlex.dados):'';
+ anuFlex={...anuFlex,state:'loading'};
+ anuFlex.promise=anuFlexApi('/api/flex/tags')
+  .then(d=>{anuFlex={state:'ok',dados:d,erroEm:0,promise:null};})
+  .catch(e=>{anuFlex={state:e?.status===404||e?.status===403?'sem':'erro',dados:anuFlex.dados,erroEm:Date.now(),promise:null};})
+  .finally(()=>{
+   // A barra só é redesenhada quando o botão muda (aparece, some ou troca de cor).
+   const agora=anuFlex.state==='ok'?anuFlexMarca(anuFlex.dados):'';
+   if(agora!==antes&&anuOnTab())anuRender();
+   anuFlexDesenhar();
+  });
+ return anuFlex.promise;
+}
+function anuFlexBotao(){
+ if(!anuFlex.state||anuFlex.state==='erro'&&Date.now()-anuFlex.erroEm>60000)anuFlexLer();
+ const d=anuFlex.state==='sem'?null:anuFlex.dados;
+ if(!d)return '';
+ const off=(d.tags||[]).some(t=>!t.ligado);
+ return `<button type="button" class="catalog-bar-button${off?' is-filtered':''}" data-anu-flex aria-haspopup="dialog" title="${off?'Há tag com o Flex desligado':'Ligar e desligar o Flex por tag'}">Flex</button>`;
+}
+// "por FULANO em dd/mm às hh:mm" (o horário de Brasília, como o resto da tela). A data é lida aqui mesmo (revisão de
+// 18/12/2026: o fxData mora no flex-tab.js, que nem toda página carrega).
+const anuFlexData=iso=>{if(!iso)return null;const d=new Date(iso);return Number.isNaN(d.getTime())?null:d;};
+function anuFlexQuando(iso){
+ const d=anuFlexData(iso);if(!d)return '';
+ const p=k=>d.toLocaleString('pt-BR',{timeZone:'America/Sao_Paulo',...k});
+ return `${p({day:'2-digit',month:'2-digit'})} às ${p({hour:'2-digit',minute:'2-digit',hour12:false})}`;
+}
+// "o Mercado Livre recusa ligar" / "a Shopee recusa ligar" / os dois.
+function anuFlexQuemRecusa(plats){
+ const art=p=>p==='Shopee'?`a ${p}`:`o ${p}`,l=(plats||[]).filter(Boolean);
+ if(!l.length)return 'a loja recusa ligar';
+ return l.length===1?`${art(l[0])} recusa ligar`:`${l.map(art).join(' e ')} recusam ligar`;
+}
+function anuFlexNaLoja(t){
+ const linhas=[];
+ const n=(v,um,muitos)=>`${anuFlexN(v)} ${Number(v)===1?um:muitos}`;
+ if(t.ligados>0)linhas.push(`<div data-anu-flex-ligados>${n(t.ligados,'ligado','ligados')}</div>`);
+ if(t.desligados_com_saldo>0)linhas.push(`<div class="anu-flex-laranja" data-anu-flex-com-saldo>${n(t.desligados_com_saldo,'desligado com saldo','desligados com saldo')}<small>${t.ligado?'ligam na próxima varredura':'ligam quando a tag for ligada'}</small></div>`);
+ if(t.nao_autorizados>0)linhas.push(`<div class="anu-flex-vermelho" data-anu-flex-nao-autorizados>${n(t.nao_autorizados,'não autorizado','não autorizados')}<small>${esc(anuFlexQuemRecusa(t.nao_autorizados_plataformas))}</small></div>`);
+ if(t.religados_30d>0)linhas.push(`<div class="anu-flex-cinza" data-anu-flex-religados>${n(t.religados_30d,'religado em 30 dias','religados em 30 dias')}</div>`);
+ const fora=(t.contas||[]).filter(c=>!c.controla);
+ if(fora.length)linhas.push(`<div class="anu-flex-laranja" data-anu-flex-nao-controla>${fora.length===(t.contas||[]).length?esc(ANU_FLEX_NAO_CONTROLA):`O sistema ainda não liga nem desliga pelo saldo em: ${esc(fora.map(c=>c.conta).join(', '))}.`}</div>`);
+ return linhas.join('')||'<span class="anu-flex-cinza">—</span>';
+}
+// O andamento do trabalho: "Desligando… N de M"; sem o total ainda (o job conferindo as contas), só "Desligando…".
+function anuFlexAndamento(a){
+ const txt=a.acao==='ligar'?'Ligando…':'Desligando…';
+ return Number(a.total)>0?`${txt} ${anuFlexN(a.feitos)} de ${anuFlexN(a.total)}`:txt;
+}
+function anuFlexLinha(t,pode){
+ const j=anuFlexJanela,id=String(t.tag_id),ocupada=j?.ocupada===id;
+ const contas=(t.contas_por_plataforma||[]).map(p=>`<div>${esc(p.plataforma)}: ${esc((p.contas||[]).join(', '))}</div>`).join('')||'—';
+ const anda=t.andamento?`<div class="anu-flex-anda" data-anu-flex-andamento>${anuFlexAndamento(t.andamento)}</div>`:'';
+ // Revisão de 18/12/2026: o que o último Ligar não conseguiu voltar (a tag ligada, nenhum trabalho rodando). Quem pode
+ // mudar tenta de novo (o PUT ligado=true com a tag já ligada põe o job de ligar outra vez).
+ const nv=Number(t.nao_voltaram)||0;
+ const naoVoltaram=t.ligado&&!t.andamento&&nv>0?`<div class="anu-flex-laranja" data-anu-flex-nao-voltaram>${anuFlexN(nv)} ${nv===1?'não voltou':'não voltaram'}${pode?` <button type="button" class="anu-flex-link" data-anu-flex-tentar="${esc(id)}"${ocupada?' disabled':''}>Tentar de novo</button>`:''}</div>`:'';
+ const quem=!t.ligado&&(t.desligada_por||t.desligada_em)?`<div class="anu-flex-cinza" data-anu-flex-quem>por ${esc(t.desligada_por||'—')}${t.desligada_em?` em ${esc(anuFlexQuando(t.desligada_em))}`:''}</div>`:'';
+ const trava=!pode||ocupada;
+ const dica=pode?'':' title="Só administrador liga ou desliga"';
+ const chave=`<label class="product-switch anu-flex-chave${trava?' is-apagado':''}"${dica}><span><input type="checkbox" data-anu-flex-tag="${esc(id)}" aria-label="Flex da tag ${esc(t.tag)}"${t.ligado?' checked':''}${trava?' disabled':''}${ocupada?' aria-busy="true"':''}><i></i><small>${t.ligado?'Ligado':'Desligado'}</small></span></label>`;
+ return `<tr data-anu-flex-linha="${esc(id)}"><td class="anu-flex-tag">${esc(t.tag)}</td><td>${contas}</td><td>${anuFlexNaLoja(t)}</td><td>${chave}${quem}${anda}${naoVoltaram}</td></tr>`;
+}
+function anuFlexDesenhar(){
+ const j=anuFlexJanela;if(!j||!j.dialog.isConnected)return;
+ const d=anuFlex.dados,corpo=j.dialog.querySelector('[data-anu-flex-corpo]');
+ if(!d){corpo.innerHTML=`<p class="anu-flex-cinza">${anuFlex.state==='erro'?'Não deu para ler o Flex agora. Tente de novo em instantes.':'Carregando…'}</p>`;return;}
+ const tags=[...(d.tags||[])].sort((a,b)=>String(a.tag).localeCompare(String(b.tag),'pt-BR'));
+ corpo.innerHTML=tags.length?`<table class="pm-fin-tabela anu-flex-tabela"><thead><tr><th>Tag</th><th>Contas</th><th>Na loja agora</th><th>Flex</th></tr></thead><tbody>${tags.map(t=>anuFlexLinha(t,d.pode_mudar===true)).join('')}</tbody></table>`:'<p class="anu-flex-cinza">Nenhuma conta tem tag na coluna Flex de Cadastros › Contas.</p>';
+ const erro=j.dialog.querySelector('[data-anu-flex-erro]');erro.textContent=j.erro||'';erro.hidden=!j.erro;
+}
+function anuFlexAbrir(){
+ anuFlexFechar();
+ const d=openProductDialog('anu-flex','Flex',`<button type="button" class="pm-fin-x" data-anu-flex-fechar aria-label="Fechar" title="Fechar">×</button><p class="anu-flex-topo">${esc(ANU_FLEX_TOPO)}</p><div class="anu-flex-corpo" data-anu-flex-corpo></div><p class="p2-dialog-error" role="alert" data-anu-flex-erro hidden></p><p class="anu-flex-rodape">${esc(ANU_FLEX_RODAPE)}</p><div class="form-footer"><button type="button" class="secondary" data-anu-flex-fechar>Fechar</button></div>`);
+ d.classList.add('pm-fin-dialog','anu-flex-dialog');d.tabIndex=-1;
+ const j={dialog:d,erro:'',ocupada:null,timer:null};anuFlexJanela=j;
+ d.addEventListener('click',e=>{
+  if(e.target.closest('[data-anu-flex-fechar]')){anuFlexFechar();return;}
+  const tentar=e.target.closest('[data-anu-flex-tentar]');if(tentar&&!tentar.disabled)anuFlexTentar(tentar.dataset.anuFlexTentar);
+ });
+ d.addEventListener('change',e=>{const inp=e.target.closest('[data-anu-flex-tag]');if(inp)anuFlexMudar(inp.dataset.anuFlexTag,inp.checked);});
+ d.addEventListener('close',()=>{if(anuFlexJanela===j)anuFlexFechar();});
+ // Relê a cada 10 s enquanto a janela está aberta e há trabalho rodando (o andamento de cada tag).
+ j.timer=setInterval(()=>{if(!d.isConnected){anuFlexFechar();return;}if((anuFlex.dados?.tags||[]).some(t=>t.andamento))anuFlexLer();},ANU_FLEX_RELER_MS);
+ anuFlexDesenhar();anuFlexLer();
+ d.focus();
+}
+function anuFlexFechar(){
+ const j=anuFlexJanela;if(!j)return;anuFlexJanela=null;clearInterval(j.timer);
+ if(j.dialog.isConnected){if(typeof j.dialog.close==='function'&&j.dialog.open)j.dialog.close();else j.dialog.remove();}
+}
+// A confirmação (título, texto, "Voltar" e o botão do pedido): resolve true só no botão de confirmar.
+function anuFlexConfirmar(titulo,corpoHtml,ok,perigo){
+ return new Promise(resolve=>{
+  const d=openProductDialog('anu-flex-confirma',esc(titulo),`<div class="anu-flex-confirma">${corpoHtml}<div class="form-footer"><button type="button" class="secondary" data-anu-flex-nao>Voltar</button><button type="button"${perigo?' class="danger"':''} data-anu-flex-sim>${esc(ok)}</button></div></div>`);
+  d.classList.add('anu-flex-confirma-dialog');
+  let feito=false;const fim=v=>{if(feito)return;feito=true;if(d.isConnected){if(typeof d.close==='function'&&d.open)d.close();else d.remove();}resolve(v);};
+  d.querySelector('[data-anu-flex-sim]').addEventListener('click',()=>fim(true));
+  d.querySelector('[data-anu-flex-nao]').addEventListener('click',()=>fim(false));
+  d.addEventListener('close',()=>fim(false));
+  d.querySelector('[data-anu-flex-nao]').focus();
+ });
+}
+// O PUT da tag (ligar, desligar ou o "Tentar de novo"): a resposta traz a lista nova. Erro: a mensagem do servidor na
+// própria janela e a lista relida do servidor (revisão de 18/12/2026: no 503 a tag já mudou lá — a fila é que não
+// pegou —, então desvirar o interruptor mostrava o contrário do real).
+async function anuFlexEnviar(j,id,ligar,antesDados=anuFlex.dados){
+ const antes=anuFlexMarca(antesDados);
+ j.erro='';j.ocupada=String(id);
+ anuFlexDesenhar();
+ try{
+  const d=await anuFlexApi(`/api/flex/tags/${encodeURIComponent(id)}`,{method:'PUT',body:{ligado:ligar}});
+  anuFlex={state:'ok',dados:d,erroEm:0,promise:null};
+ }catch(e){
+  j.erro=anuFlexErro(e);
+  if(anuFlexJanela===j)j.ocupada=null;
+  await anuFlexLer();
+  // Sem resposta nem na releitura: a janela volta como estava antes do clique.
+  if(anuFlex.state!=='ok')anuFlex.dados=antesDados;
+ }finally{
+  if(anuFlexJanela===j)j.ocupada=null;
+  anuFlexDesenhar();
+  // O botão da barra troca de cor quando a primeira tag desliga ou a última liga.
+  if(anuFlexMarca(anuFlex.dados)!==antes&&anuOnTab())anuRender();
+ }
+}
+// "Tentar de novo" (o que não voltou no último Ligar): sem confirmação — é ligar de novo o que já devia estar ligado.
+function anuFlexTentar(id){
+ const j=anuFlexJanela;if(!j||j.ocupada)return;
+ return anuFlexEnviar(j,id,true);
+}
+async function anuFlexMudar(id,ligar){
+ const j=anuFlexJanela,t=(anuFlex.dados?.tags||[]).find(x=>String(x.tag_id)===String(id));
+ if(!j||!t||j.ocupada){anuFlexDesenhar();return;}
+ const contas=(t.contas_por_plataforma||[]).map(p=>`<li>${esc(p.plataforma)}: ${esc((p.contas||[]).join(', '))}</li>`).join('');
+ const sim=ligar
+  ?await anuFlexConfirmar(`Ligar o Flex da tag ${t.tag}?`,`<p>O sistema liga de novo o Flex dos anúncios com saldo no ${esc(t.tag)}.</p>`,`Ligar o Flex da ${t.tag}`,false)
+  :await anuFlexConfirmar(`Desligar o Flex da tag ${t.tag}?`,`<p>O sistema desliga o Flex de ${anuFlexN(t.ligados)} ${Number(t.ligados)===1?'anúncio ligado':'anúncios ligados'} nas contas:</p><ul class="anu-flex-contas">${contas}</ul><p>Enquanto estiver desligado aqui, o sistema não liga de novo, e desliga outra vez se alguém ligar na conta.</p>`,`Desligar o Flex da ${t.tag}`,true);
+ if(anuFlexJanela!==j)return;
+ if(!sim){anuFlexDesenhar();return;}  // o interruptor volta como estava
+ // O interruptor muda na hora; a resposta traz a lista nova (com o andamento).
+ const antesDados=anuFlex.dados;
+ anuFlex.dados={...anuFlex.dados,tags:anuFlex.dados.tags.map(x=>String(x.tag_id)===String(id)?{...x,ligado:ligar}:x)};
+ await anuFlexEnviar(j,id,ligar,antesDados);
+}
+document.addEventListener('click',e=>{
+ if(!e.target.closest?.('[data-anu-flex]')||!anuOnTab())return;
+ anuCloseAll();anuFlexAbrir();
+});
 // A barra: Buscar | Plataforma | Contas | Equipes | Filtrar (M-710, só a aba Anúncios: t.filtrar) | Layout | Excel |
-// Atualizar | contador. `atualizar` é o atualizarBotao(escopo, contas visíveis da aba). A busca vai até 300 letras, o
+// Atualizar | Flex (M-1113, só a aba Anúncios: t.flex) | contador. `atualizar` é o atualizarBotao(escopo, contas visíveis da aba). A busca vai até 300 letras, o
 // mesmo que o ERP aceita (o nome do anúncio inteiro, colado da coluna, cabe: o maior do DaVinci tem 189).
 const LST_QUERY_MAX=300;
 // Os filtros-botão da barra: Plataforma, Contas e Equipes na aba Anúncios; a aba pode dizer os seus (barFilters:
 // a Produto x Anúncio não tem o Equipes, M-810).
 const LST_BAR_FILTERS=['plataforma','conta','equipe'];
 function lstBar(t,count,atualizar){
- return `<form id="${t.barId}" class="catalog-bar" role="search" data-lst-bar><label class="catalog-bar-search">${catalogBarIcons.search}<input name="query" data-lst-focus="q" value="${esc(t.query())}" maxlength="${LST_QUERY_MAX}" placeholder="Buscar por SKU ou descrição..." aria-label="Buscar por SKU ou descrição" autocomplete="off"></label>${(t.barFilters||LST_BAR_FILTERS).map(k=>lstFilterMenu(t,k)).join('')}${t.filtrar?.()||''}${lstLayoutMenu(t)}<button type="button" class="catalog-bar-button" data-lst-excel ${t.excelBusy()?'disabled':''} title="${esc(t.excelTitle)}">${catalogBarIcons.download}Excel</button>${atualizar}${t.fim?t.fim(count):`<div class="catalog-bar-end"><span class="catalog-bar-count" data-lst-count>${count}</span></div>`}</form>`;
+ return `<form id="${t.barId}" class="catalog-bar" role="search" data-lst-bar><label class="catalog-bar-search">${catalogBarIcons.search}<input name="query" data-lst-focus="q" value="${esc(t.query())}" maxlength="${LST_QUERY_MAX}" placeholder="Buscar por SKU ou descrição..." aria-label="Buscar por SKU ou descrição" autocomplete="off"></label>${(t.barFilters||LST_BAR_FILTERS).map(k=>lstFilterMenu(t,k)).join('')}${t.filtrar?.()||''}${lstLayoutMenu(t)}<button type="button" class="catalog-bar-button" data-lst-excel ${t.excelBusy()?'disabled':''} title="${esc(t.excelTitle)}">${catalogBarIcons.download}Excel</button>${atualizar}${t.flex?.()||''}${t.fim?t.fim(count):`<div class="catalog-bar-end"><span class="catalog-bar-count" data-lst-count>${count}</span></div>`}</form>`;
 }
 function lstFilterChanged(t,focus){t.changed();anuRender();anuRefocus(focus);}
 // A aba Anúncios no formato de lstT().
 const anuTab={
  escopo:'anuncios',barId:'anuncios-bar',ordem:ANU_ORDEM,get columns(){return ordemLista(ANU_ORDEM);},filterNames:anuFilterNames,layoutFilters:anuLayoutFilters,off:anuOff,neutral:ANU_NEUTRO,codes:anuCodigos,
- options:anuOptions,shown:anuColumnShown,set:anuColumnSet,filtrar:anuFiltrarMenu,fim:count=>anuMarcaFim(count),
+ options:anuOptions,shown:anuColumnShown,set:anuColumnSet,filtrar:anuFiltrarMenu,flex:anuFlexBotao,fim:count=>anuMarcaFim(count),
  query:()=>anuQuery,search(value){anuQuery=value;anuOffset=0;anuMarcaLimpar();if(anuOnTab())anuRender();},
  changed(){anuOffset=0;anuMarcaLimpar();},page(step){anuOffset=Math.max(0,anuOffset+ANU_PAGE*step);},
  excel:()=>anuExcel(),excelBusy:()=>anuExcelBusy,excelTitle:'Baixar a lista inteira como está (Layout, filtros e busca)',

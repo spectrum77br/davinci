@@ -320,8 +320,8 @@ _REGRAS: list[tuple[re.Pattern[str], Callable[[re.Match[str]], str]]] = [
         re.compile(r"^a plataforma recusou ligar: (?:\d+ )?em promoção na Shopee: (?P<p>.+)$"),
         lambda m: (
             f"A Shopee não deixa mudar o envio de anúncio em promoção — este está em "
-            f"{m['p']}. Tire o anúncio da promoção no Seller Center (ou espere ela acabar) "
-            "e clique em Tentar novamente."
+            f"{m['p']}. Tire o anúncio da promoção no Seller Center (ou espere ela acabar)."
+            + _de_novo()
         ),
     ),
     (
@@ -329,30 +329,66 @@ _REGRAS: list[tuple[re.Pattern[str], Callable[[re.Match[str]], str]]] = [
         re.compile(r"^a plataforma recusou ligar: .*has promotion.*$"),
         lambda m: (
             "A Shopee não deixa mudar o envio de anúncio em promoção (desconto da loja, "
-            "Oferta Relâmpago ou campanha). Tire o anúncio da promoção no Seller Center e "
-            "clique em Tentar novamente — se ainda estiver em promoção, o sistema mostra qual."
+            "Oferta Relâmpago ou campanha). Tire o anúncio da promoção no Seller Center."
+            + _de_novo()
+        ),
+    ),
+    (
+        # M-1112 (18/12/2026): a tag da conta desligada no botão Flex de Estoque › Anúncios.
+        re.compile(r"^Desligado no botão Flex por (?P<quem>.+) em (?P<dia>\d\d/\d\d)$"),
+        lambda m: (
+            f"Desligado no botão Flex (Estoque › Anúncios) por {m['quem']} em {m['dia']}: o "
+            "sistema não liga o Flex nesta conta até um administrador ligar a tag de novo, e "
+            "desliga outra vez se alguém ligar na conta."
+        ),
+    ),
+    (
+        # M-1111 (18/12/2026): a recusa que não é passageira, com a varredura de 1 hora.
+        re.compile(r"^Não autorizado: (?P<x>.+)$"),
+        lambda m: (
+            f"Não autorizado: a loja recusa ligar o Flex ({m['x']}). O sistema tenta 1 vez por "
+            "dia por 7 dias e depois para; volta sozinho se o Flex aparecer ligado na loja ou "
+            "se o anúncio voltar a ativo."
         ),
     ),
     (
         re.compile(r"^a plataforma recusou ligar: (?P<x>.+)$"),
-        lambda m: (
-            f"A plataforma não aceitou ligar o Flex ({m['x']}). Só tenta de novo se uma "
-            "pessoa aprovar outra vez."
-        ),
+        lambda m: f"A plataforma não aceitou ligar o Flex ({m['x']})." + _de_novo(),
     ),
     (
         re.compile(r"^emergência: desligado por uma pessoa$"),
         lambda m: "Desligado pelo botão de emergência.",
     ),
     (
-        # Desligar selecionados (12/11/2026 — flex_motor.desligar).
+        # Desligar selecionados (12/11/2026 — flex_motor.desligar; saiu na M-1114, 18/12/2026:
+        # fica para as linhas gravadas antes).
         re.compile(r"^desligado por uma pessoa na tela$"),
         lambda m: (
-            "Desligado por uma pessoa (Desligar selecionados). Não volta a ligar sozinho: "
-            "com peça, fica esperando aprovação."
+            "Desligado por uma pessoa (Desligar selecionados). "
+            + (
+                "Volta a ligar pela regra do saldo."
+                if _pelo_estoque()
+                else "Não volta a ligar sozinho (o Aprovar saiu em 18/12)."
+            )
         ),
     ),
 ]
+
+
+def _pelo_estoque() -> bool:
+    """A chave FLEX_PELO_ESTOQUE (M-1110) está ligada?"""
+    from app.services import saldo_lojas_erp
+
+    return saldo_lojas_erp.flex_pelo_estoque()
+
+
+def _de_novo() -> str:
+    """Revisão de 18/12/2026: o "Tentar novamente" e o Aprovar saíram na M-1114. Com a chave do
+    Flex pelo Estoque, a varredura de 1 hora tenta de novo sozinha (o Não autorizado, 1 vez por dia
+    por 7 dias); sem ela (a volta pela chave), nada tenta de novo sozinho."""
+    if _pelo_estoque():
+        return " O sistema tenta de novo sozinho na varredura de 1 hora."
+    return " O sistema não tenta de novo sozinho."
 
 
 def motivo_claro(motivo: str | None, local: flex_local.LocalFlex | None = None) -> str | None:

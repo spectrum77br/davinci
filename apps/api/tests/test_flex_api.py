@@ -1,7 +1,8 @@
 """API do Flex por anúncio (routers/flex.py — projeto Flex, etapa 3).
 
 Mesma permissão da Logística: `logistica:view` vê, `logistica:edit` age
-(sincronizar, aprovar, emergência); admin passa. Nada sai da máquina: o
+(sincronizar); admin passa. M-1114 (18/12/2026): o Aprovar e o Desligar por
+anúncio saíram (404) e a emergência é só do administrador (403 "so_admin"). Nada sai da máquina: o
 cliente do marketplace é falso e o "Sincronizar" só enfileira (pool falso).
 """
 
@@ -224,6 +225,9 @@ async def test_config_sem_segredo(client: AsyncClient, cena, auth_as: Callable):
     assert (c["modo"], c["pode_escrever"]) == ("observar", False)
     assert (c["n_liga"], c["n_desliga"], c["max_anuncios_por_familia"]) == (3, 1, 0)
     assert c["shopee_canais"] == ["90022"]
+    # Revisão de 18/12/2026: a chave do Flex pelo Estoque (desligada nos testes de antes, conftest)
+    # e o teto de ligar por conta, para os textos da Logística › Flex.
+    assert (c["flex_pelo_estoque"], c["teto_ligar_por_conta"]) == (False, 500)
     contas = {x["id"]: x for x in c["contas"]}
     assert contas[str(cena["conta_id"])] == {
         "id": str(cena["conta_id"]),
@@ -264,11 +268,13 @@ async def test_permissoes(client: AsyncClient, cena, make_user, auth_as: Callabl
     assert (await client.get("/api/flex/log")).status_code == 200
     assert (await client.post("/api/flex/emergencia")).status_code == 403
     assert (await client.post("/api/flex/sincronizar")).status_code == 403
-    r = await client.post(f"/api/flex/anuncios/{cena['conta_id']}/MLB1/aprovar")
-    assert r.status_code == 403
 
+    # M-1114: quem edita a Logística não aperta a emergência — só o administrador.
     edita = await make_user(permissions={"logistica": {"view": True, "edit": True}})
     auth_as(edita)
+    r = await client.post("/api/flex/emergencia")
+    assert (r.status_code, r.json()["detail"]["code"]) == (403, "so_admin")
+    auth_as(cena["admin"])
     assert (await client.post("/api/flex/emergencia")).status_code == 200
 
 
@@ -291,82 +297,14 @@ async def test_anuncios_com_filtros(client: AsyncClient, cena, auth_as: Callable
 
 
 @pytest.mark.asyncio
-async def test_aprovar(client: AsyncClient, cena, db: AsyncSession, auth_as: Callable):
+async def test_aprovar_e_desligar_por_anuncio_sairam(client: AsyncClient, cena, auth_as: Callable):
+    """M-1114: o Aprovar e o "Desligar selecionados" da sub-aba Anúncios Flex saíram — 404."""
     auth_as(cena["admin"])
     base = f"/api/flex/anuncios/{cena['conta_id']}"
-    r = await client.post(f"{base}/MLB1/aprovar")
-    assert r.status_code == 200
-    corpo = r.json()
-    # Em observar fica só a aprovação: nada é escrito na plataforma.
-    assert (corpo["aprovado"], corpo["aplicado"], corpo["modo"]) == (True, False, "observar")
-    assert corpo["estado"]["aprovado_por"] == str(cena["admin"].id)
-    assert corpo["estado"]["aguardando_aprovacao"] is False
-
-    r = await client.post(f"{base}/MLB3/aprovar")
-    assert (r.status_code, r.json()["detail"]["code"]) == (409, "nao_elegivel")
-    r = await client.post(f"{base}/MLB404/aprovar")
-    assert (r.status_code, r.json()["detail"]["code"]) == (404, "nao_avaliado")
-    r = await client.post(f"/api/flex/anuncios/{uuid.uuid4()}/MLB1/aprovar")
-    assert (r.status_code, r.json()["detail"]["code"]) == (403, "conta_nao_permitida")
-
-
-@pytest.mark.asyncio
-async def test_aprovar_em_piloto_liga_na_hora(
-    client: AsyncClient, cena, db: AsyncSession, auth_as: Callable, monkeypatch
-):
-    monkeypatch.setattr(cena["cfg"], "flex_modo", "piloto")
-    chamadas: list[tuple[str, str]] = []
-
-    class ML:
-        async def ler_assinatura_flex(self):
-            return flex_api.AssinaturaFlex(
-                True, "in", origem_cep="09750000", origem_cidade="São Bernardo do Campo"
-            )
-
-        async def ler_flex(self, item):
-            chamadas.append(("ler", item))
-            return flex_api.ResultadoFlex(flex_api.OK, has_flex=False)
-
-        async def ligar_flex(self, item):
-            chamadas.append(("ligar", item))
-            return flex_api.ResultadoFlex(flex_api.OK, has_flex=True, status_http=204)
-
-    async def _montar(integ):
-        return ML()
-
-    monkeypatch.setattr(flex_motor, "montar_cliente", _montar)
-
-    # Antes de ligar, o saldo do .sp é conferido no Bling (de mentira aqui).
-    async def _saldos_bling(skus):
-        return dict.fromkeys(skus, 5)
-
-    monkeypatch.setattr(flex_motor, "saldos_bling", _saldos_bling)
-    # O motor recalcula com o saldo de agora: precisa do .sp no banco.
-    from app.models import Product, ProductLink
-
-    p_ci = Product(user_id=cena["admin"].id, sku="dg053.ci", name="x", stock=9, situacao="A")
-    p_sp = Product(user_id=cena["admin"].id, sku="dg053.sp", name="x", stock=5, situacao="A")
-    db.add_all([p_ci, p_sp])
-    await db.flush()
-    db.add(
-        ProductLink(
-            user_id=cena["admin"].id,
-            product_id=p_ci.id,
-            integration_id=cena["conta_id"],
-            platform=IntegrationPlatform.ML,
-            external_id="MLB1",
-            stock=3,
-        )
-    )
-    await db.commit()
-
-    auth_as(cena["admin"])
-    r = await client.post(f"/api/flex/anuncios/{cena['conta_id']}/MLB1/aprovar")
-    assert r.status_code == 200
-    corpo = r.json()
-    assert corpo["aplicado"] is True
-    assert corpo["estado"]["observado"] == "ligado"
-    assert chamadas == [("ler", "MLB1"), ("ligar", "MLB1")]
+    for acao in ("aprovar", "desligar"):
+        r = await client.post(f"{base}/MLB1/{acao}")
+        assert r.status_code == 404, (acao, r.text)
+    assert cena["fila"].jobs == []
 
 
 @pytest.mark.asyncio
@@ -514,7 +452,8 @@ async def test_telas_do_flex_respeitam_a_equipe(
 ):
     """Achado da revisão: /api/flex/* não aplicava o escopo por equipe — o
     usuário da equipe 7 via anúncios, trilha e pedidos de todas as contas,
-    aprovava anúncio de outra equipe e a emergência desligava tudo."""
+    aprovava anúncio de outra equipe e a emergência desligava tudo. (M-1114:
+    o Aprovar saiu e a emergência é só do administrador.)"""
     monkeypatch.setattr(cena["cfg"], "flex_contas", f"{cena['conta_id']}, {equipe['loja7']}")
     auth_as(equipe["membro"])
     corpo = (await client.get("/api/flex/anuncios")).json()
@@ -525,16 +464,8 @@ async def test_telas_do_flex_respeitam_a_equipe(
     assert [c["id"] for c in (await client.get("/api/flex/config")).json()["contas"]] == [
         str(equipe["loja7"])
     ]
-    r = await client.post(f"/api/flex/anuncios/{cena['conta_id']}/MLB1/aprovar")
-    assert (r.status_code, r.json()["detail"]["code"]) == (403, "fora_do_escopo")
-    r = await client.post(f"/api/flex/anuncios/{equipe['loja7']}/MLB70/aprovar")
-    assert r.status_code == 200
-    # Emergência: só as contas da equipe (a "vita" tem o MLB2 ligado).
-    corpo = (await _emergencia(client, cena))["resumo"]
-    assert corpo["alvos"] == 0 and corpo["simulados"] == 0
-    # A emergência do membro é dele: o andamento não aparece para outro.
-    ultima = (await client.get("/api/flex/emergencia/ultima")).json()
-    assert ultima["resumo"]["alvos"] == 0
+    r = await client.post("/api/flex/emergencia")
+    assert (r.status_code, r.json()["detail"]["code"]) == (403, "so_admin")
 
     # O admin continua vendo tudo.
     auth_as(cena["admin"])
@@ -677,42 +608,6 @@ async def test_config_mostra_o_flex_de_cada_conta(
     assert c["flex_motivo"] == "conta sem Flex ativo no ML (status pending)"
     assert (c["descoberta_total"], c["descoberta_novos"], c["descoberta_ok"]) == (1545, 12, True)
 
-    # E aprovar um anúncio dela: a conta não pode (409), nada é gravado.
-    r = await client.post(f"/api/flex/anuncios/{cena['conta_id']}/MLB1/aprovar")
-    assert (r.status_code, r.json()["detail"]["code"]) == (409, "conta_sem_flex")
-
-
-@pytest.mark.asyncio
-async def test_aprovar_shopee_so_leitura_e_409(
-    client: AsyncClient, cena, db: AsyncSession, auth_as: Callable, monkeypatch
-):
-    loja = Integration(
-        user_id=cena["admin"].id,
-        platform=IntegrationPlatform.SHOPEE,
-        name="loja",
-        credentials=encrypt_json({"access_token": "t"}),
-    )
-    db.add(loja)
-    await db.flush()
-    loja_id = loja.id
-    db.add(
-        FlexAnuncioEstado(
-            integration_id=loja_id,
-            external_id="777",
-            plataforma="shopee",
-            desejado="ligado",
-            motivo="saldo Flex 5",
-            observado="desligado",
-            aguardando_aprovacao=False,
-            tentativas=0,
-        )
-    )
-    await db.commit()
-    monkeypatch.setattr(cena["cfg"], "flex_contas", f"{cena['conta_id']},{loja_id}")
-    auth_as(cena["admin"])
-    r = await client.post(f"/api/flex/anuncios/{loja_id}/777/aprovar")
-    assert (r.status_code, r.json()["detail"]["code"]) == (409, "shopee_so_leitura")
-
 
 @pytest.mark.asyncio
 async def test_emergencia_em_andamento_nao_cria_outra(
@@ -756,58 +651,6 @@ async def test_emergencia_sem_fila_avisa_e_marca_falhou(
     assert (r.status_code, r.json()["detail"]["code"]) == (503, "fila_indisponivel")
     ultima = (await client.get("/api/flex/emergencia/ultima")).json()
     assert ultima["status"] == "falhou" and "fila" in ultima["erro"]
-
-
-@pytest.mark.asyncio
-async def test_desligar_selecionado(
-    client: AsyncClient, cena, db: AsyncSession, auth_as: Callable, monkeypatch
-):
-    """POST …/desligar ("Desligar selecionados", 12/11/2026): em observar é
-    409; em piloto, conta pronta, desliga o anúncio e devolve o estado."""
-    auth_as(cena["admin"])
-    base = f"/api/flex/anuncios/{cena['conta_id']}"
-    r = await client.post(f"{base}/MLB2/desligar")
-    assert (r.status_code, r.json()["detail"]["code"]) == (409, "nao_escreve")
-
-    monkeypatch.setattr(cena["cfg"], "flex_modo", "piloto")
-    # Conta sem a leitura do Flex dela: não está pronta — nada é chamado.
-    r = await client.post(f"{base}/MLB2/desligar")
-    assert (r.status_code, r.json()["detail"]["code"]) == (409, "conta_nao_pronta")
-
-    chamadas: list[tuple[str, str]] = []
-
-    class ML:
-        async def desligar_flex(self, item):
-            chamadas.append(("desligar", item))
-            return flex_api.ResultadoFlex(flex_api.OK, has_flex=False, status_http=204)
-
-    async def _montar(integ):
-        return ML()
-
-    monkeypatch.setattr(flex_motor, "montar_cliente", _montar)
-    db.add(
-        FlexConta(
-            integration_id=cena["conta_id"],
-            plataforma="ml",
-            flex_ativo=True,
-            status="in",
-            origem_cep="09750000",
-            origem_cidade="São Bernardo do Campo",
-            origem_lida_em=datetime.now(UTC),
-            lido_em=datetime.now(UTC),
-        )
-    )
-    await db.commit()
-    r = await client.post(f"{base}/MLB2/desligar")
-    assert r.status_code == 200, r.text
-    corpo = r.json()
-    assert (corpo["resultado"], corpo["desligado"], corpo["modo"]) == ("ok", True, "piloto")
-    assert corpo["estado"]["observado"] == "desligado"
-    assert chamadas == [("desligar", "MLB2")]
-    r = await client.post(f"{base}/MLB404/desligar")
-    assert (r.status_code, r.json()["detail"]["code"]) == (404, "nao_avaliado")
-    r = await client.post(f"/api/flex/anuncios/{uuid.uuid4()}/MLB1/desligar")
-    assert (r.status_code, r.json()["detail"]["code"]) == (403, "conta_nao_permitida")
 
 
 @pytest.mark.asyncio

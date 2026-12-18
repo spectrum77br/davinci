@@ -808,6 +808,46 @@ async def ler_saldos_regras() -> Leitura:
     return leitura_com_regras(await ler_saldos())
 
 
+# M-1110 (18/12/2026): o Flex com chave própria (config `flex_pelo_estoque`, FLEX_PELO_ESTOQUE,
+# nasce LIGADA). Ligada, o Flex usa a posição do Estoque de venda como o ERP diz, sem a trava das
+# regras novas — que segue valendo para a Prioridade, o brinde e a Troca do Atendimento.
+# Desligada, o Flex volta a passar pela trava (`com_regras`), como antes.
+
+
+def flex_pelo_estoque() -> bool:
+    """A chave do Flex pelo Estoque (M-1110) está ligada?"""
+    return bool(getattr(get_settings(), "flex_pelo_estoque", False))
+
+
+def posicao_flex(posicao: str) -> str:
+    """A posição do Estoque de venda que vale para o Flex: com a chave dele ligada, a do ERP; sem
+    ela, a limitada pela chave das regras novas (`com_regras`)."""
+    if flex_pelo_estoque():
+        return posicao if posicao in (OBSERVAR, LIGADO) else DESLIGADO
+    return com_regras(posicao)
+
+
+async def estado_flex() -> str:
+    """`estado()` para o Flex (M-1110)."""
+    if flex_pelo_estoque():
+        return posicao_flex(await estado())
+    return await estado_regras()
+
+
+def leitura_flex(leitura: Leitura) -> Leitura:
+    """A leitura com a posição que vale para o Flex (M-1110)."""
+    posicao = posicao_flex(leitura.estado)
+    return leitura if posicao == leitura.estado else replace(leitura, estado=posicao)
+
+
+async def ler_saldos_flex() -> Leitura:
+    """`ler_saldos()` para o Flex (M-1110): com a chave dele ligada, a leitura como veio do ERP;
+    sem ela, a das regras novas (`ler_saldos_regras`)."""
+    if flex_pelo_estoque():
+        return leitura_flex(await ler_saldos())
+    return await ler_saldos_regras()
+
+
 async def ler_saldos() -> Leitura:
     """A leitura do Estoque de venda (M-705) para quem decide pelo Estoque (Prioridade, Flex,
     trava da NF): uma por volta, fresca do ERP, com a trava de leitura incompleta. Não grava
@@ -1220,10 +1260,11 @@ async def rodada(session: AsyncSession) -> dict[str, Any]:
         await _avisar_incompleta(leitura)
         return {"estado": leitura.estado, "incompleta": leitura.motivo}
     await redis.set(CONTAGEM, leitura.produtos)
-    if com_regras(leitura.estado) != DESLIGADO:
+    if posicao_flex(leitura.estado) != DESLIGADO:
         from app.services import flex_motor  # M-707 item 5: o Flex na hora, por esta mesma leitura
 
-        await flex_motor.estoque_no_minuto(leitura_com_regras(leitura))
+        # M-1110: a posição que vale para o Flex (a chave dele, ou a das regras novas).
+        await flex_motor.estoque_no_minuto(leitura_flex(leitura))
     if leitura.estado == OBSERVAR:
         await _guardar(VAZIO)
         await _mudou_de_posicao(session, antes, OBSERVAR)

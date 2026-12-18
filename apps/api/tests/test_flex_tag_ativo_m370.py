@@ -51,6 +51,7 @@ from app.services import (
 )
 from app.services.marketplaces import flex_api
 from scripts import flex_tag_entrada_m370 as entrada
+from tests.flex_aprovacao import aprovar
 from tests.test_flex_motor import FakeML
 from tests.test_flex_tag_conta_m365 import SBC, Cenario, _exemplo, c  # noqa: F401 — c é a fixture
 
@@ -326,16 +327,10 @@ async def test_conta_sem_tag_em_uso(c, db):  # noqa: F811
     assert (await _em_uso(db))["poofy"] == (None, None)
     assert not any("poofy" in str(e) for e in _escritas(c))
 
-    # Aprovar e o vigia: também não.
-    with pytest.raises(flex_motor.FlexRegraError) as erro:
-        await flex_motor.aprovar(c.iid["espera"], "901", por=c.dono)
-    assert erro.value.codigo == "conta_fora_da_origem"
+    # O vigia: também não. (M-1114: o Aprovar e o "Desligar selecionados" saíram.)
     prontas = await vigia_flex._contas_prontas(db)
     assert c.iid["nova"] in prontas and c.iid["espera"] not in prontas
     assert len(prontas) == 11
-    # O botão à mão continua igual.
-    r = await flex_motor.desligar(c.iid["espera"], "9019", por=c.dono)
-    assert r["resultado"] == "ok"
 
 
 async def test_alterar_local_nao_muda_a_conta_em_uso(c, db):  # noqa: F811
@@ -382,7 +377,7 @@ async def test_troca_de_tag_vale_na_rodada_seguinte(c, db):  # noqa: F811
     assert (estados["MLBatlas3"].saldo_sp, estados["MLBatlas3"].aguardando_aprovacao) == (9, True)
     assert estados["MLBfiore0"].saldo_sp == 16  # as outras, como antes
     # O saldo conferido no Bling ao ligar é o da tag da conta.
-    r = await flex_motor.aprovar(c.iid["atlas"], "MLBatlas3", por=c.dono)
+    r = await aprovar(c.iid["atlas"], "MLBatlas3", por=c.dono)
     assert r["aplicado"] and c.ml.estado["MLBatlas3"]
 
 

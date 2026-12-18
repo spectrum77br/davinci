@@ -1532,6 +1532,18 @@ class Settings(BaseSettings):
     # Só muda com o ok do dono: ESTOQUE_VENDA_PRIORIDADE_FLEX no .env (o mesmo da api e dos
     # workers), recriando api, worker e worker_sync.
     estoque_venda_prioridade_flex: str = "desligado"
+    # M-1110 (18/12/2026): o Flex pelo Estoque do DaVinci, com chave própria (o dono aprovou que
+    # nasça LIGADA). Ligada, o Flex usa a posição do Estoque de venda como o ERP diz (sem a trava
+    # acima, que segue só para a Prioridade, o brinde e a Troca do Atendimento — a M-706 continua
+    # desligada): liga com Disponível 1 ou mais no armazém da conta (Cadastros › Contas, coluna
+    # Flex), desliga com 0, sem consultar o Bling e sem "Esperando aprovação" nem "desligado à
+    # mão". Desligada (FLEX_PELO_ESTOQUE=false no .env): o Flex volta a passar pela trava acima,
+    # como antes da M-1110 — MAS não é bem o de antes (revisão de 18/12/2026): o Aprovar e o
+    # "Tentar de novo" saíram na M-1114, então o "desligado à mão" (com a chave das regras novas
+    # desligada) e a recusa da plataforma ("a plataforma recusou ligar") ficam presos: nada os
+    # solta pela tela (o "Aprovar sozinho" não solta o desligado à mão). Voltar só com o dono
+    # sabendo disso.
+    flex_pelo_estoque: bool = True
 
     # Threema IDs (vírgula) avisados quando o sweep move um pedido pra
     # Aguardando Cancelamento por estoque negativo. Vazio = aviso desligado

@@ -1386,17 +1386,9 @@ CUIDADOS: dict[str, tuple[str, str]] = {
         "apaga",
         "Se o certificado já tem PDF, o novo entra no lugar e o antigo some de vez; baixe o antigo antes e confira a linha.",
     ),
-    "POST /api/flex/anuncios/{integration_id}/{external_id}/aprovar": (
-        "loja",
-        "Liga o Flex no anúncio de verdade: só aprove se houver peça no local para entregar no prazo.",
-    ),
-    "POST /api/flex/anuncios/{integration_id}/{external_id}/desligar": (
-        "loja",
-        "Desliga o Flex do anúncio na loja na hora e pode derrubar venda: confira se é o anúncio certo.",
-    ),
     "POST /api/flex/emergencia": (
         "loja",
-        "Desliga o Flex de TODOS os anúncios das contas liberadas e apaga as aprovações: só em emergência e com ordem do dono.",
+        "Só administrador. O Flex de todas as tags fica desligado até ser ligado de novo em Estoque › Anúncios › Flex (e desliga também as contas do Flex sem tag): só em emergência e com ordem do dono.",
     ),
     "POST /api/flex/pedidos/{bling_id}/acertado": (
         "estoque",
@@ -2374,6 +2366,10 @@ CUIDADOS: dict[str, tuple[str, str]] = {
     "PUT /api/flex/local": (
         "loja",
         "Trocar o local de saída faz o robô mexer em outras contas e usar outro estoque, e o que ficar ligado fora do local ele deixa de controlar.",
+    ),
+    "PUT /api/flex/tags/{tag_id}": (
+        "loja",
+        "Desliga o Flex de todas as contas da tag até um administrador ligar de novo; só com ordem do dono.",
     ),
     "PUT /api/garantias/sac/{sac_id}/custo": (
         "financeiro",
