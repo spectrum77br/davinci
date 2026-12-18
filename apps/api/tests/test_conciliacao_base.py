@@ -2119,6 +2119,8 @@ async def test_vincular_pelo_numero_da_plataforma(db, make_user, auth_as, client
         "301500", "2000018600988674", datetime(2026, 10, 2, 12, tzinfo=UTC), "48.00", 20.0
     )
     segundo_item.item_index = 1
+    # revisão (18/12): linha de item velha, sem bling_id, também não vira "outro pedido"
+    segundo_item.bling_id = None
     db.add(segundo_item)
     await db.commit()
     auth_as(await make_user(permissions={"conciliacao": {"view": True, "edit": True}}))
@@ -2144,6 +2146,8 @@ async def test_vincular_pelo_numero_da_plataforma(db, make_user, auth_as, client
     assert r.status_code == 200, r.text
     assert r.json()["movimento"]["pedido_bling"] == "301500" and r.json()["status"] == "manual"
     assert r.json()["pedido_numeroloja"] == "2000018600988674"
+    await db.refresh(pend)
+    assert pend.bling_id == 3015000  # o bling_id do pedido, não o vazio da linha velha
     # o nº de hoje continua valendo e devolve o nº na plataforma também
     r = await client.patch(url, json={"pedido_bling": "301500"})
     assert r.status_code == 200 and r.json()["pedido_numeroloja"] == "2000018600988674"

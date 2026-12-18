@@ -3750,17 +3750,24 @@ async def marcar_movimento(
         ).first()
         if alvo is None and digitado:
             # 17/12 (M-1069): o nº do pedido na plataforma também vincula. Uma linha por
-            # item no bling_orders: conta o nº de pedido DISTINTO; pack do ML com 2 ou mais
-            # pedidos não escolhe sozinho
+            # item no bling_orders: conta o nº de pedido DISTINTO (agrupa por número; um item
+            # com bling_id vazio não vira "outro pedido"); pack do ML com 2 ou mais pedidos não
+            # escolhe sozinho
+            from sqlalchemy import func
+
             achados = (
                 await session.execute(
-                    select(BlingOrder.numero, BlingOrder.bling_id, BlingOrder.numeroloja)
+                    select(
+                        BlingOrder.numero,
+                        func.max(BlingOrder.bling_id),
+                        func.max(BlingOrder.numeroloja),
+                    )
                     .where(
                         BlingOrder.numeroloja == digitado,
                         BlingOrder.numero.isnot(None),
                         BlingOrder.loja.in_(lojas_bling or {"-"}),
                     )
-                    .distinct()
+                    .group_by(BlingOrder.numero)
                     .order_by(BlingOrder.numero)
                 )
             ).all()
