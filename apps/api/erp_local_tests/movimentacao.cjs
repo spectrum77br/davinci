@@ -2084,3 +2084,46 @@ test('M-1018 com a M-258: quem só tem a Movimentação vê o símbolo + o núme
  assert.ok(textos.slice(0,5).every(t=>t.tagName==='SPAN'));
  assert.equal(d.querySelector('[data-mov-quadro] [data-open-order]'),null,'não abre a venda');
 });
+
+// ─── 18/12/2026 (revisão do código só no ERP): o saldo que o servidor não sabe (null) nunca vira 0 na tela ──────────────
+// O servidor manda saldo e reserva null para o código que só o ERP tem sem saldo conhecido. Antes a tela passava tudo por
+// movNum (Number(null) = 0): Saldo 0, Estoque 0 e o 0 nas somas. Agora: "—" na célula (com a dica), a soma que o leva
+// fica "—" (a da linha, a do Total e a da tag no Layout, como o Total da lista Produtos), no filtro ele fica com o Zerado
+// (como nas listas Produtos) e no Excel a célula sai vazia, nunca 0.
+test('18/12: saldo desconhecido (null) — "—" na linha, nas somas, no Total e no Layout; Zerado no filtro; vazio no Excel; a releitura troca',async()=>{
+ const desconhecido=(sku,o)=>({...linha(sku,o),saldo:null,reserva:null});
+ const extras=()=>[...produtos(),desconhecido('a001.dv',{nome:'Fone A001 Preto .dv',descricao:'Fone A001 .dv',categoria:'Acessórios',numero:'a001',tag:'.dv',tag_envio:'.dv',condicao:'Novo'}),
+  desconhecido('dg099.pi',{nome:'Celular DG099 .pi',categoria:'Celular',numero:'dg099',tag:'.pi',tag_envio:'.pi',entrada:1})];
+ const e=comSoma(comFiltros(await setupProdutos(({f})=>{f.mudar=extras;}))),{d}=e;
+ // O código só com ele: Saldo, Reserva, a tag e o Total "—" (nunca 0); a dica diz por quê.
+ assert.equal(e.numeros('dg099'),'dg099 | 1 | — | — | —');assert.equal(e.text('dg099','.pi'),'—');assert.equal(e.text('dg099','Total'),'—');
+ assert.match(e.cell('dg099','Saldo').title,/desconhecido/);
+ // Na linha de vários códigos: a soma que o leva fica "—"; as outras tags, as de sempre; a tag clicada mostra a dela.
+ assert.equal(e.numeros('a001'),'a001 | 1 | 41 | — | —');assert.equal(e.text('a001','Total'),'—');
+ assert.deepEqual(['.cd','.ci','.dv','.pi','.ra','.sp'].map(t=>e.text('a001',t)),['200','414','—','477','488','195']);
+ await e.clicar('a001','.ci');assert.equal(e.numeros('a001'),'a001.ci | — | 10 | 414 | —');
+ await e.clicar('a001','.dv');assert.equal(e.numeros('a001'),'a001.dv | — | — | — | —');await e.clicar('a001','Total');
+ // O Total da lista: Saldo e Reserva "—" (com a dica); sem os desconhecidos na lista, os números de sempre.
+ assert.equal(e.soma(),'Total dos 127 produtos (14) | 2 | 49 | — | — | — | — |  | ');
+ assert.match(d.querySelector('[data-mov-soma=saldo]').title,/desconhecido/);
+ await e.buscar('a006');assert.equal(e.soma(),'Total de 1 produto (14) | — | 2 | 738 | 3 | — | — |  | ');
+ assert.equal(d.querySelector('[data-mov-soma=saldo]').title,'');await e.buscar('');
+ // O saldo das tags no Layout: a que tem um desconhecido fica "—"; a tag sem código, 0, como antes.
+ await e.menu('layout');
+ assert.equal([...d.querySelectorAll('.p2-layout-tag')].map(l=>`${l.querySelector('label').textContent} ${l.querySelector('[data-mov-tag-saldo]').textContent}`).join(' | '),'.cd 935 | .ci 534 | .dv — | .pi — | .ra 488 | .sp 199');
+ await e.menu('layout');
+ // Filtro pelo sinal: o desconhecido fica com o Zerado (como nas listas Produtos), nunca com o Positivo.
+ await e.so('saldo','Positivo');assert.ok(!e.skus().includes('dg099')&&!e.skus().includes('a001'));
+ await e.so('saldo','Zerado');assert.deepEqual(e.skus().filter(s=>['a001','dg099','a020'].includes(s)),['a001','a020','dg099']);await e.limpo('saldo');
+ // Excel: a célula do desconhecido vazia (null), nunca 0; a tag sem código continua 0.
+ d.querySelector('[data-mov-excel]').click();await settle();
+ const [,cab,lin]=plain(e.t.planilhas.at(-1)),de=n=>{const l=lin.find(l=>l[cab.indexOf('Código')]===n);return Object.fromEntries(['.cd','.ci','.dv','.pi','.ra','.sp','Total','Entrada','Saída','Saldo','Reserva'].map(h=>[h,l[cab.indexOf(h)]]));};
+ assert.deepEqual(de('dg099'),{'.cd':0,'.ci':0,'.dv':0,'.pi':null,'.ra':0,'.sp':0,Total:null,Entrada:1,'Saída':0,Saldo:null,Reserva:null});
+ assert.deepEqual(de('a001'),{'.cd':200,'.ci':414,'.dv':null,'.pi':477,'.ra':488,'.sp':195,Total:null,Entrada:1,'Saída':41,Saldo:null,Reserva:null});
+ // A releitura automática: o ERP passou a saber o saldo do a001.dv; a linha e as somas trocam no lugar.
+ const veio=await releitura(e),tabela=d.querySelector('table.mov-grid');
+ e.f.mudar=()=>extras().map(r=>r.sku==='a001.dv'?{...r,saldo:7,reserva:0}:r);await veio(['a001.sp']);
+ assert.equal(d.querySelector('table.mov-grid'),tabela,'sem redesenhar');
+ assert.equal(e.numeros('a001'),'a001 | 1 | 41 | 1.787 | 6');assert.equal(e.text('a001','Total'),'1.781');assert.equal(e.text('a001','.dv'),'7');
+ assert.equal(e.soma(),'Total dos 127 produtos (14) | 2 | 49 | — | — | — | — |  | ','o dg099 continua sem saldo');
+});

@@ -16,11 +16,12 @@ numa base SQLite temporária), ligado por httpx.ASGITransport no lugar da rede i
 from __future__ import annotations
 
 import json
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, timedelta
 from zoneinfo import ZoneInfo
 
 import httpx
 import pytest
+from sqlalchemy import select
 
 from app.erp_local import bling_mirror
 from app.erp_local.api import create_app
@@ -44,6 +45,10 @@ def _host_do_erp() -> str:
 
 def _hoje() -> str:
     return datetime.now(BRT).date().isoformat()
+
+
+def _ontem() -> str:
+    return (datetime.now(BRT).date() - timedelta(days=1)).isoformat()
 
 
 @pytest.fixture
@@ -431,3 +436,64 @@ async def test_uma_leitura_da_consulta_para_a_lista_inteira(
     pedidos.clear()
     assert (await _detalhe(client, "entradas", "a001.pi")).status_code == 200
     assert [p for p in pedidos if p.url.path == ROTA_CONSULTA] == []
+
+
+async def _conferir(client, sku: str, dia: str, marcar: bool = True):
+    return await client.post(
+        "/api/estoque/check",
+        params={
+            "section": "estoque",
+            "reference_id": sku,
+            "reference_date": dia,
+            "conferido": "true" if marcar else "false",
+        },
+    )
+
+
+@pytest.mark.asyncio
+async def test_conferido_de_outro_dia_aceita_o_codigo_so_no_erp(
+    db, client, auth_as, make_user, erp, monkeypatch
+):
+    """18/12/2026 (revisão): a lista mostra o código que só o ERP tem em qualquer período, e a tela
+    deixa marcar o Conferido de qualquer dia único. O ✓ de um dia que não é hoje só olhava a cópia
+    do Bling (403 tag_not_allowed em dg053.pi); agora aceita o que a lista mostra (`na_lista`)."""
+    paris = await _pessoa(make_user, db, "paris", ["pi"])
+    await _copia(db, paris)
+    auth_as(paris)
+    ontem = _ontem()
+    assert {"dg053.pi", "semsaldo.pi"} <= {x["sku"] for x in await _lista(client, ontem, ontem)}
+    for sku in ("a001.pi", "dg053.pi", "semsaldo.pi"):
+        r = await _conferir(client, sku, ontem)
+        assert r.status_code == 200, (sku, r.text)
+    marcados = {x["sku"] for x in await _lista(client, ontem, ontem) if x["conferido"]}
+    assert marcados == {"a001.pi", "dg053.pi", "semsaldo.pi"}
+    # O saldo congelado do código só no ERP fica vazio (nada inventado, nunca 0); o da cópia é o
+    # de sempre (o saldo vivo da cópia, como antes).
+    marcas = {
+        c.reference_id: (c.saldo_virtual, c.reserved, c.estoque_catalogo)
+        for c in (
+            await db.execute(select(StockCheck).where(StockCheck.user_id == paris.id))
+        ).scalars()
+    }
+    assert marcas == {
+        "a001.pi": (5, 0, None),
+        "dg053.pi": (None, None, None),
+        "semsaldo.pi": (None, None, None),
+    }
+    # Desmarcar também vale.
+    assert (await _conferir(client, "dg053.pi", ontem, marcar=False)).status_code == 200
+    marcados = {x["sku"] for x in await _lista(client, ontem, ontem) if x["conferido"]}
+    assert marcados == {"a001.pi", "semsaldo.pi"}
+
+    # Continuam fora: outra tag, armazém excluído no ERP, o que a cópia tira (inativo, com outra
+    # grafia), kit, serviço e o que nem existe.
+    for sku in ("dg053.ci", "dg073.pi", "dg012.pi", "kitx.pi", "frete.pi", "nada.pi"):
+        r = await _conferir(client, sku, ontem)
+        assert (r.status_code, r.json()["detail"]) == (403, {"code": "tag_not_allowed"}), sku
+
+    # Com a estoque-consulta do ERP fora: o código só no ERP fica recusado, como antes (nenhum
+    # erro novo); o da cópia segue aceito.
+    _sem_consulta(monkeypatch)
+    r = await _conferir(client, "dg054.pi", ontem)
+    assert (r.status_code, r.json()["detail"]) == (403, {"code": "tag_not_allowed"})
+    assert (await _conferir(client, "a001.pi", ontem)).status_code == 200
