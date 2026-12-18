@@ -73,7 +73,7 @@ function servidorDe(dados) {
   return (method, url, body) => {
     if (dados.erro?.[`${method} ${url}`]) throw dados.erro[`${method} ${url}`]
     if (url === '/api/equipes/cadastro') return dados.equipes
-    if (url === '/api/financeiro/agentes/fornecedor') return FORNECEDORES
+    if (url === '/api/financeiro/parceiros?ativos=1') return FORNECEDORES
     const fornecedor = () => FORNECEDORES.find((f) => f.id === body.fornecedor_id) ?? null
     if (method === 'POST' && url === '/api/equipes') {
       if (dados.equipes.some((e) => e.nome.toLowerCase() === body.nome.toLowerCase())) throw recusa(409, 'equipe_repetida', `Já existe a equipe ${body.nome}.`)
@@ -140,7 +140,7 @@ async function montar({ role = 'admin', erro, equipes = EQUIPES() } = {}) {
 const ROTA = '/api/equipes'
 const LOTE = `${ROTA}/excluir-varios`
 const CADASTRO = ['GET', `${ROTA}/cadastro`]
-const LER_FORNECEDORES = ['GET', '/api/financeiro/agentes/fornecedor']
+const LER_FORNECEDORES = ['GET', '/api/financeiro/parceiros?ativos=1']
 const JANELA = '[data-janela="cadastro"]'
 const EXCLUIR = '[data-janela="selecao-lote"]'
 const botaoExcluir = (t) => t.todos(`${EXCLUIR} button`).find((b) => texto(b) === 'Excluir')
@@ -165,7 +165,8 @@ const E = (t) => t.linhas().map((l) => l[0])
   {
     const t = await montar()
     assert.deepEqual(t.chamadas(), [CADASTRO], 'lê só o cadastro (os fornecedores, só ao abrir a janela)')
-    assert.deepEqual(t.todos('thead th').map(texto), ['', 'Nome', 'Fornecedor', 'Comissão', 'Contas', 'Usuários'])
+    // M-1103: a coluna, o campo e o Excel dizem "Parceiro"; a lista, os parceiros ATIVOS (?ativos=1).
+    assert.deepEqual(t.todos('thead th').map(texto), ['', 'Nome', 'Parceiro', 'Comissão', 'Contas', 'Usuários'])
     assert.deepEqual(t.linhas(), [
       ['Equipe 1', '—', '12,50%', '3', 'Ana, zeca'],
       ['Equipe 2', 'Alfa Inventada', '0,40%', '1', 'bia'],
@@ -231,7 +232,7 @@ const E = (t) => t.linhas().map((l) => l[0])
     const bytes = Buffer.from(await baixados[0].arrayBuffer())
     assert.deepEqual([...bytes.subarray(0, 3)], [0xef, 0xbb, 0xbf], 'o BOM')
     assert.deepEqual(bytes.subarray(3).toString('utf8').split('\n'), [
-      '"Nome","Fornecedor","Comissão (%)","Contas","Usuários"',
+      '"Nome","Parceiro","Comissão (%)","Contas","Usuários"',
       '"Equipe 1","—","12,50","Amora (Amazon) · loja 2 (ML) · loja 10 (ML)","Ana, zeca"',
       '"Equipe 2","Alfa Inventada","0,40","loja-b (Shopee)","bia"',
       '"Equipe 10","—","","—","—"',
@@ -252,7 +253,7 @@ const E = (t) => t.linhas().map((l) => l[0])
     t.chamadas()
     await t.clicar('[data-acao="incluir"]')
     assert.deepEqual(t.chamadas(), [LER_FORNECEDORES], 'a lista dos fornecedores a cada abertura')
-    assert.match(texto(t.um(JANELA)), /^Incluir equipe Nome \* Fornecedor — Alfa Inventada Zeta Inventada Da lista de Cadastros › Financeiro › Fornecedor\. Opcional\. Comissão % Porcentagem, de 0 a 100, com até 2 casas\. Opcional\. Cancelar Salvar$/)
+    assert.match(texto(t.um(JANELA)), /^Incluir equipe Nome \* Parceiro — Alfa Inventada Zeta Inventada Da lista de Cadastros › Financeiro › Parceiro\. Opcional\. Comissão % Porcentagem, de 0 a 100, com até 2 casas\. Opcional\. Cancelar Salvar$/)
     assert.deepEqual(t.opcoes('[data-campo="cadastro-fornecedor"]'), ['—', 'Alfa Inventada', 'Zeta Inventada'])
     assert.equal(t.um('[data-campo="cadastro-nome"]').maxLength, 120)
     assert.equal(t.um('[data-campo="cadastro-comissao"]').getAttribute('inputmode'), 'decimal')
@@ -332,7 +333,7 @@ const E = (t) => t.linhas().map((l) => l[0])
     // O 0,00 é um valor: tirar manda null; vazio → 1 manda o número.
     await abrir('Vendas Norte')
     assert.equal(t.um('[data-campo="cadastro-comissao"]').value, '0,00')
-    assert.deepEqual(t.opcoes('[data-campo="cadastro-fornecedor"]'), ['—', 'Alfa Inventada', 'Fora da Lista', 'Zeta Inventada'], 'o da linha aparece mesmo fora da lista')
+    assert.deepEqual(t.opcoes('[data-campo="cadastro-fornecedor"]'), ['—', 'Alfa Inventada', 'Fora da Lista', 'Zeta Inventada'], 'o da linha aparece mesmo fora da lista (M-1103: o inativo)')
     assert.equal(t.um('[data-campo="cadastro-fornecedor"]').value, 'f-x')
     await t.digitar('[data-campo="cadastro-comissao"]', '1')
     t.chamadas()
@@ -349,9 +350,9 @@ const E = (t) => t.linhas().map((l) => l[0])
     assert.deepEqual(t.quebras, [])
 
     // Os fornecedores não vieram: a janela diz, e o Nome ainda se troca, sem mexer no fornecedor.
-    const f = await montar({ erro: { 'GET /api/financeiro/agentes/fornecedor': recusa(500, 'x', 'Fora do ar.') } })
+    const f = await montar({ erro: { 'GET /api/financeiro/parceiros?ativos=1': recusa(500, 'x', 'Fora do ar.') } })
     await f.clicar(f.linha('Equipe 2'))
-    assert.equal(texto(f.um('[data-aviso="fornecedores-erro"]')), 'Não foi possível ler os fornecedores: Fora do ar.')
+    assert.equal(texto(f.um('[data-aviso="fornecedores-erro"]')), 'Não foi possível ler os parceiros: Fora do ar.')
     assert.equal(f.um('[data-campo="cadastro-fornecedor"]').value, 'f-a')
     await f.digitar('[data-campo="cadastro-nome"]', 'Dois')
     f.chamadas()

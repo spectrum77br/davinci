@@ -27,7 +27,10 @@
 const PR_ROTA='/api/pedidos-venda/reembolsos',PR_PAGE=100;
 const PR_VAZIO='Nenhum reembolso com estes filtros.';
 const PR_VALOR_ERRO='Valor inválido. Use o formato 1.500,00 ou -50,00.';
-const PR_AVISO_FORNECEDOR='Só chega em Contas › Pagar fornecedor com dados de pagamento';
+// M-1104 (18/12/2026): Fornecedor e Cliente viraram o Parceiro (Cadastros › Financeiro › Parceiro): os textos dizem
+// "parceiro"; a lista (/reembolsos/fornecedores) já vem sem papel e só com os ativos (M-1099). Os nomes de dentro
+// (variáveis, data-*, fornecedor_novo) e as rotas não mudam.
+const PR_AVISO_FORNECEDOR='Só chega em Contas › Pagar parceiro com dados de pagamento';
 const PR_SOMA_DICA='Soma dos reembolsos do pedido (subaba Reembolsos)';
 // As colunas (todas no Layout, na ordem do dono); Data e Conta vêm desmarcadas.
 const prColunas=[['centro','Centro de custo'],['pedido','Pedido'],['situacao','Situação'],['valor','Valor'],['contas','Contas'],['observacoes','Observações'],['data','Data'],['conta','Conta']].map(([key,label])=>({key,label}));
@@ -409,9 +412,9 @@ function prFormHtml(c,conta){
 function prLadoHtml(c,conta){
  if(prLado(c)==='receber'){
   const de=c.d.pedido?.recebe_de;
-  return `<p class="pr-nota" data-pr-recebe>${de?`A conta vai para Contas › Receber, de ${esc(de)}.`:'A plataforma deste pedido não está em Cadastros › Financeiro › Cliente: o reembolso entra sem conta a receber.'} Para pagar a alguém, ponha o menos no valor.</p>`;
+  return `<p class="pr-nota" data-pr-recebe>${de?`A conta vai para Contas › Receber, de ${esc(de)}.`:'A plataforma deste pedido não está em Cadastros › Financeiro › Parceiro: o reembolso entra sem conta a receber.'} Para pagar a alguém, ponha o menos no valor.</p>`;
  }
- const lista=conta?prCampo('Fornecedor',`<select data-pr-campo="agente" data-pr-cadastro>${prOpcoesDoForm(c)}</select>`,'','is-3'):'';
+ const lista=conta?prCampo('Parceiro',`<select data-pr-campo="agente" data-pr-cadastro>${prOpcoesDoForm(c)}</select>`,'','is-3'):'';
  return `<p class="pr-grade-titulo">Quem recebe <small>vai para Contas › Pagar</small></p><div class="pr-grade">${lista}<div class="pr-quem" data-pr-quem>${prQuemHtml(c)}</div></div>`;
 }
 // Ao digitar o Valor: muda só a frase embaixo dele e, se o lado mudou, a parte de baixo. O campo em que a pessoa está
@@ -460,8 +463,16 @@ function prFormCorpo(c){
 }
 // A lista do cadastro (só de quem tem a conta), lida uma vez por janela: serve ao formulário e à etapa "Gerar conta".
 function prLerFornecedores(c){
- c.lendoFornecedores??=prPedir('GET',`${PR_ROTA}/fornecedores`).then(d=>{c.fornecedores=Array.isArray(d.fornecedores)?d.fornecedores:[];}).catch(err=>{c.lendoFornecedores=null;c.fornecedores??=[];throw err;});
+ c.lendoFornecedores??=prPedir('GET',`${PR_ROTA}/fornecedores`).then(d=>{c.fornecedores=prComOEscolhido(c,Array.isArray(d.fornecedores)?d.fornecedores:[]);}).catch(err=>{c.lendoFornecedores=null;c.fornecedores??=[];throw err;});
  return c.lendoFornecedores;
+}
+// M-1104: a lista relida traz só os parceiros ativos. O escolhido na janela (no Incluir e na etapa "Gerar conta") que não
+// veio nela (ficou inativo) continua como opção, selecionado, com o que a janela já sabia dele; a recusa, se houver, é a
+// do servidor ao gravar.
+function prComOEscolhido(c,lista){
+ const ids=new Set(lista.map(f=>f.id)),antes=c.fornecedores||[];
+ const ficam=[c.f?.agente,c.gerar?.agente].filter((a,k,t)=>a&&a!=='novo'&&!ids.has(a)&&t.indexOf(a)===k).map(a=>antes.find(f=>f.id===a)).filter(Boolean);
+ return ficam.length?[...lista,...ficam].sort((a,b)=>String(a.nome).localeCompare(String(b.nome),'pt-BR')):lista;
 }
 
 // Gerar conta (M-750, itens 2 a 4), como ETAPA da janela do pedido, para o reembolso que JÁ existe sem conta (os
@@ -482,14 +493,14 @@ function prGerarEtapa(c,i){
     const sem=!i.plataforma?'<p class="pr-aviso is-erro" role="alert">Este pedido não tem plataforma (Amazon, Mercado Livre, Shopee ou TikTok Shop): não gera conta a receber.</p>':'';
     return `${cab}${prLido('Cliente',esc(i.plataforma||pvDash))}${venc}${lidos}${sem}`;
    }
-   if(g.lendo)return `${cab}<p class="pr-nota">Carregando os fornecedores…</p>`;
-   const lista=`<select data-pr-campo="agente"><option value="">Escolha…</option><option value="novo" ${g.agente==='novo'?'selected':''}>Incluir fornecedor novo</option>${prOpcoesFornecedor(g.fornecedores,g.agente)}</select>`;
-   return `${cab}${prCampo('Fornecedor *',lista)}${venc}${lidos}<p class="pr-aviso">${esc(PR_AVISO_FORNECEDOR)}</p><div class="pr-quem" data-pr-quem>${g.bloco()}</div>`;
+   if(g.lendo)return `${cab}<p class="pr-nota">Carregando os parceiros…</p>`;
+   const lista=`<select data-pr-campo="agente"><option value="">Escolha…</option><option value="novo" ${g.agente==='novo'?'selected':''}>Incluir parceiro novo</option>${prOpcoesFornecedor(g.fornecedores,g.agente)}</select>`;
+   return `${cab}${prCampo('Parceiro *',lista)}${venc}${lidos}<p class="pr-aviso">${esc(PR_AVISO_FORNECEDOR)}</p><div class="pr-quem" data-pr-quem>${g.bloco()}</div>`;
   },
   bloco(){
    if(!g.completar())return '';
    const f=g.escolhido(),pix=g.f.forma_pagamento==='pix';
-   const titulo=g.agente==='novo'?'Incluir fornecedor':`Dados de pagamento de ${esc(f.nome)}`;
+   const titulo=g.agente==='novo'?'Incluir parceiro':`Dados de pagamento de ${esc(f.nome)}`;
    return `<fieldset class="pr-bloco" data-pr-bloco="pagamento"><legend>${titulo}</legend>${g.agente==='novo'?prCampo('Nome *',prInput('f.nome',g.f.nome,'maxlength="200"')):''}${prCampo('Tipo',prSelect('f.tipo_pessoa',[{id:'PJ',nome:'Pessoa jurídica'},{id:'PF',nome:'Pessoa física'}],g.f.tipo_pessoa))}${prCampo('CPF / CNPJ *',prInput('f.documento',g.f.documento,'maxlength="20"'))}${prCampo('Forma *',prSelect('f.forma_pagamento',PR_FORMAS,g.f.forma_pagamento))}${pix?prCampo('Chave PIX *',prInput('f.chave_pix',g.f.chave_pix,'maxlength="140"')):`${prCampo('Banco *',prInput('f.banco',g.f.banco,'maxlength="80"'))}${prCampo('Agência *',prInput('f.agencia',g.f.agencia,'maxlength="20"'))}${prCampo('Conta *',prInput('f.conta',g.f.conta,'maxlength="30"'))}`}</fieldset>`;
   },
   // "Voltar" leva à lista do pedido: o reembolso fica como "Gerar conta".
@@ -507,8 +518,8 @@ function prGerarEtapa(c,i){
    if(!g.vencimento){prJanelaErro(c,'Escolha o Vencimento.');return null;}
    const corpo={vencimento:g.vencimento};
    if(pagar){
-    if(!g.agente){prJanelaErro(c,'Escolha o Fornecedor.');return null;}
-    if(g.agente==='novo'){if(!g.f.nome.trim()){prJanelaErro(c,'Digite o Nome do fornecedor.');return null;}corpo.fornecedor_novo=g.f.nome.trim();}else corpo.agente_id=g.agente;
+    if(!g.agente){prJanelaErro(c,'Escolha o Parceiro.');return null;}
+    if(g.agente==='novo'){if(!g.f.nome.trim()){prJanelaErro(c,'Digite o Nome do parceiro.');return null;}corpo.fornecedor_novo=g.f.nome.trim();}else corpo.agente_id=g.agente;
     if(g.completar()){
      const pix=g.f.forma_pagamento==='pix';
      if(!g.f.documento.trim()||(pix?!g.f.chave_pix.trim():!(g.f.banco.trim()&&g.f.agencia.trim()&&g.f.conta.trim()))){prJanelaErro(c,`${PR_AVISO_FORNECEDOR}: complete o CPF / CNPJ e a forma de pagamento.`);return null;}
@@ -517,7 +528,7 @@ function prGerarEtapa(c,i){
    }
    return corpo;
   }};
- if(pagar)prLerFornecedores(c).then(()=>{g.fornecedores=c.fornecedores;}).catch(err=>{g.fornecedores=[];if(c.gerar===g)prJanelaErro(c,err?.message||'Não foi possível ler os fornecedores.');}).finally(()=>{g.lendo=false;if(c.gerar===g)prJanelaDesenhar(c,'[data-pr-campo="agente"]');});
+ if(pagar)prLerFornecedores(c).then(()=>{g.fornecedores=c.fornecedores;}).catch(err=>{g.fornecedores=[];if(c.gerar===g)prJanelaErro(c,err?.message||'Não foi possível ler os parceiros.');}).finally(()=>{g.lendo=false;if(c.gerar===g)prJanelaDesenhar(c,'[data-pr-campo="agente"]');});
  return g;
 }
 // A subaba só leva até a janela do pedido, já na etapa: gerar a conta (`gerar`) ou estornar a conta (`conta`).

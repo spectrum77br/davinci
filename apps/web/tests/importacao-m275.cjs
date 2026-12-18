@@ -370,7 +370,8 @@ const tick = async () => { for (let i = 0; i < 6; i++) { await Promise.resolve()
   const ordenar = (a) => [...a].sort((x, y) => (JSON.stringify(x) < JSON.stringify(y) ? -1 : 1))
   const patches = (desde = 0) => chamadas.slice(desde).filter((c) => c.metodo === 'PATCH').map((c) => [c.url.split('/').pop(), c.corpo])
   // M-754 (11/12/2026): o Fornecedor entra logo acima da DUIMP (testado em tests/importacao-m754.cjs).
-  const ROTULOS = ['Fornecedor', 'DUIMP', 'Abertura', 'Fechamento', 'Prazo do processo', 'Valor previsto', 'Valor realizado', 'Saldo', 'Simulação', 'Transportadora', 'Taxa', 'Frete %', 'Adicional']
+  // M-1103: a linha do Fornecedor diz "Parceiro".
+  const ROTULOS = ['Parceiro', 'DUIMP', 'Abertura', 'Fechamento', 'Prazo do processo', 'Valor previsto', 'Valor realizado', 'Saldo', 'Simulação', 'Transportadora', 'Taxa', 'Frete %', 'Adicional']
   const semBlingNemDi = (onde, raiz) => {
     const t = [texto(raiz), ...[...raiz.querySelectorAll('[title],[aria-label],[placeholder]')].flatMap((e) => [e.getAttribute('title'), e.getAttribute('aria-label'), e.getAttribute('placeholder')])].filter(Boolean).join(' | ')
     assert.doesNotMatch(t, /Bling|\bDI\b/, `${onde}: sem "Bling" nem "DI"`)

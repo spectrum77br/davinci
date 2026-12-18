@@ -378,7 +378,7 @@ async function tela({ tipo = 'pagar', admin = true, permissoes = {}, contas = CO
     // Sem dados de pagamento: a janela leva ao cadastro. Sem a caixinha Editar da Pagar: o botão apagado.
     const t = await tela()
     await t.clicar(t.cel('s1', 'pago').querySelector('[data-acao="pago"]'))
-    assert.equal(t.$('[data-janela="pago"] [data-dado="pagamento"] a').getAttribute('href'), '/cadastros/financeiro-fornecedor')
+    assert.equal(t.$('[data-janela="pago"] [data-dado="pagamento"] a').getAttribute('href'), '/cadastros/financeiro-parceiro')
     t.fim()
     const n = await tela({ admin: false })
     const b = n.cel('r1', 'pago').querySelector('[data-acao="pago"]')
@@ -399,7 +399,7 @@ async function tela({ tipo = 'pagar', admin = true, permissoes = {}, contas = CO
     await g2.clicar(g2.cel('s1', 'pago').querySelector('[data-acao="pago"]'))
     const dado = g2.$('[data-janela="pago"] [data-dado="pagamento"]')
     assert.equal(dado.querySelector('a'), null, 'sem o link do cadastro')
-    assert.match(g2.txt(dado), /Cadastros › Financeiro › Fornecedor \(só o administrador\)\./)
+    assert.match(g2.txt(dado), /Cadastros › Financeiro › Parceiro \(só o administrador\)\./)
     g2.fim()
   }
   {

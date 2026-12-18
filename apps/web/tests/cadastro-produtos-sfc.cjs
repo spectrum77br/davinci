@@ -249,7 +249,8 @@ const script = descriptor.scriptSetup.content
   // M-551: a caixinha de seleção na frente (cabeçalho vazio) nas seis sub-abas de produtos; M-579:
   // na Categoria de venda também. Juntas: nas sete (abaComSelecao) e nenhuma com Ações.
   const thsTodos = [...tpl.matchAll(/<th\b[^>]*>([^<]*)<\/th>/g)]
-  assert.deepEqual(thsTodos.map((m) => m[1]), ['', 'Centro de custo', 'Nome', 'Cidade', 'Fornecedor', 'Obedece a margem mínima', 'Estrutura'])
+  // M-1103: a coluna diz "Parceiro".
+  assert.deepEqual(thsTodos.map((m) => m[1]), ['', 'Centro de custo', 'Nome', 'Cidade', 'Parceiro', 'Obedece a margem mínima', 'Estrutura'])
   assert.match(thsTodos[0][0], /^<th v-if="abaComSelecao" class="h-6 px-2 py-0 align-middle whitespace-nowrap w-8" aria-label="Seleção"><\/th>$/)
   assert.match(script, /const abaComSelecao = computed\(\(\) => abaComLote\.value \|\| abaEhVenda\.value\)/)
   const ths = thsTodos.slice(1)
@@ -369,8 +370,8 @@ const script = descriptor.scriptSetup.content
     const iForn = tpl.indexOf('data-campo="cadastro-fornecedor"')
     assert.ok(iForn > iCidade && iForn < tpl.indexOf('data-campo="cadastro-margem"'), 'Cidade | Fornecedor')
     const blocoF = tpl.slice(tpl.lastIndexOf('<label', iForn), tpl.indexOf('</label>', iForn))
-    assert.match(blocoF, /<label v-if="cadComFornecedor" class="block text-xs text-muted-foreground">\s*Fornecedor\s*<select\s+v-model="cadFornecedor"/)
-    assert.match(blocoF, /<option value="">— sem fornecedor —<\/option>\s*<option v-for="f in fornecedoresDoCampo" :key="f\.id" :value="f\.id">\{\{ f\.nome \}\}<\/option>/)
+    assert.match(blocoF, /<label v-if="cadComFornecedor" class="block text-xs text-muted-foreground">\s*Parceiro\s*<select\s+v-model="cadFornecedor"/)
+    assert.match(blocoF, /<option value="">— sem parceiro —<\/option>\s*<option v-for="f in fornecedoresDoCampo" :key="f\.id" :value="f\.id">\{\{ f\.nome \}\}<\/option>/)
     assert.doesNotMatch(blocoF, /<input/, 'sem nome digitado')
     const bloco = tpl.slice(tpl.lastIndexOf('<label', iCidade), tpl.indexOf('</label>', iCidade))
     assert.match(bloco, /<label v-if="cadComCidade" class="block text-xs text-muted-foreground">\s*Cidade\s*<input/, 'sem asterisco')
@@ -1893,7 +1894,7 @@ async function paginaHtml({ aba, role = 'admin', extra = [], comCidade = false }
         const { p, calls } = await pagina({ aba: rota, respostas: comFornecedor() })
         const ehTag = chave === 'tag_envio'
         assert.equal(p.abaComFornecedor.value, ehTag, rota)
-        if (!ehTag) assert.ok(!p.linhasExcel()[0].includes('Fornecedor'), `${rota}: Excel sem a coluna`)
+        if (!ehTag) assert.ok(!p.linhasExcel()[0].includes('Parceiro'), `${rota}: Excel sem a coluna`)
         p.abrirCadastro()
         await new Promise((r) => setTimeout(r, 0))
         assert.equal(p.cadComFornecedor.value, ehTag, `${rota}: o campo só na Tag de envio`)
@@ -1902,7 +1903,7 @@ async function paginaHtml({ aba, role = 'admin', extra = [], comCidade = false }
       const { p, calls } = await pagina({ aba: 'tag-envio', respostas: comFornecedor() })
       assert.equal(p.colunas.value, 4, 'Seleção | Nome | Cidade | Fornecedor')
       assert.deepEqual(p.linhasExcel(), [
-        ['Nome', 'Cidade', 'Fornecedor'],
+        ['Nome', 'Cidade', 'Parceiro'],
         ['.cd', 'Saltinho', 'mega'], ['.ci', '—', '—'], ['.dv', '—', '—'], ['.pi', '—', '—'], ['.ra', '—', '—'], ['.sp', SBC, '—'],
       ])
       const linha = (id) => p.cadastros.value.find((c) => c.id === id)

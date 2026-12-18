@@ -115,7 +115,7 @@ const STUBS = {
   NuxtLink: { props: ['to'], setup: (p, { slots }) => () => Vue.h('a', { href: p.to }, slots.default?.()) },
 }
 
-const AVISO = 'Atenção: contas envolvem dinheiro. Confira fornecedor, valor e vencimento antes de excluir.'
+const AVISO = 'Atenção: contas envolvem dinheiro. Confira parceiro, valor e vencimento antes de excluir.'
 const SUMIU = 'Conta não encontrada.'
 
 // ---------------------------------------------------------------- o servidor dublê
@@ -311,7 +311,7 @@ const PESSOA = { id: 'u-pessoa', role: 'user', email: 'pessoa@teste', permission
     const ths = t.$$('table.tabela-padrao thead th')
     assert.equal(ths[0].getAttribute('aria-label'), 'Seleção')
     assert.equal(texto(ths[0]), '', 'cabeçalho vazio')
-    assert.deepEqual(ths.slice(1).map(texto), ['Centro de custo', 'Fornecedor', 'PIX / conta', 'Observação', 'Emissão', 'Vencimento', 'Valor', 'Parcela', 'Pago'])
+    assert.deepEqual(ths.slice(1).map(texto), ['Centro de custo', 'Parceiro', 'PIX / conta', 'Observação', 'Emissão', 'Vencimento', 'Valor', 'Parcela', 'Pago'])
     assert.match(ths[2].className, /\btext-left\b/, 'o Fornecedor à esquerda')
     assert.ok(t.linhas().every((tr) => tr.children[0].querySelector('input[data-selecionar]')), 'uma caixinha por linha')
     // "—" sem valor; 12 de 24 sem valor.
@@ -340,7 +340,7 @@ const PESSOA = { id: 'u-pessoa', role: 'user', email: 'pessoa@teste', permission
   {
     const t = await montar(mundo({ user: ADMIN, n: 1 }))
     const ths = t.$$('table.tabela-padrao thead th')
-    assert.deepEqual(ths.map(texto), ['', 'Valor', 'Fornecedor', 'PIX / conta', 'Vencimento', 'Parcela', 'Pago'])
+    assert.deepEqual(ths.map(texto), ['', 'Valor', 'Parceiro', 'PIX / conta', 'Vencimento', 'Parcela', 'Pago'])
     assert.deepEqual(ths.slice(1).map((th) => th.dataset.ordemTh), ['valor', 'agente', 'pagamento', 'vencimento', 'parcela', 'pago'])
     assert.equal(texto(t.linhas()[0].children[1]), '10,00')
     assert.deepEqual([...t.cartoes()[0].querySelectorAll('[data-campo]')].map((el) => el.dataset.campo), ['valor', 'agente', 'pagamento', 'vencimento', 'parcela', 'pago'])
@@ -452,7 +452,7 @@ const PESSOA = { id: 'u-pessoa', role: 'user', email: 'pessoa@teste', permission
     assert.equal(texto(naJanela('[data-texto="titulo"]')), 'Excluir selecionadas')
     assert.equal(texto(naJanela('[data-texto="frase"]')), 'Remover as 2 contas selecionadas?')
     assert.equal(naJanela('[data-lista-selecao]'), null, 'a lista da peça dá lugar à tabela da tela')
-    assert.deepEqual([...janela().querySelectorAll('[data-contas-janela] thead th')].map(texto), ['Fornecedor', 'Parcela', 'Valor', 'Vencimento'])
+    assert.deepEqual([...janela().querySelectorAll('[data-contas-janela] thead th')].map(texto), ['Parceiro', 'Parcela', 'Valor', 'Vencimento'])
     assert.deepEqual(linhasDaJanela(), [['TESTE conta A', '—', '1,00', '31/12/2030'], ['TESTE conta B', '—', '2,00', '31/12/2030']])
     assert.equal(texto(naJanela('[data-texto="total"]')), 'Total: R$ 3,00')
     assert.equal(texto(naJanela('[data-aviso="dinheiro"]')), AVISO)

@@ -369,7 +369,7 @@ onBeforeUnmount(() => {
                         :nome="estado.fornecedor?.nome ?? null"
                         :api="api"
                         :desligado="enviando"
-                        rotulo="Fornecedor"
+                        rotulo="Parceiro"
                         pela-esquerda
                         @escolher="escolherFornecedor"
                       />
@@ -541,7 +541,7 @@ onBeforeUnmount(() => {
   padding-top: 12px;
   border-top: 1px solid hsl(var(--border));
 }
-/* M-876: o Fornecedor e o Vencimento com a mesma largura (cabe "Escolher fornecedor" inteiro). */
+/* M-876: o Parceiro e o Vencimento com a mesma largura (cabe "Escolher parceiro" inteiro). */
 .fechar-largura {
   width: 160px;
 }

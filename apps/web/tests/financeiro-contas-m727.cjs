@@ -40,8 +40,8 @@ const CONTAS = () => [
 
 // ─────────────── a lib: textos, Filtrar, Excel e o formulário
 {
-  assert.deepEqual(lib.colunasDa('pagar').map((c) => c.rotulo), ['Centro de custo', 'Fornecedor', 'PIX / conta', 'Observação', 'Emissão', 'Vencimento', 'Valor', 'Parcela', 'Pago'])
-  assert.deepEqual(lib.colunasDa('receber').map((c) => c.rotulo), ['Centro de custo', 'Cliente', 'Observação', 'Emissão', 'Vencimento', 'Valor', 'Parcela'])
+  assert.deepEqual(lib.colunasDa('pagar').map((c) => c.rotulo), ['Centro de custo', 'Parceiro', 'PIX / conta', 'Observação', 'Emissão', 'Vencimento', 'Valor', 'Parcela', 'Pago'])
+  assert.deepEqual(lib.colunasDa('receber').map((c) => c.rotulo), ['Centro de custo', 'Parceiro', 'Observação', 'Emissão', 'Vencimento', 'Valor', 'Parcela'])
   const [c1, c2, c3] = CONTAS()
   assert.equal(lib.celula(c1, 'parcela'), '—', 'Só conta = "—"')
   assert.equal(lib.celula(c1, 'emissao'), '—')
@@ -72,7 +72,7 @@ const CONTAS = () => [
   assert.equal(lib.passaBuscaConta(c1, 'tatuape'), false)
   // Excel: datas como data, Valor como número, vazio = vazio.
   const ex = lib.linhasExcel([c1, c3], lib.colunasDa('pagar'))
-  assert.deepEqual(ex[0], ['Centro de custo', 'Fornecedor', 'PIX / conta', 'Observação', 'Emissão', 'Vencimento', 'Valor', 'Parcela', 'Pago'])
+  assert.deepEqual(ex[0], ['Centro de custo', 'Parceiro', 'PIX / conta', 'Observação', 'Emissão', 'Vencimento', 'Valor', 'Parcela', 'Pago'])
   assert.deepEqual(ex[1], ['Celular', 'hostinguer', null, 'oukitel.com.br', null, { data: '2026-12-18' }, 59.9, null, null])
   assert.deepEqual(ex[2], [null, 'vurtr', null, null, null, { data: '2027-01-10' }, null, 'Pagamento mensal · jan.27', null])
   assert.equal(lib.nomeArquivoExcel('receber', '2026-12-10'), 'contas-a-receber-2026-12-10.xlsx')
@@ -82,7 +82,7 @@ const CONTAS = () => [
   assert.deepEqual(lib.corpoDo(f, 'pagar'), { corpo: { centro_custo_id: null, agente_id: 'f1', emissao: null, vencimento: '2026-12-18', observacao: 'x', valor: '1500.00' } })
   assert.deepEqual(lib.corpoDo({ ...f, repeticao: 'frequencia', frequencia: 'semanal' }, 'pagar').corpo.repeticao, { frequencia: 'semanal' })
   assert.deepEqual(lib.corpoDo({ ...f, repeticao: 'parcelamento', parcelas: '3', valor_e: 'parcela' }, 'pagar').corpo.repeticao, { parcelamento: { parcelas: 3, intervalo: 'mensal', valor_e: 'parcela' } })
-  assert.deepEqual(lib.corpoDo({ ...f, agente_id: '' }, 'receber'), { erro: 'Escolha o cliente.' })
+  assert.deepEqual(lib.corpoDo({ ...f, agente_id: '' }, 'receber'), { erro: 'Escolha o parceiro.' })
   assert.deepEqual(lib.corpoDo({ ...f, vencimento: '', repeticao: 'frequencia' }, 'pagar'), { erro: 'Digite o 1º vencimento.' })
   assert.deepEqual(lib.corpoDo({ ...f, repeticao: 'parcelamento', parcelas: '1' }, 'pagar'), { erro: 'O nº de parcelas vai de 2 a 120.' })
   assert.deepEqual(lib.corpoDo({ ...f, repeticao: 'parcelamento', valor: '' }, 'pagar'), { erro: 'Digite o valor para parcelar.' })
@@ -269,7 +269,7 @@ const linhas = (h) => [...tabelaDe(h).split('<tbody>')[1].matchAll(/<tr\b[\s\S]*
     const { html, chamadas, p, assentar, servidor } = await tabela()
     const h = await html()
     assert.deepEqual(chamadas, [['GET', '/api/financeiro/contas/pagar']])
-    assert.deepEqual(titulos(h), ['', 'Centro de custo', 'Fornecedor', 'PIX / conta', 'Observação', 'Emissão', 'Vencimento', 'Valor', 'Parcela', 'Pago'])
+    assert.deepEqual(titulos(h), ['', 'Centro de custo', 'Parceiro', 'PIX / conta', 'Observação', 'Emissão', 'Vencimento', 'Valor', 'Parcela', 'Pago'])
     assert.deepEqual(linhas(h), [
       ['Celular', 'hostinguer', '—', 'oukitel.com.br', '—', '18/12/2026', '59,90', '—', 'Pago'],
       ['—', 'company hero', '—', 'endereço fiscal: atlas - tatuapé (SP) linha 2', '01/12/2026', '05/01/2027', '1.152,90', '1/12', 'Pago'],
@@ -372,10 +372,10 @@ const linhas = (h) => [...tabelaDe(h).split('<tbody>')[1].matchAll(/<tr\b[\s\S]*
     p.abrir(null)
     const antes = chamadas.length
     await p.atualizarPrevia()
-    assert.equal(p.previaAviso, 'Escolha o fornecedor.')
+    assert.equal(p.previaAviso, 'Escolha o parceiro.')
     assert.ok(!chamadas.slice(antes).some((c) => c[1].endsWith('/previa')))
     await p.salvar()
-    assert.equal(p.erroJanela, 'Escolha o fornecedor.')
+    assert.equal(p.erroJanela, 'Escolha o parceiro.')
     p.fechar()
 
     // Editar: o PATCH só com o que mudou; a Repetição não aparece.
@@ -426,7 +426,7 @@ const linhas = (h) => [...tabelaDe(h).split('<tbody>')[1].matchAll(/<tr\b[\s\S]*
     const { html, chamadas, p, assentar } = await tabela({ tipo: 'receber', contas: [] })
     const h = await html()
     assert.deepEqual(chamadas, [['GET', '/api/financeiro/contas/receber']])
-    assert.deepEqual(titulos(h), ['', 'Centro de custo', 'Cliente', 'Observação', 'Emissão', 'Vencimento', 'Valor', 'Parcela'])
+    assert.deepEqual(titulos(h), ['', 'Centro de custo', 'Parceiro', 'Observação', 'Emissão', 'Vencimento', 'Valor', 'Parcela'])
     assert.match(texto(h), /Nenhuma conta\./)
     assert.match(texto(h), /0 contas · 0 selecionadas/)
     p.abrir(null)

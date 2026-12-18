@@ -23,6 +23,9 @@
 // - M-974 (Prévia 172, 16/12/2026, "Tudo liberado"): quem não é administrador e tem a caixinha da aba no grupo
 //   (financeiro_pagar / financeiro_receber) usa a tabela inteira: Editar = Incluir, editar e o Pago (com o
 //   Desfazer); Excluir = a lixeira. Sem a caixinha, os botões ficam apagados com a dica "Sem permissão".
+// - M-1103 (Financeiro passo 3, 18/12/2026): a coluna, o filtro e o campo dizem "Parceiro" nas duas abas e o
+//   link do "Nenhum parceiro cadastrado" leva a Cadastros › Financeiro › Parceiro (lib/financeiroContas.ts,
+//   ABAS). A lista do campo não muda aqui (a M-1102 a troca pela /opcoes).
 import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { AlertCircle, ChevronDown, Download, Loader2, Plus, RefreshCw, Search, X } from 'lucide-vue-next'
 import { PopoverContent, PopoverPortal, PopoverRoot, PopoverTrigger } from 'reka-ui'

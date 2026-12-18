@@ -34,6 +34,8 @@
 // nome; e o lote que já lançou as contas na Contas › Pagar (pagamento_destino 'contas') também só
 // mostra o nome: as contas são daquele Fornecedor (o servidor recusa a troca, fornecedor_lancado).
 // A Transportadora continua como está (são campos diferentes).
+// M-1103 (Financeiro passo 3, 18/12/2026): a linha e os textos dizem "Parceiro" (Cadastros › Financeiro ›
+// Parceiro; vazio "Escolher parceiro").
 import { computed, onBeforeUnmount, reactive, ref, watch } from 'vue'
 import { X } from 'lucide-vue-next'
 import { isoToday } from '~/lib/date'
@@ -149,7 +151,7 @@ async function gravarFornecedor(f: { id: string; nome: string }) {
     })
   } catch (e: any) {
     const m = e?.data?.detail?.message
-    props.onErro?.(typeof m === 'string' && m.trim() ? `Fornecedor: ${m}` : `Falha ao salvar o fornecedor: ${e?.data?.detail?.code || 'erro'}`)
+    props.onErro?.(typeof m === 'string' && m.trim() ? `Parceiro: ${m}` : `Falha ao salvar o parceiro: ${e?.data?.detail?.code || 'erro'}`)
   } finally {
     if (fornecedorGravando[lote.id]?.id === f.id) delete fornecedorGravando[lote.id]
   }
@@ -451,16 +453,16 @@ defineExpose({ gravarPendente })
     </div>
 
     <div :key="lote.id" class="painel-corpo">
-      <!-- M-754: o Fornecedor (Cadastros › Financeiro › Fornecedor), logo acima da DUIMP. -->
+      <!-- M-754: o Parceiro (Cadastros › Financeiro › Parceiro, M-1103), logo acima da DUIMP. -->
       <div class="painel-linha" data-linha="fornecedor">
-        <span class="painel-rotulo">Fornecedor</span>
+        <span class="painel-rotulo">Parceiro</span>
         <div class="painel-valor">
           <ImportacaoFornecedor
             v-if="podeEditar && !fornecedorTravado"
             :valor="fornecedorId"
             :nome="fornecedorNome"
             :api="api"
-            rotulo="Fornecedor do lote"
+            rotulo="Parceiro do lote"
             compacto
             @escolher="gravarFornecedor"
           />

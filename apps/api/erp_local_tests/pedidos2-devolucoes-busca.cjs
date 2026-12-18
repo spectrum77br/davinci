@@ -56,7 +56,7 @@ async function setup(opts={}){
  const f=fake({devolucoes:ITENS,...opts,rotas:async x=>{
   if(x.u.pathname==='/api/auth/me'&&opts.me)return ok(200,opts.me);
   if(x.u.pathname==='/api/pedidos-consulta/lista')return ok(200,{items:[],total:0,opcoes:{plataformas:[],contas:[],equipes:[],situacoes:[],categorias:[],tags:[]}});
-  if(x.u.pathname==='/api/financeiro/agentes/fornecedor'||x.u.pathname==='/api/financeiro/agentes')return ok(200,x.f.fornecedores);
+  if(x.u.pathname==='/api/financeiro/parceiros'||x.u.pathname==='/api/financeiro/agentes/fornecedor'||x.u.pathname==='/api/financeiro/agentes')return ok(200,x.f.fornecedores); // M-1104: a lista dos parceiros
   return opts.rotas?.(x);
  }});
  w.crypto.randomUUID=randomUUID;w.HTMLElement.prototype.scrollIntoView=()=>{};w.scrollTo=()=>{};

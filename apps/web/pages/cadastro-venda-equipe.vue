@@ -10,6 +10,9 @@
 //  - a lixeira EXCLUI DE VEZ; equipe em uso (contas, pessoas ou respostas prontas) só sai passando tudo
 //    para outra ("Passar para", components/EquipeExcluirJanela.vue). Nunca "Sem equipe": quem fica sem
 //    equipe vê as contas de todas.
+// M-1103 (Financeiro passo 3, 18/12/2026): o campo, a coluna e o Excel dizem "Parceiro" (Fornecedor e
+// Cliente viraram o Parceiro); a lista traz os parceiros ATIVOS em A–Z (GET /api/financeiro/parceiros
+// ?ativos=1) e o da linha, mesmo inativo, segue no campo. Nomes internos (fornecedor_id) não mudam.
 // Quem vê e mexe: só administrador (a aba `adminOnly`, a página com o middleware `admin` e o servidor).
 // Os botões ainda conferem o isAdmin (desligados com a dica) para quem deixa de ser administrador com a
 // tela aberta.
@@ -37,7 +40,7 @@ useAjuda({
       titulo: 'Como ler a tabela',
       itens: [
         { termo: 'Nome', texto: 'o nome da equipe nas outras telas (Contas, Usuários, Vendas, Alertas…). Mudar o nome não mexe nas contas nem nas pessoas.' },
-        { termo: 'Fornecedor', texto: 'de Cadastros › Financeiro › Fornecedor. Opcional.' },
+        { termo: 'Parceiro', texto: 'de Cadastros › Financeiro › Parceiro. Opcional.' },
         { termo: 'Comissão', texto: 'a porcentagem da equipe, de 0 a 100. Opcional.' },
         { termo: 'Contas', texto: 'quantas contas ativas são da equipe; passe o mouse para ver quais. A equipe da conta se troca em Cadastros › Contas.' },
         { termo: 'Usuários', texto: 'as pessoas da equipe, sem suspensos nem administradores. A equipe da pessoa se troca na janela do usuário.' },
@@ -58,7 +61,7 @@ useAjuda({
 })
 
 const ROTA = '/api/equipes'
-const ROTA_FORNECEDORES = '/api/financeiro/agentes/fornecedor'
+const ROTA_FORNECEDORES = '/api/financeiro/parceiros?ativos=1'
 const SO_ADMIN = 'Só administrador'
 const NOME_MAX = 120
 const VAZIO = '—'
@@ -123,7 +126,7 @@ function celula(e: Linha, coluna: Coluna): string {
 // Guarda as DESMARCADAS (vazio = tudo marcado; valor novo entra marcado). Só na tela.
 const FILTROS: { coluna: Coluna; titulo: string; largura: string }[] = [
   { coluna: 'nome', titulo: 'Nome', largura: 'sm:w-[170px]' },
-  { coluna: 'fornecedor', titulo: 'Fornecedor', largura: 'sm:w-[170px]' },
+  { coluna: 'fornecedor', titulo: 'Parceiro', largura: 'sm:w-[170px]' },
   { coluna: 'comissao', titulo: 'Comissão', largura: 'sm:w-[150px]' },
   { coluna: 'contas', titulo: 'Contas', largura: 'sm:w-[150px]' },
   { coluna: 'usuarios', titulo: 'Usuários', largura: 'sm:w-[200px]' },
@@ -195,7 +198,7 @@ function atualizar() {
 function baixarExcel() {
   if (!equipes.value.length) return
   const linhas = [
-    ['Nome', 'Fornecedor', 'Comissão (%)', 'Contas', 'Usuários'],
+    ['Nome', 'Parceiro', 'Comissão (%)', 'Contas', 'Usuários'],
     ...equipes.value.map((e) => [
       e.nome,
       celula(e, 'fornecedor'),
@@ -221,8 +224,8 @@ const cadComissao = ref('')
 const cadErro = ref<string | null>(null)
 const cadSalvando = ref(false)
 
-// A lista do campo Fornecedor: lida a cada abertura (o cadastro Financeiro pode ter mudado). O da linha
-// sempre aparece, mesmo que tenha saído da lista ou que a leitura falhe.
+// A lista do campo Parceiro: lida a cada abertura (o cadastro Financeiro pode ter mudado). O da linha
+// sempre aparece, mesmo que tenha saído da lista (inativo) ou que a leitura falhe.
 const fornecedores = ref<Fornecedor[]>([])
 const fornecedoresErro = ref<string | null>(null)
 const fornecedoresDoCampo = computed(() => {
@@ -237,7 +240,7 @@ async function lerFornecedores() {
     const r = await api<Fornecedor[]>(ROTA_FORNECEDORES)
     fornecedores.value = Array.isArray(r) ? r : []
   } catch (e: any) {
-    fornecedoresErro.value = `Não foi possível ler os fornecedores: ${erroLote(e)}`
+    fornecedoresErro.value = `Não foi possível ler os parceiros: ${erroLote(e)}`
   }
 }
 
@@ -414,7 +417,7 @@ await carregar()
           <tr>
             <th class="h-6 w-8 px-2 py-0 align-middle" aria-label="Seleção" data-coluna="selecao"></th>
             <th class="h-6 px-2 py-0 align-middle whitespace-nowrap text-left" data-coluna="nome">Nome</th>
-            <th class="h-6 px-2 py-0 align-middle whitespace-nowrap" data-coluna="fornecedor">Fornecedor</th>
+            <th class="h-6 px-2 py-0 align-middle whitespace-nowrap" data-coluna="fornecedor">Parceiro</th>
             <th class="h-6 px-2 py-0 align-middle whitespace-nowrap" data-coluna="comissao">Comissão</th>
             <th class="h-6 px-2 py-0 align-middle whitespace-nowrap" data-coluna="contas">Contas</th>
             <th class="h-6 px-2 py-0 align-middle whitespace-nowrap" data-coluna="usuarios">Usuários</th>
@@ -453,7 +456,7 @@ await carregar()
       </table>
     </div>
 
-    <!-- + Incluir e editar: Nome, Fornecedor e Comissão; no editar, as Contas e os Usuários só aparecem. -->
+    <!-- + Incluir e editar: Nome, Parceiro e Comissão; no editar, as Contas e os Usuários só aparecem. -->
     <div
       v-if="cadAberto"
       class="fixed inset-0 z-50 !mt-0 flex items-center justify-center bg-black/40 p-4"
@@ -482,7 +485,7 @@ await carregar()
         </label>
         <div class="space-y-1">
           <label class="block text-xs text-muted-foreground">
-            Fornecedor
+            Parceiro
             <select
               v-model="cadFornecedor"
               class="mt-1 w-full text-sm border rounded px-2 py-1 bg-background text-foreground"
@@ -493,7 +496,7 @@ await carregar()
             </select>
           </label>
           <p v-if="fornecedoresErro" class="text-[11px] text-destructive" role="alert" data-aviso="fornecedores-erro">{{ fornecedoresErro }}</p>
-          <p class="text-[11px] text-muted-foreground">Da lista de Cadastros › Financeiro › Fornecedor. Opcional.</p>
+          <p class="text-[11px] text-muted-foreground">Da lista de Cadastros › Financeiro › Parceiro. Opcional.</p>
         </div>
         <div class="space-y-1">
           <label class="block text-xs text-muted-foreground">

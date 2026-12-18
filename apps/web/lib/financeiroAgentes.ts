@@ -9,6 +9,12 @@
 // Fornecedor modelo): a coluna "Cliente modelo" / "Fornecedor modelo" logo depois do Nome e o campo
 // (lista) abaixo do Nome na janela; "—" = sem modelo (null). A subaba dos modelos é a página
 // cadastro-financeiro-modelo.vue (o Excel e a lixeira estão no fim deste arquivo).
+// M-1103 (Financeiro passo 3, 18/12/2026, prévias 189/190): Fornecedor e Cliente viraram UM cadastro, o
+// Parceiro (/cadastros/financeiro-parceiro, GET /api/financeiro/parceiros da M-1099), e os modelos o
+// Parceiro modelo (/cadastros/financeiro-parceiro-modelo, /api/financeiro/parceiro-modelos da M-1100,
+// com a Categoria sugerida). O papel ficou só como informação (o servidor não separa mais): todas as
+// colunas e a janela são as mesmas para todos — os dados de pagamento também —, mais Empresa do
+// grupo, A pagar, A receber e Ativo.
 
 export type Papel = 'fornecedor' | 'cliente'
 export type TipoPessoa = 'PJ' | 'PF'
@@ -16,7 +22,8 @@ export type FormaPagamento = 'pix' | 'transferencia'
 
 export type Agente = {
   id: string
-  papel: Papel
+  // M-1103: só informação (o cadastro de onde veio); vazio no parceiro novo.
+  papel?: Papel | null
   nome: string
   tipo_pessoa: TipoPessoa | null
   documento: string | null
@@ -35,15 +42,29 @@ export type Agente = {
   // M-972: o modelo (o servidor manda o nome junto; null = sem modelo, "—").
   modelo_id?: string | null
   modelo_nome?: string | null
+  // M-1103 (M-1099): Ativo, a Empresa do grupo (id e apelido) e as somas das contas em aberto (texto
+  // decimal do servidor, "12.50"; null = nenhuma conta, "—").
+  ativo?: boolean
+  company_id?: string | null
+  empresa_nome?: string | null
+  a_pagar?: string | number | null
+  a_receber?: string | number | null
 }
 
-// M-972: Cliente modelo / Fornecedor modelo (GET /api/financeiro/agente-modelos/{papel}).
+// M-972: Cliente modelo / Fornecedor modelo. M-1103: o Parceiro modelo (GET
+// /api/financeiro/parceiro-modelos), com a Categoria sugerida (id e "Compras › IMPORTADO").
 export type Modelo = {
   id: string
-  papel?: Papel
   nome: string
   usos?: number
+  categoria_id?: string | null
+  categoria_nome?: string | null
 }
+
+// M-1103: a Empresa do grupo (GET /api/companies: id e apelido) e a categoria da lista do modelo
+// (GET /api/financeiro/categorias).
+export type Empresa = { id: string, apelido: string }
+export type Categoria = { id: string, nome: string, grupo?: string | null, ativa: boolean }
 
 export const VAZIO = '—'
 
@@ -51,7 +72,7 @@ export const FORMAS: ReadonlyArray<{ valor: FormaPagamento, rotulo: string }> = 
   { valor: 'pix', rotulo: 'PIX' },
   { valor: 'transferencia', rotulo: 'Transferência' },
 ]
-export const NOTA_PAGAMENTO = 'Sem estes dados o fornecedor não recebe conta a pagar'
+export const NOTA_PAGAMENTO = 'Sem estes dados o parceiro não recebe conta a pagar'
 
 export function rotuloForma(forma: FormaPagamento | null | undefined): string {
   return FORMAS.find((f) => f.valor === forma)?.rotulo ?? ''
@@ -62,17 +83,13 @@ export const TIPOS: ReadonlyArray<{ valor: TipoPessoa, rotulo: string }> = [
   { valor: 'PF', rotulo: 'Pessoa física' },
 ]
 
-// As palavras de cada cadastro: "Incluir fornecedor", "3 fornecedores · 0 selecionados".
-export const PALAVRAS: Record<Papel, { singular: string, plural: string, titulo: string }> = {
-  fornecedor: { singular: 'fornecedor', plural: 'fornecedores', titulo: 'Fornecedor' },
-  cliente: { singular: 'cliente', plural: 'clientes', titulo: 'Cliente' },
-}
+// M-1103: as palavras do cadastro: "Incluir parceiro", "16 parceiros · 0 selecionados".
+export const PARCEIRO = { singular: 'parceiro', plural: 'parceiros', titulo: 'Parceiro' } as const
 
-// A sub-aba (o fim do caminho) de cada cadastro.
-export const SUBABA: Record<Papel, string> = {
-  fornecedor: 'financeiro-fornecedor',
-  cliente: 'financeiro-cliente',
-}
+// A sub-aba (o fim do caminho) do Parceiro e do Parceiro modelo; as de antes redirecionam
+// (middleware/financeiro-parceiro.global.ts).
+export const SUBABA = 'financeiro-parceiro'
+export const SUBABA_MODELO = 'financeiro-parceiro-modelo'
 
 export function rotuloTipo(tipo: TipoPessoa | null | undefined): string {
   return TIPOS.find((t) => t.valor === tipo)?.rotulo ?? ''
@@ -111,10 +128,12 @@ export function documentoNaTabela(a: Pick<Agente, 'documento' | 'tipo_pessoa'>):
 }
 
 // O texto de cada coluna (vazio = '' — a tela mostra "—" e o Filtrar chama de "(em branco)").
+// M-1103: as 18 do Parceiro, para todos: Nome | Parceiro modelo | Tipo | CPF / CNPJ | Inscrição
+// estadual | Endereço | E-mail | Telefone | Contato | Forma de pagamento | Chave PIX | Banco | Agência |
+// Conta | Empresa do grupo | A pagar | A receber | Ativo.
 export const COLUNAS = [
   { chave: 'nome', rotulo: 'Nome' },
-  // M-972: o rótulo é o do cadastro ("Cliente modelo" / "Fornecedor modelo", colunasDo).
-  { chave: 'modelo', rotulo: 'Modelo' },
+  { chave: 'modelo', rotulo: 'Parceiro modelo' },
   { chave: 'tipo', rotulo: 'Tipo' },
   { chave: 'documento', rotulo: 'CPF / CNPJ' },
   { chave: 'inscricao_estadual', rotulo: 'Inscrição estadual' },
@@ -123,7 +142,7 @@ export const COLUNAS = [
   { chave: 'telefone', rotulo: 'Telefone' },
   { chave: 'contato', rotulo: 'Contato' },
 ] as const
-// M-747: as 5 do pagamento, só no Fornecedor, depois das de hoje.
+// M-747: as 5 do pagamento (M-1103: para todos), depois das de sempre.
 export const COLUNAS_PAGAMENTO = [
   { chave: 'forma_pagamento', rotulo: 'Forma de pagamento' },
   { chave: 'chave_pix', rotulo: 'Chave PIX' },
@@ -131,17 +150,30 @@ export const COLUNAS_PAGAMENTO = [
   { chave: 'agencia', rotulo: 'Agência' },
   { chave: 'conta', rotulo: 'Conta' },
 ] as const
-export type ChaveColuna = (typeof COLUNAS)[number]['chave'] | (typeof COLUNAS_PAGAMENTO)[number]['chave']
+// M-1103: as 4 do fim (A pagar e A receber só leitura: a soma das contas em aberto).
+export const COLUNAS_PARCEIRO = [
+  { chave: 'empresa', rotulo: 'Empresa do grupo' },
+  { chave: 'a_pagar', rotulo: 'A pagar' },
+  { chave: 'a_receber', rotulo: 'A receber' },
+  { chave: 'ativo', rotulo: 'Ativo' },
+] as const
+export type ChaveColuna = (typeof COLUNAS)[number]['chave'] | (typeof COLUNAS_PAGAMENTO)[number]['chave'] | (typeof COLUNAS_PARCEIRO)[number]['chave']
 export type Coluna = { chave: ChaveColuna, rotulo: string }
 
-// "Cliente modelo" / "Fornecedor modelo": a coluna, o campo da janela e o nome da subaba.
-export function rotuloModelo(papel: Papel): string {
-  return `${PALAVRAS[papel].titulo} modelo`
+// O nome do campo e da coluna do modelo.
+export const ROTULO_MODELO = 'Parceiro modelo'
+
+// As 18 colunas do Parceiro, na ordem do pedido.
+export function colunasDoParceiro(): Coluna[] {
+  return [...COLUNAS, ...COLUNAS_PAGAMENTO, ...COLUNAS_PARCEIRO].map((c) => ({ ...c }))
 }
 
-export function colunasDo(papel: Papel): Coluna[] {
-  const base: Coluna[] = COLUNAS.map((c) => (c.chave === 'modelo' ? { ...c, rotulo: rotuloModelo(papel) } : { ...c }))
-  return papel === 'fornecedor' ? [...base, ...COLUNAS_PAGAMENTO] : base
+// O valor da conta como a tela mostra: 0.000,00 (o servidor manda "1234.5").
+const BRL = new Intl.NumberFormat('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
+export function valorNaTabela(v: string | number | null | undefined): string {
+  if (v === null || v === undefined || v === '') return ''
+  const n = Number(v)
+  return Number.isFinite(n) ? BRL.format(n) : ''
 }
 
 export function textoDaColuna(a: Agente, chave: ChaveColuna): string {
@@ -149,6 +181,10 @@ export function textoDaColuna(a: Agente, chave: ChaveColuna): string {
   if (chave === 'tipo') return rotuloTipo(a.tipo_pessoa)
   if (chave === 'documento') return documentoNaTabela(a)
   if (chave === 'forma_pagamento') return rotuloForma(a.forma_pagamento)
+  // M-1103: sem empresa = "Não"; as somas 0.000,00 (sem conta = "—"); Ativo Sim/Não.
+  if (chave === 'empresa') return a.company_id ? String(a.empresa_nome ?? '').trim() : 'Não'
+  if (chave === 'a_pagar' || chave === 'a_receber') return valorNaTabela(a[chave])
+  if (chave === 'ativo') return a.ativo === false ? 'Não' : 'Sim'
   return String(a[chave] ?? '').trim()
 }
 
@@ -158,6 +194,9 @@ export type Formulario = {
   nome: string
   // M-972: o id do modelo ('' = "—", sem modelo).
   modelo_id: string
+  // M-1103: a Empresa do grupo ('' = "—", nenhuma) e o Ativo (marcado ao incluir).
+  company_id: string
+  ativo: boolean
   tipo_pessoa: TipoPessoa | null
   documento: string
   inscricao_estadual: string
@@ -174,7 +213,7 @@ export type Formulario = {
 
 export function formularioVazio(): Formulario {
   return {
-    nome: '', modelo_id: '', tipo_pessoa: null, documento: '', inscricao_estadual: '', endereco: '', email: '', telefone: '', contato: '',
+    nome: '', modelo_id: '', company_id: '', ativo: true, tipo_pessoa: null, documento: '', inscricao_estadual: '', endereco: '', email: '', telefone: '', contato: '',
     forma_pagamento: null, chave_pix: '', banco: '', agencia: '', conta: '',
   }
 }
@@ -183,6 +222,8 @@ export function formularioDe(a: Agente): Formulario {
   return {
     nome: a.nome,
     modelo_id: a.modelo_id ?? '',
+    company_id: a.company_id ?? '',
+    ativo: a.ativo !== false,
     tipo_pessoa: a.tipo_pessoa,
     documento: mascaraDocumento(a.documento, a.tipo_pessoa),
     inscricao_estadual: a.inscricao_estadual ?? '',
@@ -201,6 +242,8 @@ export function formularioDe(a: Agente): Formulario {
 export type Campos = {
   nome: string
   modelo_id: string | null
+  company_id?: string | null
+  ativo?: boolean
   tipo_pessoa: TipoPessoa | null
   documento: string | null
   inscricao_estadual: string | null
@@ -238,13 +281,15 @@ export function temDadosDePagamento(c: Pick<Campos, 'documento' | 'forma_pagamen
   return false
 }
 
-// `papel` 'fornecedor' leva também os dados de pagamento; sem ele (o Cliente), só os de sempre.
-export function camposDo(f: Formulario, papel?: Papel): Campos {
+// M-1103: todos levam os dados de pagamento, a Empresa do grupo e o Ativo (o Parceiro é um só).
+export function camposDo(f: Formulario): Campos {
   const t = (v: string) => v.trim() || null
   return {
     // M-986: o nome vai sempre em letras minúsculas (o servidor também grava assim, M-985).
     nome: f.nome.trim().toLowerCase(),
     modelo_id: f.modelo_id || null,
+    company_id: f.company_id || null,
+    ativo: f.ativo !== false,
     tipo_pessoa: f.tipo_pessoa,
     documento: f.tipo_pessoa ? (limparDocumento(f.documento) || null) : null,
     inscricao_estadual: f.tipo_pessoa === 'PJ' ? t(f.inscricao_estadual) : null,
@@ -252,7 +297,7 @@ export function camposDo(f: Formulario, papel?: Papel): Campos {
     email: t(f.email),
     telefone: t(f.telefone),
     contato: t(f.contato),
-    ...(papel === 'fornecedor' ? pagamentoDo(f) : {}),
+    ...pagamentoDo(f),
   }
 }
 
@@ -265,30 +310,24 @@ export function mudancas(antes: Campos, depois: Campos): Partial<Campos> {
   return out
 }
 
-// ── M-972: a subaba Cliente modelo / Fornecedor modelo (pages/cadastro-financeiro-modelo.vue) ──────
+// ── M-972: a subaba do modelo (pages/cadastro-financeiro-modelo.vue). M-1103: o Parceiro modelo ──
 export const NOME_MODELO_MAX = 60
 
-// A sub-aba (o fim do caminho) dos modelos de cada cadastro.
-export const SUBABA_MODELO: Record<Papel, string> = {
-  fornecedor: 'financeiro-fornecedor-modelo',
-  cliente: 'financeiro-cliente-modelo',
-}
+// "parceiros modelo" (a barra da lixeira) e "Nenhum parceiro modelo.".
+export const PALAVRAS_MODELO = { singular: 'parceiro modelo', plural: 'parceiros modelo', titulo: ROTULO_MODELO } as const
 
-// "clientes modelo" / "fornecedores modelo" (a barra da lixeira) e "Nenhum cliente modelo.".
-export function palavrasModelo(papel: Papel): { singular: string, plural: string, titulo: string } {
-  const p = PALAVRAS[papel]
-  return { singular: `${p.singular} modelo`, plural: `${p.plural} modelo`, titulo: rotuloModelo(papel) }
-}
-
-// "1 cliente" / "3 fornecedores" (o Em uso do Excel e o aviso da janela).
-export function textoUsos(papel: Papel, n: number | null | undefined): string {
+// "1 parceiro" / "3 parceiros" (o aviso da janela).
+export function textoUsos(n: number | null | undefined): string {
   const q = Number(n ?? 0)
-  return `${q} ${q === 1 ? PALAVRAS[papel].singular : PALAVRAS[papel].plural}`
+  return `${q} ${q === 1 ? PARCEIRO.singular : PARCEIRO.plural}`
 }
 
-// O aviso da lixeira: o modelo em uso não sai (o servidor recusa com "Em uso em 3 clientes.").
-export function avisoLixeiraModelo(papel: Papel): string {
-  return `Modelo usado por algum ${PALAVRAS[papel].singular} não sai: troque o modelo deles antes.`
+// O aviso da lixeira: o modelo em uso não sai (o servidor recusa com "Em uso em 3 parceiros.").
+export const AVISO_LIXEIRA_MODELO = 'Modelo usado por algum parceiro não sai: troque o modelo deles antes.'
+
+// M-1103: a Categoria sugerida como a tabela mostra ("Compras › IMPORTADO"; sem grupo, só o nome).
+export function nomeDaCategoria(c: Pick<Categoria, 'nome' | 'grupo'>): string {
+  return c.grupo ? `${c.grupo} › ${c.nome}` : c.nome
 }
 
 // A–Z pelo nome, sem diferenciar maiúscula nem acento (como o servidor manda).
@@ -296,21 +335,33 @@ const AZ = new Intl.Collator('pt-BR', { sensitivity: 'base' })
 export function ordenarModelos<T extends { nome: string }>(lista: ReadonlyArray<T>): T[] {
   return [...lista].sort((a, b) => AZ.compare(a.nome, b.nome))
 }
+// M-1103: as empresas da Empresa do grupo, A–Z pelo apelido.
+export function ordenarEmpresas<T extends { apelido: string }>(lista: ReadonlyArray<T>): T[] {
+  return [...lista].sort((a, b) => AZ.compare(a.apelido, b.apelido))
+}
 
-// O Excel (o .csv dos Cadastros: vírgula, tudo entre aspas, BOM na página): Nome e Em uso (quantos
-// usam), todas as linhas, na ordem da tela.
+// M-1103: a lista da janela do modelo: as categorias ATIVAS, A–Z pelo nome que a tabela mostra; a já
+// gravada e depois desativada entra também (para não sumir do campo na edição).
+export function opcoesDeCategoria(lista: ReadonlyArray<Categoria>, gravada?: { id?: string | null, nome?: string | null } | null): Array<{ id: string, nome: string }> {
+  const ativas = lista.filter((c) => c.ativa).map((c) => ({ id: c.id, nome: nomeDaCategoria(c) }))
+  if (gravada?.id && !ativas.some((c) => c.id === gravada.id)) ativas.push({ id: gravada.id, nome: gravada.nome || gravada.id })
+  return ordenarModelos(ativas)
+}
+
+// O Excel (o .csv dos Cadastros: vírgula, tudo entre aspas, BOM na página): Nome, Categoria sugerida
+// e Em uso (quantos usam), todas as linhas, na ordem da tela.
 export function csvModelos(lista: ReadonlyArray<Modelo>): string {
-  return [['Nome', 'Em uso'], ...lista.map((m) => [m.nome, String(m.usos ?? 0)])]
+  return [['Nome', 'Categoria sugerida', 'Em uso'], ...lista.map((m) => [m.nome, m.categoria_nome ?? '', String(m.usos ?? 0)])]
     .map((l) => l.map((v) => `"${String(v).replace(/"/g, '""')}"`).join(','))
     .join('\n')
 }
 
-// "cliente-modelo-2026-12-16.csv" / "fornecedor-modelo-…".
-export function arquivoExcelModelo(papel: Papel, hoje: string): string {
-  return `${papel}-modelo-${hoje}.csv`
+// "parceiro-modelo-2026-12-18.csv".
+export function arquivoExcelModelo(hoje: string): string {
+  return `parceiro-modelo-${hoje}.csv`
 }
 
-// A recusa do servidor ("Já existe um modelo com este nome.", "Em uso em 3 clientes.") ou a frase
+// A recusa do servidor ("Já existe um modelo com este nome.", "Em uso em 3 parceiros.") ou a frase
 // do erro.
 export function msgErroModelo(e: any): string {
   const d = e?.data?.detail

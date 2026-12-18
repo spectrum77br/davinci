@@ -10,7 +10,7 @@ export type TipoConta = 'pagar' | 'receber'
 export type ParcelaTipo = 'so_conta' | 'parcelamento' | 'frequencia'
 export type Frequencia = 'semanal' | 'quinzenal' | 'mensal' | 'semestral' | 'anual'
 
-// Como pagar (do cadastro do Fornecedor): PIX ou transferência.
+// Como pagar (do cadastro do Parceiro): PIX ou transferência.
 export type Pagamento = {
   forma: 'pix' | 'transferencia'
   chave_pix: string | null
@@ -112,29 +112,31 @@ export const ABAS: Record<TipoConta, {
   // M-973/M-974 (Prévia 172, 16/12/2026): a caixinha do grupo que abre a aba ("Tudo liberado": Ver, Editar com o
   // Pago, Excluir). Mesmos nomes em apps/api/app/schemas/permissions.py.
   chave: 'financeiro_pagar' | 'financeiro_receber'
+  // M-1103 (Financeiro passo 3, 18/12/2026): a coluna, o filtro e o campo dizem "Parceiro" nas duas abas
+  // (Fornecedor e Cliente viraram o Parceiro); o `papel` segue só para a rota da lista (a M-1102 troca).
   agente: string // a coluna e o campo
   papel: 'fornecedor' | 'cliente'
   incluir: string
   editar: string
-  cadastro: string // onde se cadastra o Fornecedor/Cliente
+  cadastro: string // onde se cadastra o Parceiro
 }> = {
   pagar: {
     aba: 'Pagar',
     chave: 'financeiro_pagar',
-    agente: 'Fornecedor',
+    agente: 'Parceiro',
     papel: 'fornecedor',
     incluir: 'Incluir conta a pagar',
     editar: 'Editar conta a pagar',
-    cadastro: '/cadastros/financeiro-fornecedor',
+    cadastro: '/cadastros/financeiro-parceiro',
   },
   receber: {
     aba: 'Receber',
     chave: 'financeiro_receber',
-    agente: 'Cliente',
+    agente: 'Parceiro',
     papel: 'cliente',
     incluir: 'Incluir conta a receber',
     editar: 'Editar conta a receber',
-    cadastro: '/cadastros/financeiro-cliente',
+    cadastro: '/cadastros/financeiro-parceiro',
   },
 }
 

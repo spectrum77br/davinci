@@ -77,7 +77,7 @@ async function setup(opts={}){
     Object.assign(novo,{estado:pagar?'pagar':'receber',contas:pagar?'A pagar':'A receber',conta_de:de,conta_vencimento:body.conta.vencimento,contas_dica:`${de} · vencimento ${body.conta.vencimento} · clique para estornar`});
     r.itens.unshift(novo);return resposta(201,{...novo,aviso:`Reembolso incluído: R$ ${Math.abs(valor).toFixed(2).replace('.',',')} em Contas › ${pagar?'Pagar':'Receber'} para ${de}, vencimento ${body.conta.vencimento.split('-').reverse().join('/')}`});
    }
-   r.itens.unshift(novo);return resposta(201,{...novo,aviso:'Reembolso incluído sem conta a receber: a plataforma deste pedido não está em Cadastros › Financeiro › Cliente.'});
+   r.itens.unshift(novo);return resposta(201,{...novo,aviso:'Reembolso incluído sem conta a receber: a plataforma deste pedido não está em Cadastros › Financeiro › Parceiro.'});
   }
   if(p===`${ROTA}/excluir-varios`){
    if(r.lote)return resposta(...r.lote);
@@ -439,9 +439,9 @@ test('15/12: whoever has the account also picks a supplier of the registry in th
   ['Digitar os dados de quem recebe',['Com dados de pagamento',['Oficina Silva']],['Sem dados de pagamento: completar',['Zé do Frete']]]);
  await e.poe(j,'valor','-80');await e.poe(j,'observacoes','conserto');
  await e.poe(j,'agente','f-1');
- assert.deepEqual(e.rotulos(j).slice(-1),['Fornecedor']);assert.equal(j.querySelector('[data-pr-do-cadastro]').textContent,'Os dados de pagamento são os do cadastro.');
+ assert.deepEqual(e.rotulos(j).slice(-1),['Parceiro']);assert.equal(j.querySelector('[data-pr-do-cadastro]').textContent,'Os dados de pagamento são os do cadastro.');
  await e.poe(j,'agente','f-2');
- assert.deepEqual(e.rotulos(j).slice(-4),['Fornecedor','CPF ou CNPJ *','Forma *','Chave PIX *']);
+ assert.deepEqual(e.rotulos(j).slice(-4),['Parceiro','CPF ou CNPJ *','Forma *','Chave PIX *']);
  await e.ir(j);assert.equal(e.erro(j),'Falta preencher: CPF ou CNPJ, Chave PIX.');
  await e.poe(j,'documento','529.982.247-25');await e.poe(j,'chave_pix','ze@exemplo.com');await e.ir(j);
  assert.deepEqual(e.calls(ROTA,'POST').at(-1).body.conta,{vencimento:e.w.__pr.hoje(),agente_id:'f-2',pagamento:{tipo_pessoa:'PF',documento:'529.982.247-25',forma_pagamento:'pix',chave_pix:'ze@exemplo.com'}});
@@ -537,11 +537,14 @@ test('15/12: what the person typed is never replaced by the CPF of the client �
  await e.poe(j,'valor','-5');await e.poe(j,'observacoes','x');const real=e.w.fetch;e.w.fetch=async(u,o)=>{if(o?.method==='POST')throw new Error('rede');return real(u,o);};
  await e.ir(j);e.w.fetch=real;assert.match(e.erro(j),/^Pode ter sido gravado/);assert.deepEqual(quem(),joana,'sem resposta');
  for(const so of [['','','j@exemplo.com'],['Joana Outra','',''],['','111.444.777-35','']]){await poe(so);await rele();assert.deepEqual(quem(),so,'o CPF do cliente não entra ao lado do digitado');}
- // O fornecedor escolhido saiu do cadastro: volta o CPF do cliente; com a chave já digitada, não.
- for(const [chave,documento] of [['','529.982.247-25'],['k','']]){
+ // M-1104 (18/12/2026): o parceiro escolhido que não vem na lista relida (ficou inativo) segue como opção, selecionado,
+ // e o que estava na janela fica (antes, ele saía e voltava o CPF do cliente); a recusa, se houver, é a do servidor.
+ for(const chave of ['','k']){
   await e.poe(j,'agente','');await poe(['','','']);await e.poe(j,'agente','f-2');if(chave)await e.poe(j,'chave_pix',chave);
+  const antes=quem();
   const todos=e.r.fornecedores;e.r.fornecedores=todos.filter(f=>f.id!=='f-2');e.w.__pr.janela().lendoFornecedores=null;await rele();
-  assert.equal(e.campo(j,'agente').value,'');assert.equal(e.campo(j,'documento').value,documento,`chave "${chave}"`);
+  assert.equal(e.campo(j,'agente').value,'f-2',`chave "${chave}"`);assert.deepEqual(quem(),antes,`chave "${chave}"`);
+  assert.deepEqual([...e.campo(j,'agente').querySelectorAll('option')].filter(o=>o.value==='f-2').map(o=>[o.textContent,o.selected]),[['Zé do Frete',true]]);
   e.r.fornecedores=todos;e.w.__pr.janela().lendoFornecedores=null;await rele();
  }
  await e.click(j.querySelector('[data-pr-cancelar]'));e.r.doPedido.documento_do_cliente=null;await e.click('[data-pr-pedido="2000016301250687"]');
@@ -690,15 +693,15 @@ test('M-750 itens 2 e 3, in the window of the order: "Gerar conta" on a negative
  assert.equal(e.calls(`${ROTA}/fornecedores`,'GET').length,1);
  const lista=e.campo(j,'agente');
  assert.deepEqual([...lista.children].map(o=>o.tagName==='OPTGROUP'?[o.label,[...o.children].map(x=>x.textContent)]:o.textContent),
-  ['Escolha…','Incluir fornecedor novo',['Com dados de pagamento',['Oficina Silva']],['Sem dados de pagamento: completar',['Zé do Frete']]]);
+  ['Escolha…','Incluir parceiro novo',['Com dados de pagamento',['Oficina Silva']],['Sem dados de pagamento: completar',['Zé do Frete']]]);
  assert.equal(e.campo(j,'vencimento').value,e.w.__pr.hoje(),'hoje');
  assert.deepEqual([...j.querySelectorAll('.pr-campo.is-lido')].map(c=>[c.querySelector('span').textContent,c.querySelector('output').textContent]),
   [['Valor','R$ 1.234,56'],['Centro de custo','Mala'],['Observação','Reembolso Manutenção · pedido 2000016301250687']]);
- assert.equal(j.querySelector('.pr-aviso').textContent,'Só chega em Contas › Pagar fornecedor com dados de pagamento');
+ assert.equal(j.querySelector('.pr-aviso').textContent,'Só chega em Contas › Pagar parceiro com dados de pagamento');
  assert.equal(e.css(j.querySelector('.pr-aviso')).backgroundColor,'rgb(255, 251, 235)');
  assert.deepEqual([...j.querySelectorAll('.form-footer button')].map(b=>b.textContent),['Voltar','Gerar conta']);
  // Sem escolher: a janela pede. Com dados: sem bloco nenhum e gera.
- await e.ir(j);assert.equal(e.erro(j),'Escolha o Fornecedor.');
+ await e.ir(j);assert.equal(e.erro(j),'Escolha o Parceiro.');
  lista.value='f-1';await e.change(e.campo(j,'agente'));assert.equal(j.querySelector('[data-pr-bloco="pagamento"]'),null);
  // Sem dados de pagamento: o bloco "Dados de pagamento de X" (PIX pede a chave; transferência, banco, agência e conta).
  e.campo(j,'agente').value='f-2';await e.change(e.campo(j,'agente'));
@@ -706,7 +709,7 @@ test('M-750 itens 2 e 3, in the window of the order: "Gerar conta" on a negative
  assert.equal(bloco().querySelector('legend').textContent,'Dados de pagamento de Zé do Frete');
  assert.deepEqual([...bloco().querySelectorAll('.pr-campo>span')].map(s=>s.textContent),['Tipo','CPF / CNPJ *','Forma *','Chave PIX *']);
  assert.equal(e.campo(j,'f.tipo_pessoa').value,'PF','o tipo do cadastro');
- await e.ir(j);assert.match(e.erro(j),/^Só chega em Contas › Pagar fornecedor com dados de pagamento: complete/);assert.equal(e.calls(`${ROTA}/r1/conta`).length,0);
+ await e.ir(j);assert.match(e.erro(j),/^Só chega em Contas › Pagar parceiro com dados de pagamento: complete/);assert.equal(e.calls(`${ROTA}/r1/conta`).length,0);
  e.campo(j,'f.forma_pagamento').value='transferencia';await e.change(e.campo(j,'f.forma_pagamento'));
  assert.deepEqual([...bloco().querySelectorAll('.pr-campo>span')].map(s=>s.textContent),['Tipo','CPF / CNPJ *','Forma *','Banco *','Agência *','Conta *']);
  await e.type(e.campo(j,'f.documento'),'529.982.247-25');await e.type(e.campo(j,'f.banco'),'Banco X');await e.type(e.campo(j,'f.agencia'),'0001');await e.type(e.campo(j,'f.conta'),'12345-6');
@@ -727,9 +730,9 @@ test('M-750 item 3, in the window of the order: "Incluir fornecedor novo" asks t
  const e=await setup(),d=e.d;await e.entrar();await e.click('[data-pr-gerar="r1"]');
  const j=e.janela('pr-pedido');
  e.campo(j,'agente').value='novo';await e.change(e.campo(j,'agente'));
- assert.equal(j.querySelector('[data-pr-bloco="pagamento"] legend').textContent,'Incluir fornecedor');
+ assert.equal(j.querySelector('[data-pr-bloco="pagamento"] legend').textContent,'Incluir parceiro');
  assert.deepEqual([...j.querySelectorAll('[data-pr-bloco="pagamento"] .pr-campo>span')].map(s=>s.textContent),['Nome *','Tipo','CPF / CNPJ *','Forma *','Chave PIX *']);
- await e.ir(j);assert.equal(e.erro(j),'Digite o Nome do fornecedor.');
+ await e.ir(j);assert.equal(e.erro(j),'Digite o Nome do parceiro.');
  await e.type(e.campo(j,'f.nome'),' Maria Costura ');await e.type(e.campo(j,'f.documento'),'11.222.333/0001-81');await e.type(e.campo(j,'f.chave_pix'),'chave-de-teste');
  e.campo(j,'vencimento').value='2026-12-20';await e.change(e.campo(j,'vencimento'));
  e.r.conta=[422,{detail:{code:'cnpj_invalido',mensagem:'CNPJ inválido.'}}];await e.ir(j);
@@ -872,7 +875,7 @@ test('M-751: the Reembolso column of Pedidos is the signed sum (red or green, "�
  assert.deepEqual([...j.querySelectorAll('.pr-tabela tbody tr')].map(tr=>{const b=tr.children[2].querySelector('button.pv-link');return b?Object.keys(b.dataset)[0]:'';}),['prGerarUm','prContaUm','','']);
  const bloco=j.querySelector('[data-pr-bloco="incluir"]');
  assert.equal(bloco.querySelector('legend').textContent,'Incluir reembolso');
- assert.deepEqual([...bloco.querySelectorAll('.pr-campo>span')].map(s=>s.textContent),['Valor *','Vencimento *','Centro de custo','Observações *','Fornecedor','Nome de quem recebe *','CPF ou CNPJ *','Forma *','Chave PIX *'],'14/12: sem o campo Situação; 15/12: com a conta');
+ assert.deepEqual([...bloco.querySelectorAll('.pr-campo>span')].map(s=>s.textContent),['Valor *','Vencimento *','Centro de custo','Observações *','Parceiro','Nome de quem recebe *','CPF ou CNPJ *','Forma *','Chave PIX *'],'14/12: sem o campo Situação; 15/12: com a conta');
  assert.equal(bloco.querySelector('[data-pr-campo="situacao"]'),null);
  assert.equal(bloco.querySelector('.is-lido output').textContent,'Mala','um centro só: só mostra');
  assert.deepEqual([...j.querySelectorAll('.form-footer button')].map(b=>b.textContent),['Cancelar','Incluir']);

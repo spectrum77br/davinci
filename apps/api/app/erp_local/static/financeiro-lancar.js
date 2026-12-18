@@ -12,7 +12,11 @@
 //   aoRecusar(erro)})                         a peça já não pode (409 menos total_mudou, ou 404): a janela fica, com a frase;
 //                                             e ao fechar sem saber se gravou (sem resposta): quem abriu relê a lista
 // Devolve o <dialog>. O total mostrado é sempre o da regra SALVA: com a regra mudada e não salva, o Lançar espera.
-const FIN_LANCAR_FORNECEDORES='/api/financeiro/agentes/fornecedor',FIN_LANCAR_REGRAS='/api/financeiro/regras';
+// M-1104 (18/12/2026): Fornecedor e Cliente viraram o Parceiro (Cadastros › Financeiro › Parceiro): a lista é a dos
+// parceiros ATIVOS (GET /api/financeiro/parceiros?ativos=1, só o id e o nome, em A–Z) e os textos dizem "parceiro".
+// O escolhido que não vier numa lista relida (ficou inativo) segue como opção, selecionado; a recusa, se houver, é a do
+// servidor. Os nomes de dentro (c.fornecedores, data-fin-lancar-*) não mudam.
+const FIN_LANCAR_FORNECEDORES='/api/financeiro/parceiros?ativos=1',FIN_LANCAR_REGRAS='/api/financeiro/regras';
 const FIN_LANCAR_FUSO='America/Sao_Paulo';
 let finLancarAberta=null;
 
@@ -68,8 +72,8 @@ function finLancarFalta(c){
  if(c.busy||c.salvando||c.lendo)return 'lendo';
  if(!c.previa||!c.fornecedores)return 'leitura';
  if(finLancarRegraEscrita(c).mudou)return 'Salve a regra antes de lançar.';
- if(!c.fornecedores.length)return 'Nenhum fornecedor cadastrado: inclua em Cadastros › Financeiro › Fornecedor.';
- if(!c.agente)return 'Escolha o fornecedor.';
+ if(!c.fornecedores.length)return 'Nenhum parceiro ativo: inclua em Cadastros › Financeiro › Parceiro.';
+ if(!c.agente)return 'Escolha o parceiro.';
  if(!/^\d{4}-\d{2}-\d{2}$/.test(c.vencimento))return 'Escolha o vencimento.';
  return '';
 }
@@ -112,8 +116,14 @@ function finLancarDesenhar(c){
 }
 function finLancarFornecedores(c){
  const s=c.dialog.querySelector('[data-fin-lancar-agente]');
- s.innerHTML=`<option value="">${c.fornecedores?'Escolha o fornecedor':'Carregando…'}</option>${(c.fornecedores||[]).map(f=>`<option value="${esc(f.id)}">${esc(f.nome)}</option>`).join('')}`;
+ s.innerHTML=`<option value="">${c.fornecedores?'Escolha o parceiro':'Carregando…'}</option>${(c.fornecedores||[]).map(f=>`<option value="${esc(f.id)}">${esc(f.nome)}</option>`).join('')}`;
  s.value=c.agente;
+}
+// M-1104: a lista nova, em A–Z; o escolhido que não veio nela (ficou inativo) continua, com o nome de antes.
+function finLancarComOEscolhido(c,lista){
+ const nova=[...lista];
+ if(c.agente&&!nova.some(f=>f.id===c.agente)){const antes=(c.fornecedores||[]).find(f=>f.id===c.agente);if(antes)nova.push(antes);}
+ return nova.sort((a,b)=>String(a.nome).localeCompare(String(b.nome),'pt-BR'));
 }
 function finLancarEscreverRegra(c,regra){
  c.regra=regra;
@@ -130,7 +140,7 @@ async function finLancarLer(c,aviso=''){
  c.lendo=false;
  // O que a pessoa mudou na regra, mesmo durante a leitura, fica (e o Lançar espera o Salvar regra).
  const manter=finLancarRegraEscrita(c).mudou;
- if(!c.fornecedores&&fornecedores.status==='fulfilled'&&Array.isArray(fornecedores.value))c.fornecedores=[...fornecedores.value].sort((a,b)=>String(a.nome).localeCompare(String(b.nome),'pt-BR'));
+ if(!c.fornecedores&&fornecedores.status==='fulfilled'&&Array.isArray(fornecedores.value))c.fornecedores=finLancarComOEscolhido(c,fornecedores.value);
  finLancarFornecedores(c);
  const erro=previa.status==='rejected'?previa.reason:fornecedores.status==='rejected'?fornecedores.reason:null;
  c.previa=previa.status==='fulfilled'?previa.value:null;
@@ -188,7 +198,7 @@ function finLancarAbrir(o){
 <p class="fin-lancar-sub">${esc(o.subtitulo||'')}</p>
 <div class="fin-lancar-corpo">
  <div class="fin-lancar-topo">
-  <div class="fin-lancar-campo"><span aria-hidden="true">Fornecedor *</span><select data-fin-lancar-agente aria-label="Fornecedor" disabled><option value="">Carregando…</option></select><button type="button" class="secondary fin-lancar-botao" data-fin-lancar-reler data-fin-lancar-reler-fornecedores hidden>Tentar de novo</button></div>
+  <div class="fin-lancar-campo"><span aria-hidden="true">Parceiro *</span><select data-fin-lancar-agente aria-label="Parceiro" disabled><option value="">Carregando…</option></select><button type="button" class="secondary fin-lancar-botao" data-fin-lancar-reler data-fin-lancar-reler-fornecedores hidden>Tentar de novo</button></div>
   <label class="fin-lancar-campo"><span>Vencimento *</span><input type="date" data-fin-lancar-vencimento value="${finLancarHoje()}"></label>
   ${o.mostrarCentro?'<div class="fin-lancar-campo"><span>Centro de custo</span><output data-fin-lancar-centro>—</output></div>':''}
  </div>

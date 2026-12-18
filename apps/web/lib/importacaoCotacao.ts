@@ -265,7 +265,9 @@ export function textoUsarFator(calc: Pick<Calculo, 'fator'> | null | undefined):
 }
 
 // ── A Cotação (Parte B, M-988) ──────────────────────────────────────────────────────────────────
-export const PLACEHOLDER_BUSCA_COTACAO = 'Buscar por produto, descrição ou fornecedor…'
+// M-1103 (Financeiro passo 3, 18/12/2026): a coluna, a busca, a contagem e os textos dizem "Parceiro"
+// (Fornecedor e Cliente viraram o Parceiro). Nomes internos (fornecedor, fornecedor_id) não mudam.
+export const PLACEHOLDER_BUSCA_COTACAO = 'Buscar por produto, descrição ou parceiro…'
 export const VAZIO_COTACAO = 'Nenhum produto na cotação'
 export const VAZIO_FILTRO_COTACAO = 'Nenhum produto com esse filtro.'
 export const TEXTO_SIMULADOR_UNICO = 'O mesmo Simulador para Celular, Eletro e Mala'
@@ -291,7 +293,7 @@ export const COLUNAS_LAYOUT_COTACAO: ReadonlyArray<ColunaCotacao & { chave: Chav
   { chave: 'fator', rotulo: 'Fator', largura: 104 },
   { chave: 'valor_brl', rotulo: 'Valor R$', largura: 108 },
   { chave: 'fotos', rotulo: 'Fotos', largura: 60 },
-  { chave: 'fornecedor', rotulo: 'Fornecedor', largura: 200, filtro: true },
+  { chave: 'fornecedor', rotulo: 'Parceiro', largura: 200, filtro: true },
 ]
 /** As escondidas e a ordem ficam neste navegador (uma chave só para os 3 departamentos). */
 export const CHAVE_COLUNAS_OCULTAS_COTACAO = 'importacao.cotacao.colunasOcultas'
@@ -318,10 +320,10 @@ export function filtrarCotacao<T extends Pick<CotacaoItem, 'produto' | 'descrica
 export function filtroFornecedorLigado(itens: ReadonlyArray<Pick<CotacaoItem, 'fornecedor_nome'>>, desmarcadas: ReadonlyArray<string>): boolean {
   return caixasLigado(desmarcadas, opcoesFornecedores(itens))
 }
-/** "9 produto(s) · 4 fornecedor(es)": as linhas da tela e os fornecedores diferentes delas. */
+/** "9 produto(s) · 4 parceiro(s)": as linhas da tela e os parceiros diferentes delas. */
 export function textoContagemCotacao(linhas: ReadonlyArray<Pick<CotacaoItem, 'fornecedor_id' | 'fornecedor_nome'>>): string {
   const fornecedores = new Set(linhas.map((l) => l.fornecedor_id || String(l.fornecedor_nome ?? '').trim()).filter(Boolean))
-  return `${linhas.length} produto(s) · ${fornecedores.size} fornecedor(es)`
+  return `${linhas.length} produto(s) · ${fornecedores.size} parceiro(s)`
 }
 /** O "Simular" só aparece com Valor USD. */
 export function podeSimular(item: Pick<CotacaoItem, 'valor_usd'>): boolean {
@@ -348,9 +350,9 @@ export function tituloSimular(item: Pick<CotacaoItem, 'produto'>): string {
 export function tituloFotos(item: Pick<CotacaoItem, 'produto'>): string {
   return `Fotos · ${nomeDoProduto(item)}`
 }
-/** "anbolife · Eletro" (sem fornecedor: "Sem fornecedor · Eletro"). */
+/** "anbolife · Eletro" (sem parceiro: "Sem parceiro · Eletro"). */
 export function subtituloDoItem(item: Pick<CotacaoItem, 'fornecedor_nome' | 'categoria'>, departamento?: string | null): string {
-  return `${String(item.fornecedor_nome ?? '').trim() || 'Sem fornecedor'} · ${rotuloDepartamento(departamento || item.categoria)}`
+  return `${String(item.fornecedor_nome ?? '').trim() || 'Sem parceiro'} · ${rotuloDepartamento(departamento || item.categoria)}`
 }
 /** A pergunta da lixeira (a mesma da Cotação de antes). */
 export function perguntaExcluirItem(item: Pick<CotacaoItem, 'produto'>): string {
@@ -395,7 +397,7 @@ const POR_CODIGO: Record<string, string> = {
   sem_cambio: 'Sem câmbio: digite o câmbio para fazer a conta.',
   sem_valor_usd: 'Preencha o Valor USD do produto.',
   valor_invalido: 'Valor inválido.',
-  fornecedor_invalido: 'Esse fornecedor não está no cadastro.',
+  fornecedor_invalido: 'Esse parceiro não está no cadastro.',
   centro_nao_permitido: 'Este departamento não é de um centro de custo seu.',
   mega_sidecar: 'O MEGA não respondeu. Tente de novo daqui a pouco.',
   no_files: 'Escolha pelo menos uma foto.',

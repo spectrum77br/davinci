@@ -12,6 +12,9 @@
 // M-876 (14/12/2026): na janela Fechar lote o campo é estreito (a largura do Vencimento) e fica à
 // esquerda; ali a caixa abre alinhada pela ESQUERDA do campo (`pela-esquerda`), para não passar da
 // borda da janela. Sem espaço à direita, ela volta para dentro da tela. O painel do lote não muda.
+// M-1103 (Financeiro passo 3, 18/12/2026): os textos dizem "Parceiro" (Fornecedor e Cliente viraram o
+// Parceiro); a lista (o servidor, M-1099) traz os parceiros ATIVOS em A–Z e o escolhido, mesmo
+// inativo, segue no botão. Nomes internos (data-fornecedor-*, fornecedor_id) não mudam.
 import { computed, nextTick, onBeforeUnmount, ref } from 'vue'
 import { ChevronDown } from 'lucide-vue-next'
 import {
@@ -64,7 +67,7 @@ async function carregar() {
     lista.value = Array.isArray(r) ? r.map((f) => ({ id: String(f.id), nome: String(f.nome ?? '') })) : []
   } catch (e: any) {
     lista.value = null
-    erro.value = mensagemDoServidor(e, 'Não foi possível ler os fornecedores. Tente de novo.')
+    erro.value = mensagemDoServidor(e, 'Não foi possível ler os parceiros. Tente de novo.')
   } finally {
     carregando.value = false
   }
@@ -139,7 +142,7 @@ onBeforeUnmount(() => escutar(false))
       :class="[compacto ? 'forn-compacto' : 'h-8', valor ? '' : 'text-muted-foreground']"
       :disabled="desligado"
       :aria-expanded="aberto"
-      :aria-label="rotulo || 'Fornecedor'"
+      :aria-label="rotulo || 'Parceiro'"
       data-acao="abrir-fornecedores"
       @click="abrir"
     >
@@ -160,17 +163,17 @@ onBeforeUnmount(() => escutar(false))
         v-model="busca"
         type="text"
         class="forn-busca h-8 rounded border"
-        placeholder="Buscar fornecedor…"
+        placeholder="Buscar parceiro…"
         autocomplete="off"
-        aria-label="Buscar fornecedor"
+        aria-label="Buscar parceiro"
         data-campo="busca-fornecedor"
       />
       <div v-if="carregando" class="forn-aviso" data-fornecedor-carregando>Carregando…</div>
       <div v-else-if="erro" class="forn-aviso forn-erro" role="alert" data-fornecedor-erro>{{ erro }}</div>
       <div v-else-if="lista && !lista.length" class="forn-aviso" data-fornecedor-vazio>
-        Nenhum fornecedor cadastrado. Cadastre em Cadastros › Financeiro › Fornecedor.
+        Nenhum parceiro ativo. Cadastre em Cadastros › Financeiro › Parceiro.
       </div>
-      <div v-else-if="!visiveis.length" class="forn-aviso" data-fornecedor-nenhum>Nenhum fornecedor com "{{ busca.trim() }}".</div>
+      <div v-else-if="!visiveis.length" class="forn-aviso" data-fornecedor-nenhum>Nenhum parceiro com "{{ busca.trim() }}".</div>
       <ul v-else class="forn-opcoes">
         <li v-for="f in visiveis" :key="f.id">
           <button

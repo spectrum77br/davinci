@@ -46,9 +46,11 @@ export type ContaPrevista = { parcela: string; vencimento: string; valor: string
 
 export const PARCELAS_MIN = 2
 export const PARCELAS_MAX = 120
-export const VAZIO_FORNECEDOR = 'Escolher fornecedor'
-export const ROTULO_FORNECEDOR = 'Fornecedor *'
-export const DICA_FORNECEDOR = '(vem do campo Fornecedor do lote)'
+// M-1103 (Financeiro passo 3, 18/12/2026): o campo e os textos dizem "Parceiro" (Fornecedor e Cliente
+// viraram o Parceiro). Nomes internos (fornecedor_id, *_FORNECEDOR) não mudam.
+export const VAZIO_FORNECEDOR = 'Escolher parceiro'
+export const ROTULO_FORNECEDOR = 'Parceiro *'
+export const DICA_FORNECEDOR = '(vem do campo Parceiro do lote)'
 export const TITULO_PLANILHA = 'Planilha de frete'
 export const TITULO_CONTAS = 'Contas › Pagar'
 export const TITULO_SO_CONTAS = 'Vai para Contas › Pagar'
@@ -60,7 +62,7 @@ export const ROTULO_PARCELAS = 'Parcelas *'
 export const ROTULO_PRIMEIRO = '1º vencimento *'
 export const TITULO_PREVIA = 'Contas que serão lançadas:'
 export const TEXTO_JA_LANCADAS = 'As contas deste lote já foram lançadas na Contas › Pagar.'
-export const FALTA_FORNECEDOR = 'Escolha o fornecedor do lote.'
+export const FALTA_FORNECEDOR = 'Escolha o parceiro do lote.'
 export const FALTA_DESTINO = 'Escolha o pagamento: Planilha de frete ou Contas › Pagar.'
 export const FALTA_REALIZADO = 'Preencha o Valor realizado do lote antes de fechar.'
 export const FALTA_VENCIMENTO = 'Informe o vencimento.'
@@ -113,7 +115,7 @@ export function semRealizado(p: Pick<PagamentoDaPrevia, 'realizado'>): boolean {
 export function rotuloPagamento(p: Pick<PagamentoDaPrevia, 'tem_frete' | 'frete_pct'>): string {
   return p.tem_frete
     ? `Pagamento * — o lote tem Frete % (${textoPct(p.frete_pct)})`
-    : 'Pagamento — o lote não tem Frete %: o fornecedor recebe ao finalizar a entrega'
+    : 'Pagamento — o lote não tem Frete %: o parceiro recebe ao finalizar a entrega'
 }
 
 /** A Planilha de frete: "O frete do lote, US$ 1.595,70 (18% de US$ 8.865,00), entra no Saldo a
@@ -123,10 +125,10 @@ export function textoPlanilha(p: Pick<PagamentoDaPrevia, 'frete_usd' | 'frete_pc
   return `O frete do lote, ${textoDolar(p.frete_usd)} (${textoPct(p.frete_pct)} de ${textoDolar(p.total_usd)}), entra no Saldo a pagar da aba Frete${onde ? `, na transportadora ${onde}` : ''}.`
 }
 
-/** A Contas › Pagar: "R$ 59.359,92 (Valor realizado) para o fornecedor, centro de custo Celular,
+/** A Contas › Pagar: "R$ 59.359,92 (Valor realizado) para o parceiro, centro de custo Celular,
  * observação "Lote AG299". O lote sai da aba Frete." (sem Frete %, sem a última frase). */
 export function textoContas(p: Pick<PagamentoDaPrevia, 'realizado' | 'centro_custo' | 'observacao' | 'tem_frete'>): string {
-  const base = `${textoReais(p.realizado)} (Valor realizado) para o fornecedor, centro de custo ${p.centro_custo ?? ''}, observação "${p.observacao}".`
+  const base = `${textoReais(p.realizado)} (Valor realizado) para o parceiro, centro de custo ${p.centro_custo ?? ''}, observação "${p.observacao}".`
   return p.tem_frete ? `${base} O lote sai da aba Frete.` : base
 }
 

@@ -17,6 +17,11 @@
 //  - os filtros da barra e o "Filtrar" do Layout nas colunas novas (o mesmo estado); o Excel
 //    (tarefas-contas-<data>.xlsx); a janela da lixeira; a lista vazia; quem não é administrador só lê;
 //  - a Marketing continua com "Marcar todas" nos botões dela (a lista da barra virou por área).
+// M-1103 (Financeiro passo 3, 18/12/2026): Fornecedor e Cliente viraram o Parceiro. A coluna, o botão da
+// barra, o Layout e o Excel dizem "Parceiro"; o "Tipo de agente" e os grupos saíram: uma lista só, A–Z,
+// com os parceiros ATIVOS do cadastro; o marcado que ficou inativo segue marcado na linha (até alguém
+// desmarcar). Sem nome, "Todos"; grava sempre agente_tipo 'todos'. As travas de antes ficaram, com o que
+// mudou.
 // Só dados FALSOS.
 const assert = require('node:assert/strict')
 const fs = require('node:fs')
@@ -132,15 +137,17 @@ const Resultado = componente('../components/SelecaoLoteResultado.vue')
 const CENTROS = [
   { id: 'cc-cel', nome: 'Celular' }, { id: 'cc-ele', nome: 'Eletro' }, { id: 'cc-mal', nome: 'Mala' }, { id: 'cc-ins', nome: 'Insumos' },
 ]
-// Os agentes A–Z (o mesmo nome pode ser fornecedor e cliente).
+// M-1103: os parceiros ATIVOS, A–Z (o /opcoes; o papel é só informação, vazio no parceiro novo).
 const AGENTES = [
   { id: 'f-acme', nome: 'Acme Embalagens', papel: 'fornecedor' },
-  { id: 'c-acme', nome: 'Acme Embalagens', papel: 'cliente' },
   { id: 'c-bia', nome: 'Bia Calçados', papel: 'cliente' },
   { id: 'f-enel', nome: 'Enel', papel: 'fornecedor' },
   { id: 'c-ml', nome: 'Mercado Livre', papel: 'cliente' },
+  { id: 'p-novo', nome: 'Novo Parceiro', papel: null },
   { id: 'f-zeta', nome: 'Zeta Transportes', papel: 'fornecedor' },
 ]
+// Um parceiro que ficou INATIVO: fora do /opcoes, mas a tarefa que o tem marcado ainda o traz (TarefaOut).
+const INATIVOS = [{ id: 'f-velho', nome: 'Velho Inativo', papel: 'fornecedor' }]
 const USUARIOS = [{ id: 'u-lon', nome: 'londres' }, { id: 'u-isr', nome: 'israel' }]
 const usuario = (id) => USUARIOS.find((u) => u.id === id) ?? null
 const VAZIO_TAREFAS = 'Nenhuma tarefa da Contas ainda. Use Incluir para criar a primeira.'
@@ -163,19 +170,21 @@ function saida(t) {
     cobranca_usuario: t.cobranca_tipo === 'usuario' ? usuario(cu) : null,
     informativo_usuario: t.informativo_tipo === 'usuario' ? usuario(t.informativo_usuario_id) : null,
     centros_custo: CENTROS.filter((c) => t.centro_custo_ids.includes(c.id)),
-    agentes: AGENTES.filter((a) => t.agente_ids.includes(a.id)),
+    agentes: [...AGENTES, ...INATIVOS].filter((a) => t.agente_ids.includes(a.id)),
   }))
 }
 const HOJE = () => [
+  // M-1103: a migração 0700 deixou todas com o tipo "todos".
   gravada('t-pagar', 'Pagar fornecedores\n1. conferir boletos\n2. agendar no banco', {
-    centros: ['cc-cel', 'cc-mal'], tipo: 'fornecedor', vezes_por_dia: 2, cobranca_tipo: 'usuario', cobranca_usuario_id: 'u-lon',
+    centros: ['cc-cel', 'cc-mal'], vezes_por_dia: 2, cobranca_tipo: 'usuario', cobranca_usuario_id: 'u-lon',
   }),
   gravada('t-cobrar', 'Cobrar clientes atrasados', {
-    tipo: 'cliente', agentes: ['c-ml', 'c-bia'], informativo_tipo: 'usuario', informativo_usuario_id: 'u-lon',
+    agentes: ['c-ml', 'c-bia'], informativo_tipo: 'usuario', informativo_usuario_id: 'u-lon',
   }),
   gravada('t-conciliar', 'Conciliar extrato', { centros: ['cc-ele'], dia_da_semana: 0 }),
-  // Um dos agentes sumiu do cadastro: aparece "(agente excluído)", nunca "Todos".
-  gravada('t-revisar', 'Revisar contrato', { centros: ['cc-ins'], agentes: ['f-zeta', 'f-sumiu'] }),
+  // Um dos parceiros sumiu do cadastro: aparece "(parceiro excluído)", nunca "Todos". Outro ficou inativo:
+  // segue com o nome.
+  gravada('t-revisar', 'Revisar contrato', { centros: ['cc-ins'], agentes: ['f-zeta', 'f-sumiu', 'f-velho'] }),
 ]
 
 function mundo({ user = { role: 'admin' }, tarefas = null, negar = false } = {}) {
@@ -287,7 +296,7 @@ const ultimaChamada = (w) => w.chamadas.at(-1)
       'só as duas leituras da Contas (sem centro, sem /api/centros-custo, sem /api/financeiro/agentes)')
     // As colunas: a caixinha (sem título) e as 5 da Contas; sem Plataforma e Conta.
     assert.deepEqual(t.$$('thead th').map((th) => th.getAttribute('data-coluna')), ['selecao', 'centro', 'agente', 'tarefa', 'frequencia', 'cobranca'])
-    assert.deepEqual(t.$$('thead th').map(texto), ['', 'Centro de custo', 'Agente', 'Tarefa', 'Frequência', 'Observação'])
+    assert.deepEqual(t.$$('thead th').map(texto), ['', 'Centro de custo', 'Parceiro', 'Tarefa', 'Frequência', 'Observação'])
     for (const fora of ['[data-filtro-plataforma]', '[data-filtro-contas]', '[data-filtro-departamento]', '[data-coluna="plataforma"]', '[data-coluna="conta"]']) {
       assert.equal(t.$(fora), null, `sem ${fora}`)
     }
@@ -298,7 +307,7 @@ const ultimaChamada = (w) => w.chamadas.at(-1)
       if (c.matches('[data-selecao]')) return 'peça'
       return texto(c)
     })
-    assert.deepEqual(filhos, ['busca', 'Centro de custo', 'Agente', 'Layout', 'Excel', 'Incluir', 'peça'])
+    assert.deepEqual(filhos, ['busca', 'Centro de custo', 'Parceiro', 'Layout', 'Excel', 'Incluir', 'peça'])
     assert.deepEqual(t.$$('[data-filtro-barra]').map((b) => b.getAttribute('data-filtro-barra')), ['centro', 'agente'])
     assert.equal(t.$('[data-campo="busca-tarefas"]').placeholder, 'Buscar tarefa...')
     const peca = t.$('[data-selecao]')
@@ -311,11 +320,11 @@ const ultimaChamada = (w) => w.chamadas.at(-1)
     // Centro de custo: os nomes na ordem do cadastro; sem centro, "—".
     assert.equal(t.celula('Pagar fornecedores', 'centro'), 'Celular, Mala')
     assert.equal(t.celula('Cobrar clientes atrasados', 'centro'), '—')
-    // Agente: o rótulo do tipo sem nome; os nomes A–Z; o que sumiu, "(agente excluído)".
-    assert.equal(t.celula('Pagar fornecedores', 'agente'), 'Fornecedores')
+    // Parceiro: sem nome, "Todos"; os nomes A–Z (o inativo também); o que sumiu, "(parceiro excluído)".
+    assert.equal(t.celula('Pagar fornecedores', 'agente'), 'Todos')
     assert.equal(t.celula('Conciliar extrato', 'agente'), 'Todos')
     assert.equal(t.celula('Cobrar clientes atrasados', 'agente'), 'Bia Calçados, Mercado Livre')
-    assert.equal(t.celula('Revisar contrato', 'agente'), 'Zeta Transportes, (agente excluído)', 'nunca cai em "Todos" com id gravado')
+    assert.equal(t.celula('Revisar contrato', 'agente'), 'Velho Inativo, Zeta Transportes, (parceiro excluído)', 'nunca cai em "Todos" com id gravado')
     // Tarefa como a da Vendas: o nome em negrito e um item por linha.
     const partes = [...t.linha('Pagar fornecedores').querySelectorAll('[data-parte-tarefa]')].map((p) => [p.getAttribute('data-parte-tarefa'), texto(p)])
     assert.deepEqual(partes, [['nome', 'Pagar fornecedores'], ['item', '1. conferir boletos'], ['item', '2. agendar no banco']])
@@ -369,64 +378,60 @@ const ultimaChamada = (w) => w.chamadas.at(-1)
     assert.equal(t.celula('Conciliar extrato', 'centro'), 'Celular, Eletro, Mala, Insumos')
     await t.clicar(t.linha('Conciliar extrato').querySelector('[data-celula="centro"]'))
 
-    // ---- Agente da linha: o Tipo de agente, a busca, "Marcar todos · Limpar" e os nomes do tipo.
+    // ---- Parceiro da linha (M-1103): sem o Tipo de agente; a busca, "Marcar todos · Limpar" e os ativos A–Z.
     await t.clicar(t.linha('Pagar fornecedores').querySelector('[data-celula="agente"]'))
     let ma = t.menu('agente')
-    assert.equal(texto(ma.querySelector('[data-nota-agente]')), 'Sem nenhum nome marcado, a tarefa vale para todos do tipo.')
-    assert.equal(texto(ma.querySelector('[data-grupo-agente="tipo"]')), 'Tipo de agente')
-    assert.deepEqual([...ma.querySelectorAll('input[data-tipo-agente]')].map((i) => texto(i.closest('label'))),
-      ['Todos (fornecedores e clientes)', 'Só fornecedores', 'Só clientes'])
-    assert.deepEqual(t.caixasDe(ma, 'data-tipo-agente'), [['todos', false], ['fornecedor', true], ['cliente', false]])
-    assert.equal(ma.querySelector('[data-campo="busca-agente"]').placeholder, 'Buscar agente…')
+    assert.equal(texto(ma.querySelector('[data-nota-agente]')), 'Sem nenhum nome marcado, a tarefa vale para todos.')
+    assert.equal(ma.querySelector('[data-grupo-agente="tipo"]'), null, 'sem o Tipo de agente')
+    assert.equal(ma.querySelector('[data-tipo-agente]'), null)
+    assert.equal(ma.querySelector('[data-grupo-agentes]'), null, 'sem grupos')
+    assert.ok(!texto(ma).includes('fornecedores') && !texto(ma).includes('clientes'))
+    assert.equal(ma.querySelector('[data-campo="busca-agente"]').placeholder, 'Buscar parceiro…')
     assert.deepEqual([...ma.querySelectorAll('[data-acao^="agente-"]')].map(texto), ['Marcar todos', 'Limpar'])
-    assert.equal(ma.querySelector('[data-grupo-agentes]'), null, 'com um tipo só, sem título de grupo')
-    assert.deepEqual(t.caixasDe(ma, 'data-agente'), [['f-acme', false], ['f-enel', false], ['f-zeta', false]], 'só os fornecedores do cadastro')
+    assert.deepEqual(t.caixasDe(ma, 'data-agente'), [['f-acme', false], ['c-bia', false], ['f-enel', false], ['c-ml', false], ['p-novo', false], ['f-zeta', false]], 'os ativos, A–Z')
     await t.clicar(ma.querySelector('[data-agente="f-zeta"]'))
-    assert.deepEqual(ultimaChamada(w), ['PATCH', '/api/pricing/tarefas/t-pagar', { agente_tipo: 'fornecedor', agente_ids: ['f-zeta'] }])
+    assert.deepEqual(ultimaChamada(w), ['PATCH', '/api/pricing/tarefas/t-pagar', { agente_tipo: 'todos', agente_ids: ['f-zeta'] }])
     assert.equal(t.celula('Pagar fornecedores', 'agente'), 'Zeta Transportes')
     await t.clicar(t.menu('agente').querySelector('[data-agente="f-enel"]'))
-    assert.deepEqual(ultimaChamada(w), ['PATCH', '/api/pricing/tarefas/t-pagar', { agente_tipo: 'fornecedor', agente_ids: ['f-zeta', 'f-enel'] }])
+    assert.deepEqual(ultimaChamada(w), ['PATCH', '/api/pricing/tarefas/t-pagar', { agente_tipo: 'todos', agente_ids: ['f-zeta', 'f-enel'] }])
     assert.equal(t.celula('Pagar fornecedores', 'agente'), 'Enel, Zeta Transportes', 'A–Z')
-    // "Todos": os nomes ficam; o menu mostra Fornecedores e Clientes separados.
-    await t.clicar(t.menu('agente').querySelector('[data-tipo-agente="todos"]'))
-    assert.deepEqual(ultimaChamada(w), ['PATCH', '/api/pricing/tarefas/t-pagar', { agente_tipo: 'todos', agente_ids: ['f-enel', 'f-zeta'] }], 'os marcados, A–Z')
-    ma = t.menu('agente')
-    assert.deepEqual([...ma.querySelectorAll('[data-grupo-agentes]')].map((g) => [g.getAttribute('data-grupo-agentes'), texto(g)]),
-      [['fornecedor', 'Fornecedores'], ['cliente', 'Clientes']])
-    assert.deepEqual(t.caixasDe(ma, 'data-agente'),
-      [['f-acme', false], ['f-enel', true], ['f-zeta', true], ['c-acme', false], ['c-bia', false], ['c-ml', false]])
-    // Trocar para "Só clientes" tira os fornecedores marcados: sem nome, "Clientes".
-    await t.clicar(ma.querySelector('[data-tipo-agente="cliente"]'))
-    assert.deepEqual(ultimaChamada(w), ['PATCH', '/api/pricing/tarefas/t-pagar', { agente_tipo: 'cliente', agente_ids: [] }])
-    assert.equal(t.celula('Pagar fornecedores', 'agente'), 'Clientes')
-    // O tipo marcado não desmarca (clicar de novo não grava).
-    const n = w.chamadas.length
-    await t.clicar(t.menu('agente').querySelector('[data-tipo-agente="cliente"]'))
-    assert.equal(w.chamadas.length, n)
-    assert.equal(t.menu('agente').querySelector('[data-tipo-agente="cliente"]').checked, true)
-    // "Buscar agente…": só os achados (sem acento); "Marcar todos" marca só eles; "Limpar" volta ao tipo inteiro.
-    await t.digitar(t.menu('agente').querySelector('[data-campo="busca-agente"]'), 'calcados')
-    assert.deepEqual(t.caixasDe(t.menu('agente'), 'data-agente'), [['c-bia', false]])
+    // O fornecedor e o cliente de antes na mesma lista.
+    await t.clicar(t.menu('agente').querySelector('[data-agente="c-bia"]'))
+    assert.deepEqual(ultimaChamada(w), ['PATCH', '/api/pricing/tarefas/t-pagar', { agente_tipo: 'todos', agente_ids: ['f-enel', 'f-zeta', 'c-bia'] }])
+    assert.equal(t.celula('Pagar fornecedores', 'agente'), 'Bia Calçados, Enel, Zeta Transportes')
+    // "Buscar parceiro…": só os achados (sem acento); "Marcar todos" marca só eles; "Limpar" volta a "Todos".
+    await t.digitar(t.menu('agente').querySelector('[data-campo="busca-agente"]'), 'mercado')
+    assert.deepEqual(t.caixasDe(t.menu('agente'), 'data-agente'), [['c-ml', false]])
     await t.clicar(t.menu('agente').querySelector('[data-acao="agente-marcar-todos"]'))
-    assert.deepEqual(ultimaChamada(w), ['PATCH', '/api/pricing/tarefas/t-pagar', { agente_tipo: 'cliente', agente_ids: ['c-bia'] }])
+    assert.deepEqual(ultimaChamada(w), ['PATCH', '/api/pricing/tarefas/t-pagar', { agente_tipo: 'todos', agente_ids: ['c-bia', 'f-enel', 'f-zeta', 'c-ml'] }])
     await t.digitar(t.menu('agente').querySelector('[data-campo="busca-agente"]'), 'xyz')
-    assert.equal(texto(t.menu('agente').querySelector('[data-sem-agente]')), 'Nenhum agente encontrado.')
+    assert.equal(texto(t.menu('agente').querySelector('[data-sem-agente]')), 'Nenhum parceiro encontrado.')
     await t.digitar(t.menu('agente').querySelector('[data-campo="busca-agente"]'), '')
     await t.clicar(t.menu('agente').querySelector('[data-acao="agente-limpar"]'))
-    assert.deepEqual(ultimaChamada(w), ['PATCH', '/api/pricing/tarefas/t-pagar', { agente_tipo: 'cliente', agente_ids: [] }])
-    assert.equal(t.celula('Pagar fornecedores', 'agente'), 'Clientes')
+    assert.deepEqual(ultimaChamada(w), ['PATCH', '/api/pricing/tarefas/t-pagar', { agente_tipo: 'todos', agente_ids: [] }])
+    assert.equal(t.celula('Pagar fornecedores', 'agente'), 'Todos')
     await t.clicar(t.linha('Pagar fornecedores').querySelector('[data-celula="agente"]'))
     assert.equal(t.menu('agente'), null)
     // A busca zera ao reabrir.
     await t.clicar(t.linha('Pagar fornecedores').querySelector('[data-celula="agente"]'))
     assert.equal(t.menu('agente').querySelector('[data-campo="busca-agente"]').value, '')
     await t.clicar(t.linha('Pagar fornecedores').querySelector('[data-celula="agente"]'))
+    // O marcado que ficou inativo segue na lista da linha, marcado, no lugar dele na A–Z; desmarcado, sai.
+    await t.clicar(t.linha('Revisar contrato').querySelector('[data-celula="agente"]'))
+    ma = t.menu('agente')
+    assert.deepEqual(t.caixasDe(ma, 'data-agente'),
+      [['f-acme', false], ['c-bia', false], ['f-enel', false], ['c-ml', false], ['p-novo', false], ['f-velho', true], ['f-zeta', true]])
+    await t.clicar(ma.querySelector('[data-agente="f-velho"]'))
+    assert.deepEqual(ultimaChamada(w), ['PATCH', '/api/pricing/tarefas/t-revisar', { agente_tipo: 'todos', agente_ids: ['f-zeta'] }], 'o que sumiu do cadastro não vai')
+    assert.equal(t.celula('Revisar contrato', 'agente'), 'Zeta Transportes')
+    assert.equal(t.menu('agente').querySelector('[data-agente="f-velho"]'), null, 'desmarcado, o inativo sai da lista')
+    await t.clicar(t.linha('Revisar contrato').querySelector('[data-celula="agente"]'))
 
-    // ---- A janela da lixeira: nome · centros · Agente, e o aviso do Threema da Vendas.
+    // ---- A janela da lixeira: nome · centros · Parceiro, e o aviso do Threema da Vendas.
     await t.clicar(t.linha('Revisar contrato').querySelector('[data-coluna="selecao"] input[data-selecionar]'))
     assert.equal(texto(t.$('[data-contador]').firstChild), '4 tarefas · 1 selecionada')
     await t.clicar('[data-acao="excluir-selecionados"]')
-    assert.deepEqual([...naJanela('[data-lista-selecao]').querySelectorAll('li')].map(texto), ['Revisar contrato · Insumos · Zeta Transportes, (agente excluído)'])
+    assert.deepEqual([...naJanela('[data-lista-selecao]').querySelectorAll('li')].map(texto), ['Revisar contrato · Insumos · Zeta Transportes'])
     assert.equal(texto(naJanela('[data-aviso="threema"]')), 'A cobrança e o informativo pelo Threema destas tarefas param de sair.')
     await t.clicar(naJanela('[data-acao="cancelar-selecao"]'))
     assert.equal(janela(), null)
@@ -435,7 +440,7 @@ const ultimaChamada = (w) => w.chamadas.at(-1)
     // Só as rotas das tarefas (nada de Threema, sino, Resumo, centros ou agentes).
     assert.ok(w.chamadas.every((c) => c[1].startsWith('/api/pricing/tarefas')), 'só /api/pricing/tarefas…')
     t.fechar()
-    console.log('PASS Contas › Tarefas: ?area=contas; Centro de custo | Agente | Tarefa | Frequência | Observação; células e PATCH')
+    console.log('PASS Contas › Tarefas: ?area=contas; Centro de custo | Parceiro | Tarefa | Frequência | Observação; células e PATCH')
   }
 
   // ---------- + Incluir: a linha nova (centro opcional, Agente "Todos", Cobrança obrigatória) e o POST
@@ -461,9 +466,10 @@ const ultimaChamada = (w) => w.chamadas.at(-1)
     await t.clicar(t.menu('centro').querySelector('[data-centro-custo="cc-cel"]'))
     await fecharCelula('centro')
     assert.equal(texto(nova().querySelector('[data-celula="centro"]')), 'Celular, Insumos')
-    // O Agente: Só clientes + Bia Calçados.
-    await naCelula('agente', '[data-tipo-agente="cliente"]')
-    assert.deepEqual(t.caixasDe(t.menu('agente'), 'data-agente').map(([id]) => id), ['c-acme', 'c-bia', 'c-ml'])
+    // O Parceiro: Bia Calçados (a lista inteira, sem o tipo).
+    await t.clicar(nova().querySelector('[data-celula="agente"]'))
+    assert.equal(t.menu('agente').querySelector('[data-tipo-agente]'), null)
+    assert.deepEqual(t.caixasDe(t.menu('agente'), 'data-agente').map(([id]) => id), ['f-acme', 'c-bia', 'f-enel', 'c-ml', 'p-novo', 'f-zeta'])
     await t.clicar(t.menu('agente').querySelector('[data-agente="c-bia"]'))
     await fecharCelula('agente')
     assert.equal(texto(nova().querySelector('[data-celula="agente"]')), 'Bia Calçados')
@@ -478,14 +484,14 @@ const ultimaChamada = (w) => w.chamadas.at(-1)
     assert.ok(w.chamadas.every((c) => c[0] === 'GET'), 'a linha nova não grava nada antes do ✓')
     await t.clicar(salvar())
     assert.deepEqual(ultimaChamada(w), ['POST', '/api/pricing/tarefas', {
-      centro_custo_ids: ['cc-cel', 'cc-ins'], agente_tipo: 'cliente', agente_ids: ['c-bia'], tarefa: 'TESTE contas',
+      centro_custo_ids: ['cc-cel', 'cc-ins'], agente_tipo: 'todos', agente_ids: ['c-bia'], tarefa: 'TESTE contas',
       vezes_por_dia: 1, fim_de_semana: false, cobranca_tipo: 'usuario', cobranca_usuario_id: 'u-lon',
       informativo_tipo: 'usuario', informativo_usuario_id: 'u-isr', area: 'contas', dia_da_semana: null,
     }])
     assert.equal(nova(), null, 'a linha nova fechou')
     assert.equal(t.celula('TESTE contas', 'agente'), 'Bia Calçados')
     assert.equal(t.celula('TESTE contas', 'centro'), 'Celular, Insumos')
-    // A mais simples: sem centro, Agente "Todos", Cobrança "Nenhuma", Informativo "Nenhum".
+    // A mais simples: sem centro, Parceiro "Todos", Cobrança "Nenhuma", Informativo "Nenhum".
     await t.clicar('[data-acao="incluir"]')
     await naCelula('frequencia', '[data-vezes="2"]')
     await fecharCelula('frequencia')
@@ -501,7 +507,7 @@ const ultimaChamada = (w) => w.chamadas.at(-1)
     assert.equal(t.celula('TESTE simples', 'centro'), '—')
     assert.equal(texto(t.$('[data-contador]').firstChild), '6 tarefas · 0 selecionadas')
     t.fechar()
-    console.log('PASS Contas › Tarefas: + Incluir (centro opcional, Agente, Cobrança/Informativo de usuário) → POST exato')
+    console.log('PASS Contas › Tarefas: + Incluir (centro opcional, Parceiro, Cobrança/Informativo de usuário) → POST exato')
   }
 
   // ---------- os filtros da barra (Centro de custo ▾, Agente ▾), o Filtrar do Layout e o Excel
@@ -528,45 +534,36 @@ const ultimaChamada = (w) => w.chamadas.at(-1)
     assert.ok(!botao('centro').className.includes(LIGADO))
     await t.clicar(botao('centro'))
 
-    // Agente ▾: o Tipo de agente, a busca, "Marcar todos · Limpar" e os nomes (com "Todos", em grupos).
+    // Parceiro ▾ (M-1103): a busca, "Marcar todos · Limpar" e os ativos A–Z (sem o Tipo de agente nem grupos).
     await t.clicar(botao('agente'))
     let mab = t.menuBarra('agente')
-    assert.equal(texto(mab.querySelector('[data-grupo-agente="tipo"]')), 'Tipo de agente')
-    assert.deepEqual([...mab.querySelectorAll('input[data-tipo-agente]')].map((i) => texto(i.closest('label'))),
-      ['Todos (fornecedores e clientes)', 'Só fornecedores', 'Só clientes'])
-    assert.deepEqual(t.caixasDe(mab, 'data-tipo-agente'), [['todos', true], ['fornecedor', false], ['cliente', false]])
-    assert.equal(mab.querySelector('[data-campo="busca-agente"]').placeholder, 'Buscar agente…')
-    assert.deepEqual([...mab.querySelectorAll('[data-acao^="agente-"]')].map(texto), ['Marcar todos', 'Limpar'])
-    assert.deepEqual([...mab.querySelectorAll('[data-grupo-agentes]')].map(texto), ['Fornecedores', 'Clientes'])
-    assert.deepEqual(t.caixasDe(mab, 'data-agente'),
-      [['f-acme', true], ['f-enel', true], ['f-zeta', true], ['c-acme', true], ['c-bia', true], ['c-ml', true]])
-    // "Só clientes": some a tarefa só de fornecedores (o tipo inteiro e a do Zeta); "Todos" fica.
-    await t.clicar(mab.querySelector('[data-tipo-agente="cliente"]'))
-    assert.deepEqual(t.nomes(), ['Cobrar clientes atrasados', 'Conciliar extrato'])
-    assert.equal(texto(botao('agente')), 'Agente (3)')
-    assert.ok(botao('agente').className.includes(LIGADO))
-    mab = t.menuBarra('agente')
-    assert.deepEqual(t.caixasDe(mab, 'data-tipo-agente'), [['todos', false], ['fornecedor', false], ['cliente', true]])
+    assert.equal(texto(botao('agente')), 'Parceiro')
+    assert.equal(mab.querySelector('[data-grupo-agente="tipo"]'), null)
+    assert.equal(mab.querySelector('[data-tipo-agente]'), null)
     assert.equal(mab.querySelector('[data-grupo-agentes]'), null)
-    assert.deepEqual(t.caixasDe(mab, 'data-agente'), [['c-acme', true], ['c-bia', true], ['c-ml', true]], 'só os clientes')
-    // Busca + Limpar: só a Bia sai (a tarefa ainda tem o Mercado Livre).
-    await t.digitar(mab.querySelector('[data-campo="busca-agente"]'), 'bia')
-    await t.clicar(t.menuBarra('agente').querySelector('[data-acao="agente-limpar"]'))
-    assert.deepEqual(t.nomes(), ['Cobrar clientes atrasados', 'Conciliar extrato'])
-    await t.digitar(t.menuBarra('agente').querySelector('[data-campo="busca-agente"]'), '')
-    await t.clicar(t.menuBarra('agente').querySelector('[data-agente="c-ml"]'))
-    assert.deepEqual(t.nomes(), ['Conciliar extrato'], 'sem a Bia e o Mercado Livre, a tarefa deles sai')
-    assert.equal(texto(botao('agente')), 'Agente (1)')
-    await t.clicar(t.menuBarra('agente').querySelector('[data-acao="agente-marcar-todos"]'))
-    assert.deepEqual(t.nomes(), ['Cobrar clientes atrasados', 'Conciliar extrato'])
-    // "Todos (fornecedores e clientes)": tudo marcado de novo.
-    await t.clicar(t.menuBarra('agente').querySelector('[data-tipo-agente="todos"]'))
+    assert.equal(mab.querySelector('[data-campo="busca-agente"]').placeholder, 'Buscar parceiro…')
+    assert.deepEqual([...mab.querySelectorAll('[data-acao^="agente-"]')].map(texto), ['Marcar todos', 'Limpar'])
+    assert.deepEqual(t.caixasDe(mab, 'data-agente'),
+      [['f-acme', true], ['c-bia', true], ['f-enel', true], ['c-ml', true], ['p-novo', true], ['f-zeta', true]])
+    // Sem o Mercado Livre: a tarefa ainda tem a Bia.
+    await t.clicar(mab.querySelector('[data-agente="c-ml"]'))
     assert.deepEqual(t.nomes(), TODAS)
-    assert.equal(texto(botao('agente')), 'Agente')
+    assert.equal(texto(botao('agente')), 'Parceiro (5)')
+    assert.ok(botao('agente').className.includes(LIGADO))
+    // Busca + Limpar: só a Bia sai; sem a Bia e o Mercado Livre, a tarefa deles sai.
+    await t.digitar(t.menuBarra('agente').querySelector('[data-campo="busca-agente"]'), 'bia')
+    assert.deepEqual(t.caixasDe(t.menuBarra('agente'), 'data-agente'), [['c-bia', true]])
+    await t.clicar(t.menuBarra('agente').querySelector('[data-acao="agente-limpar"]'))
+    assert.deepEqual(t.nomes(), TODAS.filter((n) => n !== 'Cobrar clientes atrasados'))
+    assert.equal(texto(botao('agente')), 'Parceiro (4)')
+    await t.digitar(t.menuBarra('agente').querySelector('[data-campo="busca-agente"]'), '')
+    // "Marcar todos": tudo de novo.
+    await t.clicar(t.menuBarra('agente').querySelector('[data-acao="agente-marcar-todos"]'))
+    assert.deepEqual(t.nomes(), TODAS)
+    assert.equal(texto(botao('agente')), 'Parceiro')
     assert.ok(!botao('agente').className.includes(LIGADO))
-    // "Só fornecedores" e, pelo Layout, um cliente volta a ficar marcado: o menu volta a "Todos".
-    await t.clicar(t.menuBarra('agente').querySelector('[data-tipo-agente="fornecedor"]'))
-    assert.deepEqual(t.nomes(), ['Pagar fornecedores', 'Conciliar extrato', 'Revisar contrato'])
+    // Só o Mercado Livre desmarcado de novo (para o Layout abaixo).
+    await t.clicar(t.menuBarra('agente').querySelector('[data-agente="c-ml"]'))
     await t.clicar(botao('agente'))
     assert.equal(t.menuBarra('agente'), null)
     // A busca do menu zera ao reabrir.
@@ -574,26 +571,24 @@ const ultimaChamada = (w) => w.chamadas.at(-1)
     assert.equal(t.menuBarra('agente').querySelector('[data-campo="busca-agente"]').value, '')
     await t.clicar(botao('agente'))
 
-    // O Layout: as 5 colunas, cada uma com a caixinha e o Filtrar; o Filtrar do Agente é o mesmo estado.
+    // O Layout: as 5 colunas, cada uma com a caixinha e o Filtrar; o Filtrar do Parceiro é o mesmo estado.
     await t.clicar('[data-acao="layout-tarefas"]')
-    assert.equal(t.$('[data-acao="layout-tarefas"]').getAttribute('data-filtro-ligado'), '1', 'o Agente ▾ ligado acende o Layout')
+    assert.equal(t.$('[data-acao="layout-tarefas"]').getAttribute('data-filtro-ligado'), '1', 'o Parceiro ▾ ligado acende o Layout')
     const ml = () => document.querySelector('[data-menu-layout-tarefas]')
     assert.deepEqual([...ml().querySelectorAll('[data-ordem-item]')].map((d) => d.getAttribute('data-ordem-item')), ['centro', 'agente', 'tarefa', 'frequencia', 'cobranca'])
-    assert.deepEqual([...ml().querySelectorAll('[data-ordem-item] label')].map(texto), ['Centro de custo', 'Agente', 'Tarefa', 'Frequência', 'Observação'])
+    assert.deepEqual([...ml().querySelectorAll('[data-ordem-item] label')].map(texto), ['Centro de custo', 'Parceiro', 'Tarefa', 'Frequência', 'Observação'])
     assert.deepEqual([...ml().querySelectorAll('[data-filtrar]')].map((b) => [b.getAttribute('data-filtrar'), texto(b)]),
       [['centro', 'Filtrar'], ['agente', 'Filtro ligado'], ['tarefa', 'Filtrar'], ['frequencia', 'Filtrar'], ['cobranca', 'Filtrar']])
     await t.clicar(ml().querySelector('[data-filtrar="agente"]'))
     const caixaAg = () => ml().querySelector('[data-caixa-filtro="agente"]')
     assert.deepEqual([...caixaAg().querySelectorAll('label')].map(texto),
-      ['Acme Embalagens', 'Acme Embalagens', 'Bia Calçados', 'Enel', 'Mercado Livre', 'Zeta Transportes'])
+      ['Acme Embalagens', 'Bia Calçados', 'Enel', 'Mercado Livre', 'Novo Parceiro', 'Zeta Transportes'])
     await t.clicar(caixaAg().querySelector('[data-opcao-filtro="agente:c-ml"]'))
-    assert.deepEqual(t.nomes(), ['Cobrar clientes atrasados', 'Pagar fornecedores', 'Conciliar extrato', 'Revisar contrato'], 'o Mercado Livre voltou')
-    await t.clicar(botao('agente'))
-    assert.deepEqual(t.caixasDe(t.menuBarra('agente'), 'data-tipo-agente'), [['todos', true], ['fornecedor', false], ['cliente', false]],
-      'com um cliente marcado, já não é "Só fornecedores"')
-    await t.clicar(botao('agente'))
+    assert.equal(texto(botao('agente')), 'Parceiro', 'o Mercado Livre voltou: o mesmo estado do botão da barra')
+    await t.clicar(caixaAg().querySelector('[data-opcao-filtro="agente:c-ml"]'))
+    assert.equal(texto(botao('agente')), 'Parceiro (5)')
     await t.clicar(caixaAg().querySelector('[data-acao="filtro-agente-marcar-todas"]'))
-    assert.equal(texto(botao('agente')), 'Agente')
+    assert.equal(texto(botao('agente')), 'Parceiro')
     // Filtrar do Centro de custo no Layout: o "—" (a tarefa sem centro); o mesmo estado do botão da barra.
     await t.clicar(ml().querySelector('[data-filtrar="centro"]'))
     await t.clicar(ml().querySelector('[data-caixa-filtro="centro"] [data-opcao-filtro="centro:—"]'))
@@ -601,7 +596,7 @@ const ultimaChamada = (w) => w.chamadas.at(-1)
     assert.equal(texto(botao('centro')), 'Centro de custo (4)')
     await t.clicar(ml().querySelector('[data-caixa-filtro="centro"] [data-opcao-filtro="centro:—"]'))
     assert.deepEqual(t.nomes(), TODAS)
-    // A busca da tela acha pelo Agente e pelo centro.
+    // A busca da tela acha pelo Parceiro e pelo centro.
     await t.digitar(t.$('[data-campo="busca-tarefas"]'), 'zeta')
     assert.deepEqual(t.nomes(), ['Revisar contrato'])
     await t.digitar(t.$('[data-campo="busca-tarefas"]'), 'fornecedores')
@@ -610,14 +605,14 @@ const ultimaChamada = (w) => w.chamadas.at(-1)
     assert.deepEqual(t.nomes(), ['Pagar fornecedores'])
     await t.digitar(t.$('[data-campo="busca-tarefas"]'), '')
 
-    // O Excel: Centro de custo, Agente, Tarefa, Frequência, Cobrança, Informativo; tarefas-contas-<data>.xlsx.
+    // O Excel: Centro de custo, Parceiro, Tarefa, Frequência, Cobrança, Informativo; tarefas-contas-<data>.xlsx.
     await t.clicar('[data-acao="excel-tarefas"]')
     assert.deepEqual(planilhas.at(-1).linhas, [
-      ['Centro de custo', 'Agente', 'Tarefa', 'Frequência', 'Cobrança', 'Informativo'],
+      ['Centro de custo', 'Parceiro', 'Tarefa', 'Frequência', 'Cobrança', 'Informativo'],
       ['', 'Bia Calçados, Mercado Livre', 'Cobrar clientes atrasados', '1x ao dia', '—', 'londres'],
-      ['Celular, Mala', 'Fornecedores', 'Pagar fornecedores\n1. conferir boletos\n2. agendar no banco', '2x ao dia', 'londres', '—'],
+      ['Celular, Mala', 'Todos', 'Pagar fornecedores\n1. conferir boletos\n2. agendar no banco', '2x ao dia', 'londres', '—'],
       ['Eletro', 'Todos', 'Conciliar extrato', '1x por semana · segunda', '—', '—'],
-      ['Insumos', 'Zeta Transportes, (agente excluído)', 'Revisar contrato', '1x ao dia', '—', '—'],
+      ['Insumos', 'Velho Inativo, Zeta Transportes, (parceiro excluído)', 'Revisar contrato', '1x ao dia', '—', '—'],
     ])
     assert.equal(baixados.at(-1), 'tarefas-contas-2026-12-10.xlsx')
     // Coluna desmarcada no Layout sai da tela e do Excel; a chave guardada é a da Contas.
@@ -631,7 +626,7 @@ const ultimaChamada = (w) => w.chamadas.at(-1)
     // Os filtros não gravam nada.
     assert.deepEqual(w.chamadas.map((c) => c[0]), ['GET', 'GET'])
     t.fechar()
-    console.log('PASS Contas › Tarefas: Centro de custo ▾ e Agente ▾ (Tipo de agente, busca, nomes); Layout com Filtrar; busca; Excel')
+    console.log('PASS Contas › Tarefas: Centro de custo ▾ e Parceiro ▾ (busca, nomes A–Z, sem o tipo); Layout com Filtrar; busca; Excel')
   }
 
   // ---------- lista vazia; quem não é administrador só lê
@@ -660,7 +655,7 @@ const ultimaChamada = (w) => w.chamadas.at(-1)
     assert.equal(l.$('[data-acao="incluir"]').disabled, true)
     assert.equal(l.$('[data-acao="incluir"]').title, 'Só administrador')
     assert.equal(l.$('[data-celula]'), null, 'nenhuma célula abre menu')
-    assert.equal(l.celula('Pagar fornecedores', 'agente'), 'Fornecedores')
+    assert.equal(l.celula('Pagar fornecedores', 'agente'), 'Todos')
     assert.equal(l.celula('Pagar fornecedores', 'centro'), 'Celular, Mala')
     assert.deepEqual([...l.linha('Pagar fornecedores').querySelectorAll('[data-observacao]')].map(texto), ['Cobrança: londres', 'Informativo: —'])
     await l.clicar(l.linha('Pagar fornecedores').querySelector('[data-leitura="agente"]'))

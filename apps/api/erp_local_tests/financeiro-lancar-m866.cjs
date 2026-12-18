@@ -22,7 +22,7 @@ const doms=new Set();
 afterEach(()=>{for(const dom of doms)dom.window.close();doms.clear();});
 const settle=async(n=10)=>{for(let i=0;i<n;i++)await new Promise(r=>setImmediate(r));};
 const {fake}=require('./pedidos2_dubles.cjs');
-const PREVIA='/api/teste/financeiro/previa',LANCAR='/api/teste/financeiro',REGRA='/api/financeiro/regras/manutencao',AGENTES='/api/financeiro/agentes/fornecedor';
+const PREVIA='/api/teste/financeiro/previa',LANCAR='/api/teste/financeiro',REGRA='/api/financeiro/regras/manutencao',AGENTES='/api/financeiro/parceiros';
 const SEM_RESPOSTA='Pode ter sido gravado: repita o MESMO envio para conferir (nada é lançado duas vezes).';
 const FORNECEDORES=[{id:'f-z',nome:'Zeta Peças'},{id:'f-a',nome:'Água Viva Serviços'},{id:'f-b',nome:'bruno técnico'}];
 // As 3 peças do exemplo do pedido: 1, 6 e 66 dias; com 30 dias e R$ 10,00 o total é + R$ 10,00.
@@ -37,7 +37,7 @@ function servidor(){
  const r=(status,data)=>({ok:status<400,status,headers:{get:()=>null},json:async()=>{if(data===undefined)throw new Error('vazio');return JSON.parse(JSON.stringify(data));}});
  s.rotas=async({u,method,body,f})=>{
   const p=u.pathname;if(![PREVIA,LANCAR,REGRA,AGENTES].includes(p))return null;
-  s.chamadas.push({p,method,body,chave:f.calls.at(-1).headers['Idempotency-Key']});
+  s.chamadas.push({p,q:u.search,method,body,chave:f.calls.at(-1).headers['Idempotency-Key']});
   const fila=s.resp[`${method} ${p}`],fora=Array.isArray(fila)?fila.shift():null;
   if(fora==='cai')throw new TypeError('Failed to fetch');
   if(fora)return r(...fora);
@@ -78,7 +78,7 @@ test('M-866: the window opens with the suppliers A–Z, today, the read-only cen
  const e=await setup();
  assert.equal(e.retorno,e.j(),'devolve o <dialog>');
  assert.deepEqual([e.q('h2').textContent,e.q('.fin-lancar-sub').textContent],['Financeiro','3 peças finalizadas · uma conta a pagar com o total']);
- assert.deepEqual(e.qa('[data-fin-lancar-agente] option').map(o=>o.textContent),['Escolha o fornecedor','Água Viva Serviços','bruno técnico','Zeta Peças']);
+ assert.deepEqual(e.qa('[data-fin-lancar-agente] option').map(o=>o.textContent),['Escolha o parceiro','Água Viva Serviços','bruno técnico','Zeta Peças']);
  assert.equal(e.q('[data-fin-lancar-vencimento]').value,new Date().toLocaleDateString('en-CA',{timeZone:'America/Sao_Paulo'}));
  const centro=e.q('[data-fin-lancar-centro]');assert.deepEqual([centro.tagName,centro.textContent],['OUTPUT','Celular']);
  assert.deepEqual([e.q('legend').textContent,e.qa('.fin-lancar-regra .fin-lancar-campo>span').map(x=>x.textContent)],['Regra da Manutenção',['Prazo (dias)','No prazo + R$','Fora do prazo − R$']]);
@@ -92,8 +92,12 @@ test('M-866: the window opens with the suppliers A–Z, today, the read-only cen
  assert.ok(e.qa('tbody tr').every(tr=>tr.children[0].classList.contains('is-pedido')),'o número do pedido não quebra');
  assert.deepEqual(e.qa('tbody .fin-lancar-valor').map(x=>x.classList.contains('is-neg')?'vermelho':x.classList.contains('is-pos')?'verde':'—'),['verde','verde','vermelho']);
  assert.deepEqual([e.total(),e.q('[data-fin-lancar-total]').classList.contains('is-pos')],['+ R$ 10,00',true]);
- // O Lançar espera o fornecedor (e diz).
- assert.deepEqual([e.ir().disabled,e.falta()],[true,'Escolha o fornecedor.']);
+ // M-1104: a lista é a dos parceiros ATIVOS (?ativos=1) e o campo diz Parceiro.
+ assert.deepEqual(e.chamadas(AGENTES,'GET').map(c=>c.q),['?ativos=1']);
+ assert.deepEqual([e.q('.fin-lancar-topo .fin-lancar-campo>span').textContent,e.q('[data-fin-lancar-agente]').getAttribute('aria-label')],['Parceiro *','Parceiro']);
+ assert.equal(/fornecedor/i.test(e.q('.fin-lancar-topo').textContent),false);
+ // O Lançar espera o parceiro (e diz).
+ assert.deepEqual([e.ir().disabled,e.falta()],[true,'Escolha o parceiro.']);
  e.escolher();assert.deepEqual([e.ir().disabled,e.falta()],[false,'']);
  e.type(e.q('[data-fin-lancar-vencimento]'),'');assert.deepEqual([e.ir().disabled,e.falta()],[true,'Escolha o vencimento.']);
  // Nada de style="" (o ERP no ar recusa) nem texto citando o Bling.
@@ -196,7 +200,7 @@ test('M-866: the preview or the suppliers did not come — the window says it, t
  e.type(e.regra('no_prazo'),'77');b.click();await settle();
  assert.deepEqual([e.erro(),b.hidden,e.qa('[data-fin-lancar-agente] option').length,e.regra('no_prazo').value,e.falta()],['',true,4,'77','Salve a regra antes de lançar.']);
  const v=await setup({prepara:s=>{s.fornecedores=[];}});
- assert.deepEqual([v.ir().disabled,v.falta()],[true,'Nenhum fornecedor cadastrado: inclua em Cadastros › Financeiro › Fornecedor.']);
+ assert.deepEqual([v.ir().disabled,v.falta()],[true,'Nenhum parceiro ativo: inclua em Cadastros › Financeiro › Parceiro.']);
 });
 
 test('M-866: ×, Cancelar, Esc and a click outside close without sending; dragging from inside does not; the answer of a closed window is ignored', async()=>{

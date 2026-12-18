@@ -105,6 +105,9 @@
 // a conta a pagar da Estoque › Conferência) na tabela, no Excel, no Novo cadastro e no lápis. O
 // campo é uma lista só com os fornecedores de Cadastros › Financeiro › Fornecedor (A–Z, com a opção
 // vazia; sem nome digitado). Só com `tag_com_fornecedor` na lista; sem ele, tudo como antes.
+// M-1103 (Financeiro passo 3, 18/12/2026): a coluna, o Excel e o campo dizem "Parceiro" (Fornecedor e
+// Cliente viraram o Parceiro); a lista (o servidor, M-1099) traz os parceiros ATIVOS em A–Z e o da
+// linha, mesmo inativo, segue no campo. Nomes internos (fornecedor_id) não mudam.
 // M-413 (Harry 03/12/2026): o topo é o de Cadastros (components/CadastrosTopo.vue): título
 // "Cadastros", as duas fileiras e a barra Layout | Excel | Atualizar | + Novo cadastro, da esquerda
 // (Atualizar e Novo cadastro cheios na cor do tema; o menu do Layout abre alinhado à esquerda do
@@ -400,7 +403,7 @@ function linhasExcel(): string[][] {
     ...(centro ? ['Centro de custo'] : []),
     'Nome',
     ...(cidade ? ['Cidade'] : []),
-    ...(fornecedor ? ['Fornecedor'] : []),
+    ...(fornecedor ? ['Parceiro'] : []),
     ...(margem ? ['Obedece a margem mínima'] : []),
     ...(estrutura ? ['Estrutura'] : []),
   ]
@@ -602,7 +605,7 @@ async function lerFornecedores() {
   try {
     fornecedores.value = await api<Fornecedor[]>('/api/produto-cadastros/fornecedores')
   } catch (e: any) {
-    cadErro.value = `Não foi possível ler os fornecedores: ${msgErro(e)}`
+    cadErro.value = `Não foi possível ler os parceiros: ${msgErro(e)}`
   }
 }
 // M-203: o Tipo da janela. No lápis de um cadastro sem centro, sem "Categoria" (nem, desde a
@@ -1057,7 +1060,7 @@ async function confirmarExclusao() {
             <!-- M-361: só na Tag de envio, no centro (11px/700 da .tabela-padrao). -->
             <th v-if="abaComCidade" class="h-6 px-1 py-0 align-middle whitespace-nowrap">Cidade</th>
             <!-- M-869: só na Tag de envio, depois da Cidade. -->
-            <th v-if="abaComFornecedor" class="h-6 px-1 py-0 align-middle whitespace-nowrap">Fornecedor</th>
+            <th v-if="abaComFornecedor" class="h-6 px-1 py-0 align-middle whitespace-nowrap">Parceiro</th>
             <!-- M-323: só na Categoria de venda, 190px, no centro, numa linha só. -->
             <th v-if="abaComMargem" class="h-6 px-1 py-0 align-middle whitespace-nowrap w-[190px]">Obedece a margem mínima</th>
             <th v-if="abaComEstrutura" class="h-6 px-1 py-0 align-middle whitespace-nowrap">Estrutura</th>
@@ -1234,16 +1237,16 @@ async function confirmarExclusao() {
             @keydown.enter="salvarCadastro(false)"
           />
         </label>
-        <!-- M-869: só na Tag de envio, embaixo da Cidade: uma lista com os fornecedores de
-             Cadastros › Financeiro › Fornecedor (A–Z) e a opção vazia; não se digita nome. -->
+        <!-- M-869: só na Tag de envio, embaixo da Cidade: uma lista com os parceiros ativos de
+             Cadastros › Financeiro › Parceiro (A–Z, M-1103) e a opção vazia; não se digita nome. -->
         <label v-if="cadComFornecedor" class="block text-xs text-muted-foreground">
-          Fornecedor
+          Parceiro
           <select
             v-model="cadFornecedor"
             class="mt-1 w-full text-sm border rounded px-2 py-1 bg-background text-foreground"
             data-campo="cadastro-fornecedor"
           >
-            <option value="">— sem fornecedor —</option>
+            <option value="">— sem parceiro —</option>
             <option v-for="f in fornecedoresDoCampo" :key="f.id" :value="f.id">{{ f.nome }}</option>
           </select>
         </label>
