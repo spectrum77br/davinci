@@ -71,10 +71,11 @@ def test_linhas_logistica_formato_e_ordem_por_plataforma():
         "Mercado Livre", {"order_status": "cancelled"}
     )
     # Ordena por plataforma (ML antes de Shopee) e segue o formato pedido:
-    # pedido marketplace - conta - status plataforma - status bling.
+    # pedido marketplace - conta - status plataforma (Prévia 185, M-1079: a situação do Bling
+    # saiu).
     assert linhas == [
-        f"2000014548125021 - loja a - {assinatura_ml} - Problemas",
-        "SPX123 - vortan - - - Aguardando Cancelamento",
+        f"2000014548125021 - loja a - {assinatura_ml}",
+        "SPX123 - vortan - -",
     ]
 
 
@@ -87,7 +88,7 @@ def test_linhas_logistica_cai_no_pedido_bling_e_tracos():
         meli_status={},
         status_bling=None,
     )
-    assert informar.linhas_logistica([r]) == ["123 - - - - - -"]
+    assert informar.linhas_logistica([r]) == ["123 - - - -"]
 
 
 # ---- linhas_estoque ----
@@ -120,6 +121,36 @@ def test_linhas_devolucoes_formato_e_ordem_preservada():
         "Pedido 310022 — sem localização",
         "Pedido 310021 (shopee Loja SP) — 3 dias — Recebido no CD",
         "Pedido 310020 (ml Loja ML) — 1 dia — sem localização",
+    ]
+
+
+async def test_informar_devolucoes_com_o_numero_da_plataforma(db: AsyncSession, monkeypatch):
+    """Prévia 185 (M-1079, 17/12/2026): com o nº da plataforma, "Pedido Shopee 2612162AWPSD54
+    (oliveira)"; sem ele, como antes ("Pedido 314712 (shopee oliveira)"). O dedup segue pelo
+    pedido_bling (as duas peças do 314711 viram uma linha)."""
+    from app.routers import devolutions as devolutions_router
+    from app.routers import informar as informar_router
+
+    linha = {"aguardando_devolucao_data": None, "localizacao": "Recebido no CD"}
+    rows = [
+        {**linha, "pedido_bling": "314711", "pedido_marketplace": "2612162AWPSD54",
+         "plataforma": "shopee", "loja": "oliveira"},
+        {**linha, "pedido_bling": "314711", "pedido_marketplace": "2612162AWPSD54",
+         "plataforma": "shopee", "loja": "oliveira"},
+        {**linha, "pedido_bling": "314712", "pedido_marketplace": None,
+         "plataforma": "shopee", "loja": "oliveira"},
+        {**linha, "pedido_bling": "314713", "pedido_marketplace": "X9",
+         "plataforma": None, "loja": "balcao"},
+    ]
+
+    async def _rows(_session):
+        return rows
+
+    monkeypatch.setattr(devolutions_router, "acompanhamento_rows", _rows)
+    assert await informar_router._linhas_devolucoes(db) == [
+        "Pedido Shopee 2612162AWPSD54 (oliveira) — Recebido no CD",
+        "Pedido 314712 (shopee oliveira) — Recebido no CD",
+        "Pedido X9 (balcao) — Recebido no CD",
     ]
 
 

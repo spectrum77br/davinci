@@ -1404,6 +1404,43 @@ async def test_os_avisos_de_pedidos_levam_o_nome_da_equipe(
 
 
 @pytest.mark.asyncio
+async def test_os_avisos_de_estoque_com_o_numero_da_plataforma(db: AsyncSession, admin: User):
+    """Prévia 185 (M-1079, 17/12/2026): pedido com o nº da plataforma (numeroloja) nos dois
+    textos de estoque (NF automática e Informar › Estoque): "Pedido Shopee <nº> (vortan1 Equipe
+    2): x1"; sem ele, como antes. As chaves seguem pelo nº de hoje."""
+    for n, time in (("1", 2), ("2", None)):
+        await _seed_loja(
+            db, admin, plataforma="shopee", bling_store_id=f"94000{n}", commercial_team=time,
+            account_name=f"vortan{n}",
+        )
+        await _seed_pedido(
+            db, numero=f"84000{n}", loja=f"94000{n}", sku="x1", bling_id=710000 + int(n),
+            situacao="83955",
+        )
+        db.add(
+            NfFaturamento(
+                pedido_bling=f"84000{n}",
+                status_faturamento="sem_estoque",
+                erro_faturamento="saldo negativo: x1",
+            )
+        )
+    await db.commit()
+    await db.execute(
+        text("UPDATE bling_orders SET numeroloja = '2612162AWPSD54' WHERE numero = '840001'")
+    )
+    await db.commit()
+    pedidos = {"840001": ["x1"], "840002": ["x1"], "999": ["y"]}
+    linhas = [
+        "Pedido 840002 (shopee vortan2): x1",
+        "Pedido Shopee 2612162AWPSD54 (vortan1 Equipe 2): x1",
+    ]
+    assert await nf_auto_enfileirar._linhas_pedidos(db, pedidos, "Título:") == "\n".join(
+        ["Título:", linhas[1], linhas[0], "Pedido 999: y"]
+    )
+    assert await _linhas_estoque(db) == linhas
+
+
+@pytest.mark.asyncio
 async def test_sweep_sem_estoque_sem_recipients_nao_avisa(
     db: AsyncSession, admin: User, monkeypatch: pytest.MonkeyPatch
 ):
