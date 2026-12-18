@@ -553,6 +553,64 @@ async def _gravar_fora(
     return ref, fora, num
 
 
+# --- a troca feita só no DaVinci (M-1011) ----------------------------------------------------
+
+
+async def situacao_de_antes(
+    session: AsyncSession, bling_id: int, situacao_do_espelho: Any
+) -> int | None:
+    """O `de` de uma troca: o último `para` do histórico do pedido; sem histórico, a do espelho
+    (a mesma regra de `_gravar_davinci`). Lida na sessão de quem chama."""
+    ultima = await _ultima(session, int(bling_id))
+    return ultima.para_id if ultima is not None else _int(situacao_do_espelho)
+
+
+async def quem_da_troca(
+    session: AsyncSession, *, robo: str | None = None, observacao: str | None = None
+) -> tuple[UUID | None, str, str | None]:
+    """(usuario_id, usuario_nome, observacao) de uma troca do DaVinci: o mesmo `_quem` de sempre
+    (a marca `quem_fez`, a pessoa do clique, o robô e, sem nada, "DaVinci")."""
+    return await _quem(session, robo=robo, observacao=observacao)
+
+
+async def registrar_troca_local(
+    session: AsyncSession,
+    *,
+    bling_id: int,
+    numero: Any,
+    de: int | None,
+    para: int,
+    usuario_id: UUID | None,
+    usuario_nome: str,
+    observacao: str | None,
+) -> bool:
+    """M-1011: a linha "DaVinci" da troca feita SÓ no DaVinci (`situacao_local.mudar`), na sessão
+    de quem chama. Sem sessão própria, sem commit, sem o disjuntor e sem engolir erro: se a linha
+    falhar, a troca inteira volta (é a REGRA DE OURO ao contrário — aqui a linha é parte da troca,
+    não um registro de uma troca que já aconteceu no Bling). Quem chama já tem a trava do pedido e
+    leu o `de` (`situacao_de_antes`) antes de mexer no espelho. O quadro é conferido como sempre
+    (`_conferir`); o alerta "fora do quadro" aos administradores é de quem chama, depois do commit
+    (`_alertar` abre sessão própria e não pode avisar de uma troca que ainda pode voltar).
+    Devolve `fora_da_tabela`."""
+    fora, acoes = await _conferir(session, de, int(para))
+    await session.execute(
+        insert(PedidoSituacaoHistorico).values(
+            bling_id=int(bling_id),
+            numero=_numero(numero),
+            de_id=de,
+            para_id=int(para),
+            quando=datetime.now(UTC),
+            usuario_id=usuario_id,
+            usuario_nome=usuario_nome,
+            observacao=observacao,
+            fora_da_tabela=fora,
+            acoes_previstas=acoes,
+            origem=ORIGEM_DAVINCI,
+        )
+    )
+    return fora
+
+
 # --- a leitura (rota do Pedidos 2) ------------------------------------------------------------
 
 

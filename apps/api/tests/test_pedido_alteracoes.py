@@ -48,11 +48,13 @@ from app.models import (
     UserRole,
 )
 from app.models.pedido_situacao import PedidoAlteracao
+from app.routers import pedido_alteracoes as rota_alteracoes
 from app.schemas.atendimento_painel import CupomOut
 from app.services import (
     erp_acesso,
     nf_auto_enfileirar,
     nf_emissao_gerar,
+    pedido_nota,
     prioridade_estoque,
     verificar_margem,
 )
@@ -1326,3 +1328,104 @@ async def test_cupom_so_para_o_pedidos_inteiro(client, db, make_user, auth_as, b
     auth_as(fora)
     assert (await client.get(f"{URL}/cupom")).status_code == 403
     assert bloco["pedidos"] == []
+
+
+# ─────────────── a nota do pedido na ficha (M-1012, 17/12/2026) ───────────────
+
+
+async def test_nota_le_as_linhas_pelo_numero_da_plataforma(client, db, harry, monkeypatch):
+    bling = _ligar(monkeypatch, BlingFalso())
+    await _pedido(db)
+    conta = Integration(
+        user_id=harry.id,
+        platform=IntegrationPlatform.SHOPEE,
+        name="conta inventada",
+        credentials=b"x",
+    )
+    db.add(conta)
+    await db.commit()
+    # Nasce vazia: [] (a ficha não mostra nada).
+    r = await client.get(f"{URL}/nota", params={"loja": str(conta.id)})
+    assert (r.status_code, r.json()) == (200, {"numero": NUMERO, "linhas": []})
+    dia = datetime(2026, 12, 17).date()
+    await pedido_nota.adicionar(db, NUMEROLOJA, "Cliente pediu a nota", "equipe", hoje=dia)
+    await pedido_nota.adicionar(
+        db, NUMEROLOJA, "Trocado o b115", "troca", integration_id=conta.id, hoje=dia
+    )
+    await pedido_nota.adicionar(
+        db, NUMEROLOJA, "De outra conta", "troca", integration_id=uuid.uuid4(), hoje=dia
+    )
+    await pedido_nota.adicionar(db, "OUTROPEDIDO", "De outro pedido", "troca", hoje=dia)
+    await db.commit()
+    r = await client.get(f"{URL}/nota", params={"loja": str(conta.id)})
+    assert r.status_code == 200, r.text
+    assert r.json() == {
+        "numero": NUMERO,
+        "linhas": ["17/12 - Trocado o b115", "17/12 - Cliente pediu a nota"],
+    }
+    # Sem a conta, com uma conta que não é do DaVinci ou outra coisa no lugar: todas do pedido.
+    todas = ["17/12 - De outra conta", "17/12 - Trocado o b115", "17/12 - Cliente pediu a nota"]
+    for loja in (None, str(uuid.uuid4()), "pdv:1", "206368117"):
+        r = await client.get(f"{URL}/nota", params={"loja": loja} if loja else None)
+        assert (r.status_code, r.json()["linhas"]) == (200, todas), loja
+    assert (await client.get(f"{URL}/nota", params={"loja": "x" * 65})).status_code == 422
+    assert bling.chamadas == [], "só banco"
+
+
+async def test_nota_sem_o_pedido_404_e_sem_o_numero_da_plataforma_vazia(client, db, harry):
+    r = await client.get(f"{URL}/nota")
+    assert r.status_code == 404
+    assert r.json()["detail"] == {
+        "code": "pedido_nao_encontrado",
+        "message": "Pedido não encontrado.",
+    }
+    assert (await client.get("/api/pedidos-venda/31x/nota")).status_code == 422
+    db.add(BlingOrder(bling_id=BLING_ID, item_index=0, numero=NUMERO, numeroloja="  "))
+    await db.commit()
+    r = await client.get(f"{URL}/nota")
+    assert (r.status_code, r.json()) == (200, {"numero": NUMERO, "linhas": []})
+
+
+async def test_nota_com_o_numero_repetido_vale_o_pedido_mais_recente(client, db, harry):
+    agora = datetime(2026, 12, 14, 12, tzinfo=UTC)
+    for n, (loja, data) in enumerate(
+        [("2612VALE", agora), ("2412ANTIGO", agora - timedelta(days=730))]
+    ):
+        db.add(
+            BlingOrder(
+                bling_id=BLING_ID + n, item_index=0, numero=NUMERO, numeroloja=loja, data=data
+            )
+        )
+        await pedido_nota.adicionar(db, loja, f"nota do {loja}", "equipe", hoje=agora.date())
+    await db.commit()
+    r = await client.get(f"{URL}/nota")
+    assert r.json()["linhas"] == ["14/12 - nota do 2612VALE"]
+
+
+async def test_nota_sem_o_recado_da_margem_para_quem_nao_ve(client, db, harry, monkeypatch):
+    """Hoje só administrador passa na régua do Pedidos inteiro (e vê a Margem); a rota segue a
+    regra do Atendimento mesmo assim: quem não vê a Margem não lê o recado do robô dela."""
+    await _pedido(db)
+    dia = datetime(2026, 12, 17).date()
+    recado = "Margem DaVinci: pedido reprovado automaticamente (margem abaixo do mínimo)"
+    await pedido_nota.adicionar(db, NUMEROLOJA, recado, "margem", hoje=dia)
+    await pedido_nota.adicionar(db, NUMEROLOJA, "Cliente pediu a nota", "equipe", hoje=dia)
+    await db.commit()
+    r = await client.get(f"{URL}/nota")
+    assert r.json()["linhas"] == ["17/12 - Cliente pediu a nota", f"17/12 - {recado}"]
+    monkeypatch.setattr(rota_alteracoes, "ve_margem", lambda user: False)
+    r = await client.get(f"{URL}/nota")
+    assert r.json()["linhas"] == ["17/12 - Cliente pediu a nota"]
+
+
+async def test_nota_so_para_o_pedidos_inteiro(client, db, make_user, auth_as, monkeypatch):
+    await _pedido(db)
+    israel = await make_user(permissions={"erp_pedidos": {"view": True}})
+    auth_as(israel)
+    r = await client.get(f"{URL}/nota")
+    assert r.status_code == 403
+    assert r.json()["detail"] == {"code": "erp_sem_acesso"}
+    fora = await make_user(role=UserRole.ADMIN, email="fora@davinci-test.com")
+    monkeypatch.setattr(erp_acesso, "usuarios_liberados", lambda: frozenset({"outra@x.com"}))
+    auth_as(fora)
+    assert (await client.get(f"{URL}/nota")).status_code == 403

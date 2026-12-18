@@ -57,6 +57,13 @@ Arquivo da frente ALT (o esqueleto e o registro em app/main.py vieram da BASE). 
        oferta, o mesmo da aba Cupom do Atendimento (`atendimento/brinde.bloco_cupom`, M-887), ou
        null (a tela mostra "—"). SÓ BANCO, só leitura. Número que não existe: 404.
 
+  17/12/2026 (M-1012, Prévia 177): a nota do pedido no DaVinci, na aba Pedido da ficha.
+  GET  /api/pedidos-venda/{numero}/nota?loja=<id da conta>
+       a mesma permissão e o mesmo pedido do Cupom (o mais recente com o número; 404/422 iguais)
+       → 200 {"numero", "linhas": ["dd/mm - texto", …]} (a mais nova primeiro; [] = vazia), pelo
+       número da plataforma (`services/pedido_nota`). Quem não vê a Margem (`ve_margem`) recebe
+       sem as linhas do recado do robô da Margem ("Margem DaVinci:"). SÓ BANCO, só leitura.
+
 O número é o do pedido no sistema (`bling_orders.numero`, só dígitos; fora disso, 422).
 """
 
@@ -73,9 +80,10 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.db import get_session
 from app.deps.erp import require_erp_pedidos, require_pedido_produtos
 from app.models import BlingOrder, Integration, User, UserRole
-from app.services import centro_custo_acesso, pedidos_consulta
+from app.services import centro_custo_acesso, pedido_nota, pedidos_consulta
 from app.services import pedido_alteracoes as svc
 from app.services.atendimento import brinde
+from app.services.atendimento.painel import ve_margem
 
 router = APIRouter(prefix="/api/pedidos-venda", tags=["pedidos"])
 
@@ -177,15 +185,10 @@ async def _conta(session: AsyncSession, loja: str) -> UUID | None:
     return await session.scalar(select(Integration.id).where(Integration.id == conta))
 
 
-@router.get("/{numero}/cupom")
-async def cupom_do_pedido(
-    numero: Numero,
-    session: Sessao,
-    _user: Annotated[User, Depends(require_erp_pedidos)],
-    loja: Annotated[str, Query(max_length=64)] = "",
-) -> dict[str, Any]:
-    # O número se repete entre anos: vale o pedido mais recente, pela data dele (como em
-    # `pedido_situacao_historico.bling_id_do_numero`); o excluído, só se não houver outro.
+async def _numero_da_plataforma(session: AsyncSession, numero: str) -> str:
+    """O número da plataforma (`numeroloja`) do pedido; 404 se o número não existe. O número se
+    repete entre anos: vale o pedido mais recente, pela data dele (como em
+    `pedido_situacao_historico.bling_id_do_numero`); o excluído, só se não houver outro."""
     linha = (
         await session.execute(
             select(BlingOrder.numeroloja)
@@ -205,11 +208,39 @@ async def cupom_do_pedido(
                 "message": svc.TEXTOS["pedido_nao_encontrado"],
             },
         )
-    pedido = (linha.numeroloja or "").strip()
+    return (linha.numeroloja or "").strip()
+
+
+@router.get("/{numero}/cupom")
+async def cupom_do_pedido(
+    numero: Numero,
+    session: Sessao,
+    _user: Annotated[User, Depends(require_erp_pedidos)],
+    loja: Annotated[str, Query(max_length=64)] = "",
+) -> dict[str, Any]:
+    pedido = await _numero_da_plataforma(session, numero)
     cupom = (
         await brinde.bloco_cupom(session, pedido, await _conta(session, loja)) if pedido else None
     )
     return {"numero": numero, "cupom": cupom}
+
+
+@router.get("/{numero}/nota")
+async def nota_do_pedido(
+    numero: Numero,
+    session: Sessao,
+    user: Annotated[User, Depends(require_erp_pedidos)],
+    loja: Annotated[str, Query(max_length=64)] = "",
+) -> dict[str, Any]:
+    """M-1012: a nota do pedido no DaVinci (a ficha da Pedidos lê ao abrir). Quem não vê a
+    Margem recebe sem as linhas do recado do robô da Margem, como no Atendimento."""
+    pedido = await _numero_da_plataforma(session, numero)
+    linhas = (
+        await pedido_nota.linhas(session, pedido, await _conta(session, loja)) if pedido else []
+    )
+    if not ve_margem(user):
+        linhas = [x for x in linhas if "margem davinci:" not in x.lower()]
+    return {"numero": numero, "linhas": linhas}
 
 
 @router.get("/{numero}/produtos-com-estoque")

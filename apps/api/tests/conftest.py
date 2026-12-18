@@ -461,6 +461,10 @@ _CLEANUP_TABLES = (
     "pedido_transicoes",
     "pedido_situacao_historico",
     "pedido_alteracoes",
+    # 0684 (M-1011): a situação dona no DaVinci (SET NULL → users).
+    "pedido_situacao_local",
+    # 0685 (M-1012): a nota do pedido (SET NULL → users).
+    "pedido_nota_linha",
     # 0522 (M-122): a Condição marcada no produto (FK RESTRICT → produto_cadastros): antes dos
     # nomes.
     "produto_regra_condicoes",

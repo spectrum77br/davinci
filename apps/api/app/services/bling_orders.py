@@ -33,6 +33,7 @@ from app.models import (
     ProductLink,
     Store,
 )
+from app.models.pedido_situacao import SITUACOES_QUE_O_BLING_VENCE, PedidoSituacaoLocal
 from app.security.cipher import decrypt_json, encrypt_json
 from app.services import custo_do_estoque, pedido_ajustes_locais, pedido_itens_locais
 from app.services.bling_situacoes import SITUACOES_ENVIADO_ETIQUETA_STR
@@ -683,8 +684,17 @@ async def upsert_order(
     # carimba dia da confirmação; único caso de overwrite) de qualquer outra
     # volta pra 15 (oscilação Bling 15↔83953 etc. => preserva).
     # data_existente = ship-date já gravado.
-    # As três últimas (17/12/2026): a linha sem código decidida `Aprovado` (o pino do pedido que a
-    # lixeira deixou sem produto) que um produto volte a ocupar sai do pino, mais abaixo.
+    # item_index, item_codigo e status (17/12/2026): a linha sem código decidida `Aprovado` (o pino
+    # do pedido que a lixeira deixou sem produto) que um produto volte a ocupar sai do pino, mais abaixo.
+    # M-1011 (17/12/2026): a marca da situação dona no DaVinci (pedido_situacao_local) vem na
+    # MESMA consulta, por subconsulta pela chave: nenhuma ida a mais ao banco. Tabela vazia (hoje)
+    # = None em toda linha, e o pedido segue o caminho de sempre. Lida pelo nome (marca_local).
+    marca_local = (
+        select(PedidoSituacaoLocal.situacao)
+        .where(PedidoSituacaoLocal.bling_id == bling_id)
+        .scalar_subquery()
+        .label("marca_local")
+    )
     prev_rows = (
         await session.execute(
             select(
@@ -694,13 +704,16 @@ async def upsert_order(
                 BlingOrder.item_index,
                 BlingOrder.item_codigo,
                 BlingOrder.status,
+                marca_local,
             )
             .where(BlingOrder.bling_id == bling_id)
         )
     ).all()
     existing_count = len(prev_rows)
     situacao_antiga = prev_rows[0][0] if prev_rows else None
+    marca = prev_rows[0].marca_local if prev_rows else None
     pelas_pecas = False
+    pela_marca = False
     if prev_rows:
         # M-834 (13/12/2026): o pedido com peça lançada pela janela do Pedidos tem a situação do
         # DaVinci (a pior das peças, services/devolucao_pecas); o Bling não troca e não vira
@@ -721,7 +734,34 @@ async def upsert_order(
                 )
             situacao = str(pela_peca)
             raw_order = {**raw_order, "situacao": {"id": int(pela_peca)}}
-    if prev_rows and not pelas_pecas:
+    if prev_rows and not pelas_pecas and marca is not None:
+        # M-1011 (17/12/2026): a situação dona no DaVinci (situacao_local.mudar, que ninguém chama
+        # ainda). Cancelado (12) e Verificar Cancelamento (83962) do Bling vencem: a marca sai e o
+        # pedido segue o caminho de hoje ("Fora do DaVinci"). Qualquer outra: vale a marca, no
+        # raw_order e no espelho, sem linha de fora (o Bling não desfaz o que o DaVinci mudou). As
+        # peças da devolução (acima) vencem a marca.
+        if _int(situacao) in SITUACOES_QUE_O_BLING_VENCE:
+            from app.services import situacao_local
+
+            await situacao_local.apagar(session, bling_id)
+            logger.info(
+                "bling_order_situacao_local_apagada",
+                bling_id=bling_id,
+                no_bling=situacao,
+                no_davinci=marca,
+            )
+        else:
+            pela_marca = True
+            if str(situacao) != str(marca):
+                logger.info(
+                    "bling_order_situacao_local_no_davinci",
+                    bling_id=bling_id,
+                    no_bling=situacao,
+                    no_davinci=marca,
+                )
+            situacao = str(marca)
+            raw_order = {**raw_order, "situacao": {"id": int(marca)}}
+    if prev_rows and not pelas_pecas and not pela_marca:
         # M-173 (29/11/2026): troca feita FORA do DaVinci (pessoa na tela do Bling ou
         # integração) vira uma linha "Fora do DaVinci" no histórico de situação do pedido — a
         # do próprio DaVinci já está lá (update_order_situacao) e não duplica. Pedido novo não

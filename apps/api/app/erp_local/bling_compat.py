@@ -344,10 +344,21 @@ def store_code(db, channel, store):
     by it (store_info.bling_store_id) and, with the store, the invoice issuer and the label rule.
 
     In order: the code the account's record took from DaVinci (source_profile); the key itself
-    when the account, or the switch-day copy (channel "bling"), is kept under Bling's code; and
+    when the account, or the switch-day copy (channel "bling"), is kept under Bling's code, or when
+    it is the numeric key of an account adopted from UpSeller (Shein KFA is kept under 204808793);
     DaVinci's own list of stores (the reference) for an account adopted from DaVinci, kept under
     its integration there. On 07/12/2026 10 of the 66 accounts had only the last two (ML atlas and
     ML fiore among them) and their orders would reach DaVinci with store 0: no issuer, no invoice.
+
+    M-1005 (17/12/2026, Prévia 177): then the account of Cadastros › Contas (the copy
+    "contas_cadastro"): the one linked to this integration and, ONLY when none is linked, the one
+    of the same platform with the account's name (the policy's "name"), as Pedidos finds it
+    (store_sales_filtros._na_conta: the linked one ends the search, even without a code; another
+    account with the same name, often an archived one, never lends it its code). Of the account
+    found: its store code (bling_store_id) and, only without it, the account's own number
+    (codigo_vinculo, 800000000000001 on): the real code always wins over it. Two different values:
+    0, as before (never guessed). Nothing here writes the number anywhere: copying it into
+    bling_store_id is for the switch day.
     """
     store = str(store or "")
     row = db.execute(
@@ -357,7 +368,9 @@ def store_code(db, channel, store):
     profile = policy.get("source_profile") or {}
     if profile.get("bling_store_id"):
         return int(profile["bling_store_id"])
-    if store.isdigit() and (channel == "bling" or policy.get("copied_from_bling")):
+    if store.isdigit() and (
+        channel == "bling" or policy.get("copied_from_bling") or policy.get("adopted_from_upseller")
+    ):
         return int(store)
     try:
         found = db.execute(
@@ -365,11 +378,63 @@ def store_code(db, channel, store):
             "AND json_extract(data,'$.integration_id')=?",
             (store,),
         ).fetchall()
+        contas = [
+            json.loads(r[0])
+            for r in db.execute(
+                "SELECT data FROM reference_rows WHERE kind='contas_cadastro' ORDER BY id"
+            ).fetchall()
+        ]
     except sqlite3.OperationalError:  # DaVinci's reference was never read into this base
         return 0
     codes = {str(json.loads(r[0]).get("bling_store_id") or "") for r in found} - {""}
-    code = next(iter(codes)) if len(codes) == 1 else ""
-    return int(code) if code.isdigit() else 0
+    if codes:
+        code = next(iter(codes)) if len(codes) == 1 else ""
+        return int(code) if code.isdigit() else 0
+    ligadas = [c for c in contas if store and str(c.get("integration_id") or "").strip() == store]
+    achadas = ligadas or _contas_pelo_nome(contas, channel, policy.get("name"))
+    code = _valor_das_contas(achadas, "bling_store_id")
+    if code is None:  # two Contas, two codes
+        return 0
+    if code:
+        return int(code) if code.isdigit() else 0
+    # A copy taken before M-1005 brings no codigo_vinculo (.get): 0, as before.
+    own = _valor_das_contas(achadas, "codigo_vinculo")
+    return int(own) if own and own.isdigit() else 0
+
+
+def _contas_pelo_nome(contas, channel, name):
+    """The Contas of the channel's platform with this account's name, by the keys Pedidos uses
+    (store_sales_filtros._na_conta: the first key of the name that some Conta answers by)."""
+    from app.erp_local.store_sales_filtros import _conta_names, _conta_platform
+
+    platform = _conta_platform(channel)
+    if not platform or not str(name or "").strip():
+        return []
+    for key in _conta_names(platform, name):
+        achadas = [
+            c
+            for c in contas
+            if _conta_platform(c.get("platform")) == platform
+            and key in _conta_names(platform, c.get("name"))
+        ]
+        if achadas:
+            return achadas
+    return []
+
+
+def _valor_das_contas(contas, campo):
+    """The value of `campo` the Contas agree on: the active ones first, the archived ones only when
+    no active one has it (as store_sales_filtros._contas_por). "" = none has it; None = two
+    different values (not guessed)."""
+    for archived in (False, True):
+        values = {
+            str(c.get(campo) or "").strip() for c in contas if bool(c.get("archived")) == archived
+        } - {""}
+        if len(values) > 1:
+            return None
+        if values:
+            return values.pop()
+    return ""
 
 
 def _store_id(erp, db, data):

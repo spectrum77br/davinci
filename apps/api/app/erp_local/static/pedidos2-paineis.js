@@ -53,7 +53,7 @@ function pvPainelAbrir(tipo,chave,origem=null){
  // O envio é guardado como estava no clique: a lista pode ser relida com o painel aberto.
  if(tipo==='envio'){p.envio=envio;p.flex=envio.modo==='flex';p.me=me?pmeNovo(pvNumeroDe(venda),venda):null;}
  if(tipo==='situacoes'||tipo==='status'||tipo==='envio')p.estado='carregando';
- else{p.aba='pedido';p.resumoEstado='carregando';p.freteEstado=pvNumeroDe(venda)?'carregando':'sem';p.alt=pvNumeroDe(venda)?{estado:'carregando'}:null;p.detalheEstado=pvConsulta()?'sem':'carregando';}
+ else{p.aba='pedido';p.resumoEstado='carregando';p.freteEstado=pvNumeroDe(venda)?'carregando':'sem';p.alt=pvNumeroDe(venda)?{estado:'carregando'}:null;p.detalheEstado=pvConsulta()?'sem':'carregando';p.nota=null;}
  pvPainel=p;pvPainelDesenhar({topo:true});pvMarcarLinha();
  document.getElementById('pv-painel-fechar')?.focus();
  if(tipo==='situacoes')pvLerSituacoes(p);else if(tipo==='status')pvLerStatus(p);else if(tipo==='envio')pvLerEnvio(p);else pvLerResumo(p);
@@ -466,8 +466,18 @@ async function pvLerResumo(p){
   try{const d=await pvDavinciGet(`/api/pedidos-venda/${encodeURIComponent(n)}/situacoes`);pvSituacaoDeAgora(p,d.situacao);}catch(_){return;}
   if(pvPainel===p)pvPainelDesenhar();
  })();
- await Promise.all([resumo,detalhe,frete,alt,sit]);
+ const nota=consulta?null:pvLerNota(p,n);
+ await Promise.all([resumo,detalhe,frete,alt,sit,nota]);
 }
+// M-1012 (17/12/2026, Prévia 177): a nota do pedido no DaVinci ("dd/mm - texto", a mais nova em cima), lida ao abrir a
+// ficha, com a conta da venda (como o Cupom). Só aparece com linha: vazia, erro ou sem acesso (403) não mostram nada.
+// Quem só consulta não a lê (a ficha da consulta não tem a aba Pedido inteira).
+async function pvLerNota(p,n){
+ try{const d=await pvDavinciGet(`/api/pedidos-venda/${encodeURIComponent(n)}/nota?loja=${encodeURIComponent(p.venda.store_id??'')}`);p.nota=Array.isArray(d.linhas)?d.linhas.filter(l=>typeof l==='string'&&l.trim()).map(l=>l.trim()):null;}
+ catch(_){p.nota=null;return;}
+ if(pvPainel===p&&p.nota?.length)pvPainelDesenhar();
+}
+const pvNotaDoPedidoHtml=p=>p.nota?.length?`<section class="pv-grupo" data-pv-nota-pedido><h3 class="pv-grupo-titulo">Nota do pedido</h3><p class="pv-nota-pedido">${esc(p.nota.join('\n'))}</p></section>`:'';
 // A resposta das ALTERAÇÕES (GET, ou a das rotas que gravam): a lista, quem pode o quê e o estoque.
 const pvAltDe=d=>({estado:'ok',alteracoes:Array.isArray(d.alteracoes)?d.alteracoes:[],pode_alterar:d.pode_alterar===true,motivo:d.motivo||null,aviso_nota:typeof d.aviso_nota==='string'&&d.aviso_nota.trim()?d.aviso_nota.trim():null,pode_incluir:d.pode_incluir===true,pode_tirar:d.pode_tirar===true,pode_tirar_o_unico:d.pode_tirar_o_unico===true,sem_produto:d.sem_produto===true,total_sem_produto:pvNum(d.total_sem_produto),produtos_sem_produto:pvNum(d.produtos_sem_produto),incluidos:Array.isArray(d.incluidos)?d.incluidos.map(String):[],estoque:d.estoque&&typeof d.estoque==='object'?d.estoque:null});
 const pvCampo=(rotulo,valor)=>`<div class="pv-campo"><span class="pv-rotulo">${esc(rotulo)}</span><span class="pv-valor">${valor}</span></div>`;
@@ -598,7 +608,7 @@ function pvProdutosHtml(p){
 // venda — o que antes se dividia entre este painel (Cliente, Venda, Produtos, Totais, Alterações) e a janela "Pedido
 // de venda" de página inteira (store-sales.js, que continua no clique do Cliente). Desde a M-888, em
 // abas (logo abaixo). Pedido: o botão "Alterar cliente e endereço", Dados do cliente, Endereço de entrega, Transportador,
-// Detalhes da venda e Dados adicionais. Produto: Itens do pedido de venda (Alterar, Incluir e a lixeira de sempre),
+// Detalhes da venda, Dados adicionais e (M-1012, só com linha) a Nota do pedido. Produto: Itens do pedido de venda (Alterar, Incluir e a lixeira de sempre),
 // Totais e Alterações. Cupom: o brinde da oferta. Sem os botões "Rastreio" e "Imprimir etiqueta" (a etiqueta segue nas
 // colunas da lista) e sem o número do sistema antigo. As partes da ficha vêm da
 // leitura dela (p.detalhe): a caminho, "Carregando…"; se ela não achou a venda, "—", e o resto do painel fica normal.
@@ -628,7 +638,7 @@ function pvResumoHtml(p){
  const endereco=grupo('Endereço de entrega',[['Nome',e.name],['CEP',e.postal_code],['UF',e.state],['Cidade',e.city],['Bairro',e.district],['Endereço',e.street],['Número',e.number],['Complemento',e.complement],['Telefone',e.phone]].map(([rotulo,valor])=>pvCampo(rotulo,daFicha(valor))));
  const corrigido=(f?.edits||[]).map(x=>`${x.actor}, ${when(x.at)}: ${(x.fields||[]).join(', ')}`).join(' · ');
  const adicionais=grupo('Dados adicionais',[pvCampo('Comprador guardado em',daFicha(f?.captured_at?when(f.captured_at):'')),pvCampo('O que falta na leitura',daFicha(f?(f.missing||[]).join(', ')||'Nada':'')),...(corrigido?[pvCampo('Corrigido à mão',esc(corrigido))]:[])]);
- return aba('pedido',pvCompradorHtml(p)+cliente+endereco+transporte+detalhes+adicionais)+aba('produto',produtos+totais+(n?pvAlteracoesHtml(p):''))+aba('cupom',pvCupomHtml(p));
+ return aba('pedido',pvCompradorHtml(p)+cliente+endereco+transporte+detalhes+adicionais+pvNotaDoPedidoHtml(p))+aba('produto',produtos+totais+(n?pvAlteracoesHtml(p):''))+aba('cupom',pvCupomHtml(p));
 }
 
 // ─── As abas da ficha (M-888, 15/12/2026, prévia aprovada pelo dono) ─────────────────────────────

@@ -12,6 +12,7 @@ from sqlalchemy import (
     Index,
     Integer,
     Numeric,
+    Sequence,
     SmallInteger,
     String,
     Text,
@@ -489,6 +490,22 @@ class AuditDismissedSku(Base):
     )
 
 
+# M-1005 (17/12/2026, migration 0683): o código de vínculo próprio de cada conta, numa faixa que
+# nenhum código de loja usa (os do Bling têm 9 dígitos). A sequência nunca volta atrás: um número
+# dado não é dado de novo, nem depois de a migração descer e subir (o downgrade deixa a sequência).
+CODIGO_VINCULO_PRIMEIRO = 800000000000001
+CODIGO_VINCULO_ULTIMO = 800999999999999
+codigo_vinculo_seq = Sequence(
+    "store_info_codigo_vinculo_seq",
+    start=CODIGO_VINCULO_PRIMEIRO,
+    minvalue=CODIGO_VINCULO_PRIMEIRO,
+    maxvalue=CODIGO_VINCULO_ULTIMO,
+    cycle=False,
+    data_type=BigInteger,
+    metadata=Base.metadata,
+)
+
+
 class StoreInfo(Base, TimestampMixin):
     __tablename__ = "store_info"
 
@@ -614,6 +631,17 @@ class StoreInfo(Base, TimestampMixin):
         ForeignKey("bancos.id", ondelete="RESTRICT"),
         nullable=True,
         index=True,
+    )
+    # M-1005 (17/12/2026, migration 0683): o código de vínculo próprio da conta, que o pedido do
+    # DaVinci usa para achar a conta quando ela não tem o código da loja (bling_store_id, que NÃO
+    # é tocado). Toda conta tem um (a antiga ganhou na migração; a nova, ao nascer, pela
+    # sequência). Escondido: fora de todo schema de resposta e do PATCH; ninguém vê nem digita.
+    # Só a cópia do ERP lê (reference.sql, "contas_cadastro" → bling_compat.store_code).
+    codigo_vinculo: Mapped[int] = mapped_column(
+        BigInteger,
+        nullable=False,
+        unique=True,
+        server_default=codigo_vinculo_seq.next_value(),
     )
 
 

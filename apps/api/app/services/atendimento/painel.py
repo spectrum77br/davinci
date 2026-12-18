@@ -69,6 +69,12 @@ E o que a tela usa por aqui:
       "em análise" (`mascarar_motivo`), sem texto, conflito nem custo; e as
       Observações do Bling vêm sem o recado do robô da Margem
       (`observacoes_sem_margem`).
+  a nota do pedido no DaVinci (M-1012, 17/12/2026): depois do GET (que segue
+      igual, com a memória de 5 min), as linhas de `pedido_nota` (pelo número
+      da plataforma e a conta da conversa) entram NO TOPO das Observações,
+      sem repetir linha que já está no texto (`observacoes_com_a_nota`), num
+      SAVEPOINT próprio. Nota vazia ou leitura que falhou = a resposta de
+      hoje. O `observacao_topo` e o filtro da Margem valem sobre o texto final.
   painel_da_conversa(session, conversa, *, user)
       monta o GET /conversas/{id}/painel; cada bloco falha SOZINHO (num
       SAVEPOINT): uma consulta que quebre deixa o bloco vazio com o porquê,
@@ -125,7 +131,7 @@ from app.models import (
     User,
     UserRole,
 )
-from app.services import links_shopee
+from app.services import links_shopee, pedido_nota
 from app.services.atendimento import anuncio_publico, separa_email
 from app.services.atendimento.ag_cancelamento import (
     CANCELADO_PLATAFORMA,
@@ -1479,6 +1485,32 @@ def _sem_recado_da_margem(texto: str | None) -> str | None:
     return "\n".join(linhas).strip() or None
 
 
+def _linha_comparavel(linha: str) -> str:
+    return " ".join(linha.split())
+
+
+def observacoes_com_a_nota(observacoes: dict | None, nota: str | None) -> dict | None:
+    """As Observações com a nota do pedido no DaVinci (M-1012) NO TOPO. PURA.
+
+    As linhas da nota (a mais nova em cima) entram antes do texto do Bling, sem repetir linha que
+    já está nele (nem entre elas; espaços não contam). Nota vazia, ou toda repetida = o MESMO
+    dict (a resposta de hoje). Só `observacoes` muda: as internas, a hora da leitura e o erro do
+    GET ficam como vieram."""
+    if not observacoes or not nota:
+        return observacoes
+    atual = observacoes.get("observacoes") or ""
+    vistas = {_linha_comparavel(x) for x in atual.splitlines() if x.strip()}
+    novas: list[str] = []
+    for linha in nota.splitlines():
+        chave = _linha_comparavel(linha)
+        if chave and chave not in vistas:
+            vistas.add(chave)
+            novas.append(linha.strip())
+    if not novas:
+        return observacoes
+    return {**observacoes, "observacoes": "\n".join([*novas, atual] if atual else novas)}
+
+
 def observacoes_sem_margem(observacoes: dict | None) -> dict | None:
     """As Observações do Bling para quem NÃO vê a Margem: sem o recado do robô. PURA.
 
@@ -1628,6 +1660,16 @@ async def painel_da_conversa(
         observacoes = await observacoes_bling(
             pedido.bling_id, session=session, forcar=forcar_observacoes
         )
+        # M-1012: a nota do pedido no DaVinci no topo (a leitura que falhar não muda nada).
+        if pedido.numeroloja:
+            nota, _ok = await _seguro(
+                session,
+                "nota",
+                lambda: pedido_nota.texto(session, pedido.numeroloja, conversa.integration_id),
+                None,
+                cid,
+            )
+            observacoes = observacoes_com_a_nota(observacoes, nota)
 
     # Aguardando Cancelamento (item 4): o porquê, com o que já foi lido. Na
     # conversa de e-mail da ponte, o status na plataforma vem do chat do

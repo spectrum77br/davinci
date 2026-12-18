@@ -155,7 +155,18 @@ FIELDS = {
     # shows the account's name from here (listings._nomes_do_cadastro), not the integration's.
     # M-970 (16/12/2026): with its store code (bling_store_id), and Pedidos shows the name from here
     # too (store_sales_filtros._conta). A copy taken before brings no code: read it with .get.
-    "contas_cadastro": {"id", "platform", "name", "integration_id", "bling_store_id", "archived"},
+    # M-1005 (17/12/2026): with the account's own number (codigo_vinculo, a sequence of DaVinci's,
+    # never shown nor typed): the order the ERP itself creates finds its account by it when the
+    # account has no store code (bling_compat.store_code, read with .get: an older copy lacks it).
+    "contas_cadastro": {
+        "id",
+        "platform",
+        "name",
+        "integration_id",
+        "bling_store_id",
+        "codigo_vinculo",
+        "archived",
+    },
     # The stock lot DaVinci's robot moves each product to. M-293 (02/12/2026): the product's own
     # Prioridade, chosen in DaVinci's Estoque (produto_regras.prioridade_estoque), one row per
     # number without the lot: id = sku = sku_base ("dg053"), priority = "sp"; only the filled ones,

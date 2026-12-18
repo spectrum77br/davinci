@@ -286,3 +286,37 @@ class PedidoAlteracao(Base):
     # e valor do item), sem migration nova para cada tipo. Não vai à tela.
     dados: Mapped[dict | None] = mapped_column(JSONB, nullable=True)
     idem_key: Mapped[str | None] = mapped_column(Text, nullable=True)
+
+
+# M-1011 (17/12/2026, Prévia 177, Fase 1, item 7; migration 0684): a situação que o DaVinci deu ao
+# pedido, dona dele aqui. Uma linha por pedido (a chave é o `bling_id` do pedido que já existe no
+# espelho; nenhum número de pedido novo), gravada só por `services/situacao_local.mudar`, que
+# ninguém chama nesta fase: a tabela nasce e fica vazia, e todo pedido segue o Bling como hoje.
+# Com a marca, a releitura do pedido (`bling_orders.upsert_order`) não desfaz a situação do DaVinci,
+# salvo Cancelado (12) e Verificar Cancelamento (83962), em que o Bling vence e a marca sai. As
+# peças da devolução (M-834) vencem a marca. FORA do Histórico (`historico/sql.EXCLUIDAS`): a troca
+# já fica no `pedido_situacao_historico` (origem DaVinci), quem, quando, de e para.
+SITUACOES_QUE_O_BLING_VENCE = frozenset({12, 83962})
+
+
+class PedidoSituacaoLocal(Base):
+    __tablename__ = "pedido_situacao_local"
+    __table_args__ = (
+        CheckConstraint("length(btrim(usuario_nome)) > 0", name="usuario_nome"),
+        Index(
+            "ix_pedido_situacao_local_usuario_id",
+            "usuario_id",
+            postgresql_where=text("usuario_id IS NOT NULL"),
+        ),
+    )
+
+    bling_id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=False)
+    situacao: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    usuario_id: Mapped[UUID | None] = mapped_column(
+        PG_UUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL"), nullable=True
+    )
+    usuario_nome: Mapped[str] = mapped_column(Text, nullable=False)
+    quando: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
+    observacao: Mapped[str | None] = mapped_column(Text, nullable=True)

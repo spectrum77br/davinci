@@ -42,6 +42,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models import BlingOrder, Integration, IntegrationPlatform
+from app.models.pedido_situacao import SITUACOES_QUE_O_BLING_VENCE, PedidoSituacaoLocal
 from app.services.devolution_stock_return import _get_bling_client
 
 logger = structlog.get_logger()
@@ -56,6 +57,13 @@ WINDOW_DAYS = 2
 # diário é de poucos pedidos (só os que falharam); se estourar, loga (NÃO
 # silencia) — sinal de incidente em massa.
 MAX_PER_CYCLE = 500
+
+
+def _int(raw: str | None) -> int | None:
+    try:
+        return int(raw) if raw is not None else None
+    except (TypeError, ValueError):
+        return None
 
 
 def _situacao_id(it: dict) -> str | None:
@@ -121,14 +129,35 @@ async def find_daily_backfill_candidates(
     for numero, situacao in db_rows:
         db_situacao_by_numero.setdefault(numero, situacao)
 
+    # M-1011 (17/12/2026): a situação dona no DaVinci (pedido_situacao_local), pelo bling_id que o
+    # Bling devolveu. Com marca e o Bling fora de Cancelado/Verificar Cancelamento, o banco é
+    # comparado com a marca (a releitura manteria a marca: re-tocar seria à toa). Tabela vazia
+    # (hoje): nada muda.
+    marcas: dict[int, int] = {
+        int(b): int(sit)
+        for b, sit in (
+            await session.execute(
+                select(PedidoSituacaoLocal.bling_id, PedidoSituacaoLocal.situacao).where(
+                    PedidoSituacaoLocal.bling_id.in_(
+                        sorted({bid for bid, _ in bling_by_numero.values()})
+                    )
+                )
+            )
+        ).all()
+    }
+
     candidates: list[int] = []
     missing = 0
     changed = 0
     for numero, (bling_id, bling_sit) in bling_by_numero.items():
+        alvo = bling_sit
+        marca = marcas.get(bling_id)
+        if marca is not None and _int(bling_sit) not in SITUACOES_QUE_O_BLING_VENCE:
+            alvo = str(marca)
         if numero not in db_situacao_by_numero:
             candidates.append(bling_id)
             missing += 1
-        elif db_situacao_by_numero[numero] != bling_sit:
+        elif db_situacao_by_numero[numero] != alvo:
             candidates.append(bling_id)
             changed += 1
         # senão: presente e inalterado → não re-toca.
