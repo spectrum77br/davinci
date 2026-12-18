@@ -29,7 +29,7 @@ from typing import Annotated, Any
 from zoneinfo import ZoneInfo
 
 from fastapi import APIRouter, Body, Depends, HTTPException
-from sqlalchemy import select, text
+from sqlalchemy import select, text, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -183,7 +183,8 @@ async def sincronizar(session: AsyncSession) -> int:
             .values(
                 origem="logistica",
                 chamado_id=ch.id,
-                pedido=ch.pedido_bling,
+                # M-1073 (Prévia 185): o nº do pedido NA PLATAFORMA; sem ele, o nº antigo
+                pedido=ch.pedido_marketplace or ch.pedido_bling,
                 encaminhado_em=_data(ch.juridico_enviado_at),
                 lado="autor",
                 assunto=None,
@@ -198,6 +199,21 @@ async def sincronizar(session: AsyncSession) -> int:
         )
         if (await session.execute(ins)).scalar_one_or_none() is not None:
             novos += 1
+    # M-1073: o processo da Logística que nasceu com o nº antigo (antes da M-1073, ou o chamado
+    # ganhou o nº da plataforma depois) passa a mostrar o nº da plataforma. Só o que ainda está
+    # igual ao nº antigo do chamado: o que alguém mudou fica (o campo é travado na tela).
+    await session.execute(
+        update(JuridicoProcesso)
+        .where(
+            JuridicoProcesso.chamado_id == Chamado.id,
+            JuridicoProcesso.origem == "logistica",
+            JuridicoProcesso.pedido == Chamado.pedido_bling,
+            Chamado.pedido_marketplace.is_not(None),
+            Chamado.pedido_marketplace != "",
+        )
+        .values(pedido=Chamado.pedido_marketplace)
+        .execution_options(synchronize_session=False)
+    )
     await session.commit()
     return novos
 
@@ -215,7 +231,10 @@ def _mov_dict(m: JuridicoMovimentacao | None, completo: bool = False) -> dict | 
 
 
 def _dict(
-    p: JuridicoProcesso, ultima: JuridicoMovimentacao | None, caso_codigo: str | None
+    p: JuridicoProcesso,
+    ultima: JuridicoMovimentacao | None,
+    caso_codigo: str | None,
+    pedido_antigo: str | None = None,
 ) -> dict:
     return {
         "id": p.id,
@@ -224,6 +243,8 @@ def _dict(
         "caso_codigo": caso_codigo,
         "chamado_id": str(p.chamado_id) if p.chamado_id else None,
         "pedido": p.pedido,
+        # M-1073: o nº antigo do pedido do chamado, só para a busca da tela (não aparece)
+        "pedido_antigo": pedido_antigo,
         "encaminhado_em": p.encaminhado_em.isoformat() if p.encaminhado_em else None,
         "numero": p.numero,
         "lado": p.lado,
@@ -272,6 +293,14 @@ async def _codigos_casos(session: AsyncSession, ids: set[int]) -> dict[int, str 
     return dict((await session.execute(q)).all())
 
 
+async def _pedidos_antigos(session: AsyncSession, chamado_ids: set) -> dict:
+    """M-1073: chamado_id → o nº antigo do pedido (pedido_bling), numa consulta só."""
+    if not chamado_ids:
+        return {}
+    q = select(Chamado.id, Chamado.pedido_bling).where(Chamado.id.in_(chamado_ids))
+    return {cid: (pb or None) for cid, pb in (await session.execute(q)).all()}
+
+
 async def _processo(session: AsyncSession, processo_id: int) -> JuridicoProcesso:
     p = await session.get(JuridicoProcesso, processo_id)
     if p is None:
@@ -295,6 +324,7 @@ async def listar_processos(
     ultimas = await _ultimas(session, [p.id for p in procs])
     casos = {p.denuncia_caso_id for p in procs if p.denuncia_caso_id}
     codigos = await _codigos_casos(session, casos)
+    antigos = await _pedidos_antigos(session, {p.chamado_id for p in procs if p.chamado_id})
     leituras = {
         origem: (
             await session.execute(
@@ -311,7 +341,12 @@ async def listar_processos(
     ).scalar_one_or_none()
     return {
         "hoje": datetime.now(_BRT).date().isoformat(),
-        "itens": [_dict(p, ultimas.get(p.id), codigos.get(p.denuncia_caso_id)) for p in procs],
+        "itens": [
+            _dict(
+                p, ultimas.get(p.id), codigos.get(p.denuncia_caso_id), antigos.get(p.chamado_id)
+            )
+            for p in procs
+        ],
         # o topo do painel: a última leitura do Diário pelo Mac mini (07:30) e pelo botão
         "diario": {k: _leitura_dict(v) for k, v in leituras.items()},
         # o último pedido de leitura ao Mac mini (06:00 ou botão Atualizar) e como ele está
@@ -334,7 +369,13 @@ async def ver_processo(
         )
     ).scalars().all()
     codigos = await _codigos_casos(session, {p.denuncia_caso_id} if p.denuncia_caso_id else set())
-    out = _dict(p, movs[0] if movs else None, codigos.get(p.denuncia_caso_id))
+    ch = await session.get(Chamado, p.chamado_id) if p.chamado_id else None
+    out = _dict(
+        p,
+        movs[0] if movs else None,
+        codigos.get(p.denuncia_caso_id),
+        (ch.pedido_bling or None) if ch is not None else None,
+    )
     out["movimentacoes"] = [_mov_dict(m, completo=True) for m in movs]
     docs: dict[str, Any] = {"pasta": None, "pasta_url": None, "dossie_url": None}
     if p.denuncia_caso_id:
@@ -349,9 +390,8 @@ async def ver_processo(
         docs["pasta"] = den._pasta_resumo(pasta)
         if pasta is not None and pasta.arquivo_local:
             docs["pasta_url"] = f"/api/denuncia/casos/{p.denuncia_caso_id}/pasta/arquivo"
-    if p.chamado_id:
-        ch = await session.get(Chamado, p.chamado_id)
-        if ch is not None and ch.juridico_token and ch.juridico_enviado_at:
+    if ch is not None:
+        if ch.juridico_token and ch.juridico_enviado_at:
             docs["dossie_url"] = chamados_juridico.link_dossie(ch.juridico_token)
     out["documentos"] = docs
     return out
@@ -433,7 +473,14 @@ async def editar_processo(
     await session.refresh(p)
     ultima = (await _ultimas(session, [p.id])).get(p.id)
     codigos = await _codigos_casos(session, {p.denuncia_caso_id} if p.denuncia_caso_id else set())
-    return {"ok": True, "processo": _dict(p, ultima, codigos.get(p.denuncia_caso_id))}
+    # a tela troca o processo pelo que volta daqui: o nº antigo vem junto para a busca (M-1073)
+    antigos = await _pedidos_antigos(session, {p.chamado_id} if p.chamado_id else set())
+    return {
+        "ok": True,
+        "processo": _dict(
+            p, ultima, codigos.get(p.denuncia_caso_id), antigos.get(p.chamado_id)
+        ),
+    }
 
 
 # A recusa de hoje do "apagar processo" (a mesma frase que a tela mostrava pelo código).

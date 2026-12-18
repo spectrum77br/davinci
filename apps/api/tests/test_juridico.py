@@ -173,9 +173,71 @@ async def test_chamado_encaminhado_ao_juridico_entra_como_logistica(client, edit
     assert len(itens) == 1
     p = itens[0]
     assert p["origem"] == "logistica" and p["pedido"] == "300001"
+    assert p["pedido_antigo"] == "300001"  # M-1073: sem nº da plataforma, os dois iguais
     assert p["encaminhado_em"] == "2026-11-05" and p["observacao"] == "extravio"
     assert len(await _lista(client)) == 1
     await db.execute(text("DELETE FROM chamados WHERE pedido_bling = '300001'"))
+    await db.commit()
+
+
+@pytest.mark.asyncio
+async def test_logistica_com_nr_da_plataforma_e_busca_pelo_antigo_m1073(client, editor, db):
+    """M-1073 (Prévia 185): o processo da Logística mostra o nº do pedido NA PLATAFORMA e traz o
+    nº antigo só para a busca da tela (na lista, na ficha e na volta do PUT)."""
+    db.add(Chamado(
+        origem="logistica", pedido_bling="300001", pedido_marketplace="2612162AWPSD54",
+        plataforma="shopee", canal="Shopee",
+        juridico_enviado_at=datetime(2026, 12, 17, 15, 0, tzinfo=UTC),
+    ))
+    await db.commit()
+    itens = await _lista(client)
+    assert len(itens) == 1
+    p = itens[0]
+    assert p["origem"] == "logistica"
+    assert p["pedido"] == "2612162AWPSD54" and p["pedido_antigo"] == "300001"
+    d = (await client.get(f"/api/juridico/processos/{p['id']}")).json()
+    assert d["pedido"] == "2612162AWPSD54" and d["pedido_antigo"] == "300001"
+    r = await client.put(f"/api/juridico/processos/{p['id']}", json={"reu": "Loja X"})
+    assert r.status_code == 200, r.text
+    volta = r.json()["processo"]
+    assert volta["pedido"] == "2612162AWPSD54" and volta["pedido_antigo"] == "300001"
+    # o processo à mão não tem nº antigo
+    r = await client.post("/api/juridico/processos", json={"pedido": "REF-1"})
+    assert r.json()["processo"]["pedido_antigo"] is None
+    await db.execute(text("DELETE FROM chamados WHERE pedido_bling = '300001'"))
+    await db.commit()
+
+
+@pytest.mark.asyncio
+async def test_logistica_antigo_corrigido_na_leitura_m1073(client, editor, db):
+    """M-1073: o processo que nasceu com o nº antigo passa ao nº da plataforma na próxima
+    leitura (também quando o chamado ganha o nº depois); o que foi mudado para outro valor fica."""
+    a = Chamado(
+        origem="logistica", pedido_bling="300002", canal="Shopee",
+        juridico_enviado_at=datetime(2026, 12, 17, 15, 0, tzinfo=UTC),
+    )
+    b = Chamado(
+        origem="logistica", pedido_bling="300003", pedido_marketplace="MK-300003", canal="Shopee",
+        juridico_enviado_at=datetime(2026, 12, 17, 15, 0, tzinfo=UTC),
+    )
+    db.add_all([a, b])
+    await db.commit()
+    itens = {p["chamado_id"]: p for p in await _lista(client)}
+    assert itens[str(a.id)]["pedido"] == "300002"  # ainda sem o nº da plataforma
+    # como os processos de antes da M-1073: nasceram com o nº antigo; o b foi mudado à mão
+    await db.execute(
+        text("UPDATE juridico_processos SET pedido = '300003-X' WHERE chamado_id = :c"),
+        {"c": b.id},
+    )
+    await db.execute(
+        text("UPDATE chamados SET pedido_marketplace = 'MK-300002' WHERE id = :c"), {"c": a.id}
+    )
+    await db.commit()
+    itens = {p["chamado_id"]: p for p in await _lista(client)}
+    assert itens[str(a.id)]["pedido"] == "MK-300002"
+    assert itens[str(a.id)]["pedido_antigo"] == "300002"
+    assert itens[str(b.id)]["pedido"] == "300003-X"  # diferente do nº antigo: não muda
+    await db.execute(text("DELETE FROM chamados WHERE pedido_bling IN ('300002', '300003')"))
     await db.commit()
 
 

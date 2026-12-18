@@ -36,6 +36,7 @@ from app.models import (
 )
 from app.services import chamados as chamados_svc
 from app.services import threema, threema_envios
+from app.services.plataformas import nome_da_plataforma
 from app.services.quem_fez import nome_do_usuario
 from app.services.threema_catalogo import K
 
@@ -132,19 +133,28 @@ async def dados_dossie(session: AsyncSession, ch: Chamado) -> dict:
     }
 
 
+def _pedido_texto(ch: Chamado) -> str:
+    """M-1073 (Prévia 185): o pedido pelo nº NA PLATAFORMA, com o nome dela ("Shopee
+    2612162AWPSD54"); sem plataforma, só o nº; sem o nº da plataforma, o nº que o pedido já tem
+    (sem a palavra Bling)."""
+    mk = (ch.pedido_marketplace or "").strip()
+    if mk:
+        nome = nome_da_plataforma(ch.plataforma) if (ch.plataforma or "").strip() else ""
+        return f"{nome} {mk}" if nome else mk
+    return (ch.pedido_bling or "").strip() or "-"
+
+
 def texto_threema(
     ch: Chamado, *, link: str, n_msgs: int, n_fotos: int, quem: str, obs: str | None
 ) -> str:
     plat = (ch.plataforma or "").upper()
     linhas = [
-        f"⚖️ JURÍDICO — chamado {ch.chamado or '(sem nº)'} · pedido "
-        f"{ch.pedido_bling or '-'} / {ch.pedido_marketplace or '-'}",
+        f"⚖️ JURÍDICO — chamado {ch.chamado or '(sem nº)'} · pedido {_pedido_texto(ch)}",
         f"{plat or 'plataforma ?'} · conta {ch.conta or '-'} · origem {ch.origem}",
     ]
     if ch.produto or ch.sku:
         linhas.append(f"Produto: {ch.produto or '-'} (SKU {ch.sku or '-'})")
-    if ch.status_bling:
-        linhas.append(f"Status Bling: {ch.status_bling}")
+    # M-1073 (Prévia 185, opção b): a situação do Bling não vai mais na mensagem
     if (obs or "").strip():
         linhas.append(f"Obs.: {obs.strip()}")
     linhas.append(f"Histórico completo ({n_msgs} mensagens, {n_fotos} fotos): {link}")
@@ -176,12 +186,12 @@ def render_html(d: dict, *, link: str) -> str:
         "h1{font-size:20px}h2{font-size:16px;margin-top:22px}</style></head><body>",
         f"<h1>⚖️ Dossiê jurídico — chamado {e(ch.chamado or '(sem nº)')}</h1>",
         "<table>",
-        f"<tr><td><b>Pedido Bling</b></td><td>{e(ch.pedido_bling or '-')}</td></tr>",
-        f"<tr><td><b>Pedido marketplace</b></td><td>{e(ch.pedido_marketplace or '-')}</td></tr>",
+        # M-1073 (Prévia 185): sai a linha do nº antigo; sem o nº da plataforma, vai o que o
+        # pedido já tem
+        f"<tr><td><b>Pedido marketplace</b></td><td>{e(ch.pedido_marketplace or ch.pedido_bling or '-')}</td></tr>",
         f"<tr><td><b>Plataforma / conta</b></td><td>{e((ch.plataforma or '-').upper())} · {e(ch.conta or '-')}</td></tr>",
         f"<tr><td><b>Produto</b></td><td>{e(ch.produto or '-')} (SKU {e(ch.sku or '-')})</td></tr>",
         f"<tr><td><b>Origem</b></td><td>{e(ch.origem)}</td></tr>",
-        f"<tr><td><b>Status Bling</b></td><td>{e(ch.status_bling or '-')}</td></tr>",
         f"<tr><td><b>Resolvido</b></td><td>{'sim' if ch.resolvido else 'não'}</td></tr>",
     ]
     if ch.chamado_url:
