@@ -2,6 +2,12 @@
 // ContasTabela.vue). O que é puro (sem tela): colunas, textos da célula, o Filtrar de cada coluna
 // (a Parcela com os tipos Frequência, Parcelamento e Só conta), a busca, o Excel e o formulário do
 // Incluir/editar. As datas e os textos da Parcela vêm do servidor (services/financeiro_contas.py).
+// M-1102 (Financeiro passo 3, 18/12/2026, prévias 189/190): a conta completa — Empresa, Categoria ("grupo ›
+// nome"), Nº do documento, Mês de referência ("dez/2026"), Situação e Origem (com o link da tela de onde veio,
+// num lugar só: TELA_DA_ORIGEM) nas colunas, na busca, no Filtrar e no Excel; a Observação virou "Histórico" (a
+// chave 'observacao' fica, por causa do Layout guardado); o filtro Em aberto | Pagas | Todas virou o Estado (a
+// Situação agora é a da conta, do servidor); e o formulário com Empresa, Categoria, Nº do documento, Mês de
+// referência e Conta financeira prevista (Empresa e Categoria obrigatórias só no Incluir).
 import { lerValor } from '~/lib/imobilizado'
 import { EM_BRANCO, ROTULO_EM_BRANCO, chaveNome, opcoesDeNomes, passaBusca, type OpcaoFiltro } from '~/lib/importacaoFiltros'
 import type { CelulaPlanilha } from '~/lib/planilhaXlsx'
@@ -38,6 +44,18 @@ export type Conta = {
   frequencia: Frequencia | null
   grupo_id: string | null
   origem: string | null
+  // M-1101/M-1102: os campos da conta completa (os nomes vêm prontos do servidor; a conta antiga fica sem).
+  company_id?: string | null
+  empresa?: string | null
+  categoria_id?: string | null
+  categoria?: string | null // "Grupo › Nome"
+  numero_documento?: string | null
+  competencia?: string | null // o Mês de referência: sempre o dia 1 ("2026-12-01")
+  banco_id?: string | null
+  conta_financeira?: string | null
+  origem_id?: string | null
+  origem_rotulo?: string | null // "Reembolso", "Compras · EL06"…; a manual, fatura e conta_a_receber: null
+  situacao?: Situacao
   // 15/12/2026, só na Pagar: como pagar, o motivo escrito no reembolso e a baixa (o botão Pago).
   pagamento?: Pagamento | null
   motivo?: string | null
@@ -77,15 +95,66 @@ export function vistoDa(c: Conta) {
   return { valor: c.valor, agente_id: c.agente_id, pagamento: c.pagamento ?? null }
 }
 
-// Em aberto | Pagas | Todas (só na Pagar).
-export type Situacao = 'abertas' | 'pagas' | 'todas'
+// M-1102 (2): a Situação da conta, como o servidor manda (pelo dia de Brasília), em texto, sem cor nem símbolo.
+export type Situacao = 'em_aberto' | 'vencendo_hoje' | 'vencida' | 'paga'
 export const SITUACOES: ReadonlyArray<{ valor: Situacao; rotulo: string }> = [
-  { valor: 'abertas', rotulo: 'Em aberto' },
-  { valor: 'pagas', rotulo: 'Pagas' },
-  { valor: 'todas', rotulo: 'Todas' },
+  { valor: 'em_aberto', rotulo: 'Em aberto' },
+  { valor: 'vencendo_hoje', rotulo: 'Vencendo hoje' },
+  { valor: 'vencida', rotulo: 'Vencida' },
+  { valor: 'paga', rotulo: 'Paga' },
 ]
-export function passaSituacao(c: Pick<Conta, 'pago_em'>, s: Situacao): boolean {
-  return s === 'todas' || (s === 'pagas') === !!c.pago_em
+export function rotuloDaSituacao(s: string | null | undefined): string {
+  return SITUACOES.find((x) => x.valor === s)?.rotulo ?? ''
+}
+
+// Em aberto | Pagas | Todas na barra (era o "Situacao" antes da M-1102). M-1102 (4): nas duas abas; a Receber diz
+// "Recebidas" (vazio até a baixa da Receber, passo 4).
+export type Estado = 'abertas' | 'pagas' | 'todas'
+export function estadosDa(tipo: TipoConta): ReadonlyArray<{ valor: Estado; rotulo: string }> {
+  return [
+    { valor: 'abertas', rotulo: 'Em aberto' },
+    { valor: 'pagas', rotulo: tipo === 'pagar' ? 'Pagas' : 'Recebidas' },
+    { valor: 'todas', rotulo: 'Todas' },
+  ]
+}
+export function passaEstado(c: Pick<Conta, 'pago_em'>, e: Estado): boolean {
+  return e === 'todas' || (e === 'pagas') === !!c.pago_em
+}
+
+// M-1102 (3): de onde a conta veio → a tela, num lugar só. Compras e DUIMP abrem a aba Lote da Compras; a conta de
+// lote de antes da M-1101 ('importacao_lote:<id>') é Compras. Nenhuma destas telas abre hoje um item pelo endereço
+// (o reembolso, o lote, o mês…): quando alguma passar a abrir, o origem_id entra aqui (o servidor já manda).
+// Sem origem (a conta à mão), fatura e conta_a_receber: sem link.
+const ORIGEM_LOTE_ANTIGA = 'importacao_lote:'
+export const TELA_DA_ORIGEM: Readonly<Record<string, string>> = {
+  reembolso: '/erp-pedidos?subaba=reembolsos', // Pedidos › Reembolsos
+  manutencao: '/erp-pedidos', // Pedidos › Manutenção (a subaba não abre pelo endereço)
+  devolucao: '/erp-pedidos', // Pedidos › Devolução (idem)
+  conferencia: '/erp-produtos', // Estoque › Conferência
+  comissao: '/pricing/comissao', // Faturamento › Comissão
+  compras: '/importacao?cat=lote', // Compras › Lote
+  duimp: '/importacao?cat=lote',
+}
+export function linkDaOrigem(c: Pick<Conta, 'origem'> & { origem_rotulo?: string | null }): string | null {
+  if (!c.origem_rotulo || !c.origem) return null
+  const origem = c.origem.startsWith(ORIGEM_LOTE_ANTIGA) ? 'compras' : c.origem
+  return TELA_DA_ORIGEM[origem] ?? null
+}
+
+// "2026-12-01" → "dez/2026" (o Mês de referência); vazio → "".
+const MESES = ['jan', 'fev', 'mar', 'abr', 'mai', 'jun', 'jul', 'ago', 'set', 'out', 'nov', 'dez']
+export function mesBr(iso: string | null | undefined): string {
+  const m = String(iso ?? '').match(/^(\d{4})-(\d{2})/)
+  return m ? `${MESES[Number(m[2]) - 1] ?? m[2]}/${m[1]}` : ''
+}
+
+// O dia de hoje em Brasília ("2026-12-18"), como o servidor: a Emissão do Incluir nasce com ele.
+export function hojeBrasilia(agora: Date = new Date()): string {
+  const p = Object.fromEntries(
+    new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Sao_Paulo', year: 'numeric', month: '2-digit', day: '2-digit' })
+      .formatToParts(agora).map((x) => [x.type, x.value]),
+  )
+  return `${p.year}-${p.month}-${p.day}`
 }
 
 // "PIX · CPF 12345678909" só diz o tipo quando a chave É o documento do cadastro: 11 números também
@@ -113,10 +182,11 @@ export const ABAS: Record<TipoConta, {
   // Pago, Excluir). Mesmos nomes em apps/api/app/schemas/permissions.py.
   chave: 'financeiro_pagar' | 'financeiro_receber'
   // M-1103 (Financeiro passo 3, 18/12/2026): a coluna, o filtro e o campo dizem "Parceiro" nas duas abas
-  // (Fornecedor e Cliente viraram o Parceiro); o `papel` segue só para a rota da lista (a M-1102 troca).
+  // (Fornecedor e Cliente viraram o Parceiro). M-1102: a lista do campo vem da /opcoes (o `papel` saiu).
   agente: string // a coluna e o campo
-  papel: 'fornecedor' | 'cliente'
   incluir: string
+  // M-1102: as categorias que a aba aceita (o servidor confere de novo: services/financeiro_contas.TIPOS_DA_CATEGORIA).
+  tiposCategoria: ReadonlyArray<string>
   editar: string
   cadastro: string // onde se cadastra o Parceiro
 }> = {
@@ -124,8 +194,8 @@ export const ABAS: Record<TipoConta, {
     aba: 'Pagar',
     chave: 'financeiro_pagar',
     agente: 'Parceiro',
-    papel: 'fornecedor',
     incluir: 'Incluir conta a pagar',
+    tiposCategoria: ['despesa', 'fora_resultado'],
     editar: 'Editar conta a pagar',
     cadastro: '/cadastros/financeiro-parceiro',
   },
@@ -133,28 +203,40 @@ export const ABAS: Record<TipoConta, {
     aba: 'Receber',
     chave: 'financeiro_receber',
     agente: 'Parceiro',
-    papel: 'cliente',
     incluir: 'Incluir conta a receber',
+    tiposCategoria: ['receita', 'fora_resultado'],
     editar: 'Editar conta a receber',
     cadastro: '/cadastros/financeiro-parceiro',
   },
 }
 
-export type ChaveColuna = 'centro' | 'agente' | 'pagamento' | 'observacao' | 'emissao' | 'vencimento' | 'valor' | 'parcela' | 'pago'
+export type ChaveColuna =
+  | 'empresa' | 'categoria' | 'centro' | 'agente' | 'pagamento' | 'observacao' | 'documento' | 'emissao' | 'competencia'
+  | 'vencimento' | 'valor' | 'parcela' | 'situacao' | 'origem' | 'pago'
 export type Coluna = { chave: ChaveColuna; rotulo: string; esquerda?: boolean }
 
 // As colunas, na ordem do pedido (a caixinha vem antes, fora do Layout). Status (dias) saiu de vez.
+// M-1102 (1): Empresa | Categoria | Centro de custo | Parceiro | PIX / conta | Histórico | Nº do documento | Emissão |
+// Mês de referência | Vencimento | Valor | Parcela | Situação | Origem | Pago. A Receber sem Pago e sem PIX / conta (o
+// servidor só manda como pagar na Pagar). Histórico = a Observação (a chave 'observacao' fica: o Layout guardado);
+// a ordem guardada põe as novas no lugar da fábrica (lib/ordemColunas.ts).
 export function colunasDa(tipo: TipoConta): Coluna[] {
   const pagar = tipo === 'pagar'
   return [
+    { chave: 'empresa', rotulo: 'Empresa', esquerda: true },
+    { chave: 'categoria', rotulo: 'Categoria', esquerda: true },
     { chave: 'centro', rotulo: 'Centro de custo' },
     { chave: 'agente', rotulo: ABAS[tipo].agente, esquerda: true },
     ...(pagar ? [{ chave: 'pagamento', rotulo: 'PIX / conta', esquerda: true } as Coluna] : []),
-    { chave: 'observacao', rotulo: 'Observação', esquerda: true },
+    { chave: 'observacao', rotulo: 'Histórico', esquerda: true },
+    { chave: 'documento', rotulo: 'Nº do documento' },
     { chave: 'emissao', rotulo: 'Emissão' },
+    { chave: 'competencia', rotulo: 'Mês de referência' },
     { chave: 'vencimento', rotulo: 'Vencimento' },
     { chave: 'valor', rotulo: 'Valor' },
     { chave: 'parcela', rotulo: 'Parcela' },
+    { chave: 'situacao', rotulo: 'Situação' },
+    { chave: 'origem', rotulo: 'Origem', esquerda: true },
     ...(pagar ? [{ chave: 'pago', rotulo: 'Pago' } as Coluna] : []),
   ]
 }
@@ -176,6 +258,12 @@ export function valorBr(v: string | number | null | undefined): string {
 // O texto da célula (vazio = ""; a tela mostra "—"). A Parcela "—" da Só conta também é vazia.
 export function textoDaColuna(c: Conta, chave: ChaveColuna): string {
   switch (chave) {
+    case 'empresa': return chaveNome(c.empresa)
+    case 'categoria': return chaveNome(c.categoria)
+    case 'documento': return chaveNome(c.numero_documento)
+    case 'competencia': return mesBr(c.competencia)
+    case 'situacao': return rotuloDaSituacao(c.situacao)
+    case 'origem': return chaveNome(c.origem_rotulo)
     case 'centro': return chaveNome(c.centro_custo)
     case 'agente': return chaveNome(c.agente)
     case 'pagamento': return textoDoPagamento(c.pagamento)
@@ -221,13 +309,21 @@ export function opcoesDaColuna(contas: ReadonlyArray<Conta>, chave: ChaveColuna)
       .map(([t]) => ({ valor: t, rotulo: t }))
     return [...tipos, ...textos]
   }
-  if (chave === 'emissao' || chave === 'vencimento' || chave === 'valor' || chave === 'pago') {
+  // M-1102: a Situação na ordem dela (Em aberto, Vencendo hoje, Vencida, Paga), só as que aparecem.
+  if (chave === 'situacao') {
+    const tem = new Set(contas.map((c) => c.situacao))
+    const lista = SITUACOES.filter((s) => tem.has(s.valor)).map((s) => ({ valor: s.rotulo, rotulo: s.rotulo }))
+    return contas.some((c) => !rotuloDaSituacao(c.situacao)) ? [...lista, { valor: EM_BRANCO, rotulo: ROTULO_EM_BRANCO }] : lista
+  }
+  if (chave === 'emissao' || chave === 'competencia' || chave === 'vencimento' || chave === 'valor' || chave === 'pago') {
     const porChave = new Map<string, number>()
     let branco = false
+    const dataDe = (c: Conta) => (chave === 'emissao' ? c.emissao : chave === 'competencia' ? c.competencia : chave === 'pago' ? c.pago_em : c.vencimento)
     for (const c of contas) {
       const texto = textoDaColuna(c, chave)
       if (!texto) { branco = true; continue }
-      const ordem = chave === 'valor' ? Number(c.valor) : Date.parse(String(chave === 'emissao' ? c.emissao : chave === 'pago' ? c.pago_em : c.vencimento))
+      // O Mês de referência em ordem de data ("dez/2026" antes de "jan/2027"), não A–Z.
+      const ordem = chave === 'valor' ? Number(c.valor) : Date.parse(String(dataDe(c)))
       porChave.set(texto, ordem)
     }
     const lista = [...porChave].sort((a, b) => a[1] - b[1]).map(([t]) => ({ valor: t, rotulo: t }))
@@ -250,14 +346,18 @@ export function passaFiltro(c: Conta, chave: ChaveColuna, desmarcados: ReadonlyA
 export function passaBuscaConta(c: Conta, busca: string): boolean {
   return passaBusca(
     [c.centro_custo, c.agente, c.observacao, dataBr(c.emissao), dataBr(c.vencimento), valorBr(c.valor), c.parcela,
-      c.motivo ?? null, textoDoPagamento(c.pagamento), dataBr(c.pago_em)],
+      c.motivo ?? null, textoDoPagamento(c.pagamento), dataBr(c.pago_em),
+      // M-1102: as colunas novas.
+      c.empresa ?? null, c.categoria ?? null, c.numero_documento ?? null, mesBr(c.competencia), rotuloDaSituacao(c.situacao),
+      c.origem_rotulo ?? null],
     busca,
   )
 }
 
 // ── Excel ─────────────────────────────────────────────────────────────────────────────────────
 // As linhas e as colunas como estão na tela (filtro, busca, Layout e ordem). Datas como data e
-// Valor como número (soma no Excel); vazio = célula vazia.
+// Valor como número (soma no Excel); vazio = célula vazia. M-1102 (7): as colunas novas como na tela (o Mês de
+// referência "dez/2026"; a Origem só o texto, sem o link).
 export function linhasExcel(contas: ReadonlyArray<Conta>, colunas: ReadonlyArray<Coluna>): CelulaPlanilha[][] {
   const cab: CelulaPlanilha[] = colunas.map((c) => c.rotulo)
   const out: CelulaPlanilha[][] = [cab]
@@ -291,10 +391,15 @@ export const PARCELAS_MAX = 120
 export type Repeticao = 'nenhuma' | 'frequencia' | 'parcelamento'
 
 export type Formulario = {
+  company_id: string
+  categoria_id: string
   centro_custo_id: string
   agente_id: string
+  numero_documento: string
   emissao: string
+  competencia: string // "2026-12" (o campo de mês); vai como "2026-12-01"
   vencimento: string
+  banco_id: string
   observacao: string
   valor: string
   repeticao: Repeticao
@@ -305,10 +410,15 @@ export type Formulario = {
 
 export function formularioVazio(): Formulario {
   return {
+    company_id: '',
+    categoria_id: '',
     centro_custo_id: '',
     agente_id: '',
+    numero_documento: '',
     emissao: '',
+    competencia: '',
     vencimento: '',
+    banco_id: '',
     observacao: '',
     valor: '',
     repeticao: 'nenhuma',
@@ -321,13 +431,38 @@ export function formularioVazio(): Formulario {
 export function formularioDe(c: Conta): Formulario {
   return {
     ...formularioVazio(),
+    company_id: c.company_id ?? '',
+    categoria_id: c.categoria_id ?? '',
     centro_custo_id: c.centro_custo_id ?? '',
     agente_id: c.agente_id ?? '',
+    numero_documento: c.numero_documento ?? '',
     emissao: c.emissao ?? '',
+    competencia: mesDoCampo(c.competencia),
     vencimento: c.vencimento,
+    banco_id: c.banco_id ?? '',
     observacao: c.observacao ?? '',
     valor: c.valor == null || c.valor === '' ? '' : valorBr(c.valor),
   }
+}
+
+// M-1102 (5): o Mês de referência segue a Emissão (sem ela, o Vencimento) até a pessoa mudar à mão. "2026-12-18" →
+// "2026-12" (o valor do campo de mês); vazio → "".
+export function mesDoCampo(iso: string | null | undefined): string {
+  const m = String(iso ?? '').match(/^(\d{4})-(\d{2})/)
+  return m ? `${m[1]}-${m[2]}` : ''
+}
+export function competenciaPadrao(f: Pick<Formulario, 'emissao' | 'vencimento'>): string {
+  return mesDoCampo(f.emissao || f.vencimento)
+}
+// O Mês de referência digitado: "2026-12" (o campo de mês) ou "12/2026" (o navegador que mostra o campo de mês como
+// texto, como o Safari do Mac) → "2026-12"; outro texto → null.
+export const MSG_MES_INVALIDO = 'Mês de referência inválido: use mm/aaaa.'
+export function lerMes(texto: string | null | undefined): string | null {
+  const t = String(texto ?? '').trim()
+  const iso = t.match(/^(\d{4})-(\d{1,2})$/)
+  const br = t.match(/^(\d{1,2})\/(\d{4})$/)
+  const [ano, mes] = iso ? [iso[1]!, Number(iso[2])] : br ? [br[2]!, Number(br[1])] : ['', 0]
+  return mes >= 1 && mes <= 12 ? `${ano}-${String(mes).padStart(2, '0')}` : null
 }
 
 // O valor digitado ("1.500,00", "1500,5", "-14,10") → "1500.00"; vazio → null. A Pagar aceita
@@ -344,26 +479,47 @@ export function valorDigitado(texto: string, tipo: TipoConta): { valor: string |
 }
 
 export type CorpoConta = {
+  company_id: string | null
+  categoria_id: string | null
   centro_custo_id: string | null
   agente_id: string
+  numero_documento: string | null
   emissao: string | null
+  competencia: string | null // "2026-12-01"; vazio = o servidor calcula (Emissão, senão Vencimento)
   vencimento: string
+  banco_id: string | null
   observacao: string | null
   valor: string | null
   repeticao?: { frequencia: Frequencia } | { parcelamento: { parcelas: number; intervalo: 'mensal'; valor_e: 'total' | 'parcela' } }
 }
 
-// O formulário → o corpo do POST (Incluir) ou a recusa, com a frase para a pessoa.
-export function corpoDo(f: Formulario, tipo: TipoConta): { corpo: CorpoConta } | { erro: string } {
+export const NUMERO_DOCUMENTO_MAX = 60 // o do servidor (financeiro_contas.numero_documento)
+export const MSG_EMPRESA = 'Escolha a empresa.'
+export const MSG_CATEGORIA = 'Escolha a categoria.'
+
+// O formulário → o corpo do POST (Incluir) / da prévia ou a recusa, com a frase para a pessoa. M-1102 (5): Empresa e
+// Categoria só são obrigatórias no Incluir (`incluir`); no Editar, a conta antiga sem elas salva sem elas. A ordem
+// das recusas é a dos campos da janela.
+export function corpoDo(f: Formulario, tipo: TipoConta, { incluir = true }: { incluir?: boolean } = {}): { corpo: CorpoConta } | { erro: string } {
+  if (incluir && !f.company_id) return { erro: MSG_EMPRESA }
   if (!f.agente_id) return { erro: `Escolha o ${ABAS[tipo].agente.toLowerCase()}.` }
+  if (incluir && !f.categoria_id) return { erro: MSG_CATEGORIA }
   if (!f.vencimento) return { erro: f.repeticao === 'nenhuma' ? 'Digite o vencimento.' : 'Digite o 1º vencimento.' }
   const v = valorDigitado(f.valor, tipo)
   if ('erro' in v) return v
+  if (f.numero_documento.trim().length > NUMERO_DOCUMENTO_MAX) return { erro: `O Nº do documento vai até ${NUMERO_DOCUMENTO_MAX} letras.` }
+  const mes = f.competencia.trim() ? lerMes(f.competencia) : ''
+  if (mes === null) return { erro: MSG_MES_INVALIDO }
   const corpo: CorpoConta = {
+    company_id: f.company_id || null,
+    categoria_id: f.categoria_id || null,
     centro_custo_id: f.centro_custo_id || null,
     agente_id: f.agente_id,
+    numero_documento: f.numero_documento.trim() || null,
     emissao: f.emissao || null,
+    competencia: mes ? `${mes}-01` : null,
     vencimento: f.vencimento,
+    banco_id: f.banco_id || null,
     observacao: f.observacao.trim() || null,
     valor: v.valor,
   }
@@ -381,6 +537,11 @@ export function corpoDo(f: Formulario, tipo: TipoConta): { corpo: CorpoConta } |
 // Editar: só o que mudou (a posição na parcela/frequência não muda).
 export function mudancasDa(antes: Formulario, depois: Formulario, corpo: CorpoConta): Partial<CorpoConta> {
   const out: Partial<CorpoConta> = {}
+  if (antes.company_id !== depois.company_id) out.company_id = corpo.company_id
+  if (antes.categoria_id !== depois.categoria_id) out.categoria_id = corpo.categoria_id
+  if (antes.numero_documento.trim() !== depois.numero_documento.trim()) out.numero_documento = corpo.numero_documento
+  if (antes.competencia !== depois.competencia) out.competencia = corpo.competencia
+  if (antes.banco_id !== depois.banco_id) out.banco_id = corpo.banco_id
   if (antes.centro_custo_id !== depois.centro_custo_id) out.centro_custo_id = corpo.centro_custo_id
   if (antes.agente_id !== depois.agente_id) out.agente_id = corpo.agente_id
   if (antes.emissao !== depois.emissao) out.emissao = corpo.emissao

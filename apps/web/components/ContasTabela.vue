@@ -26,7 +26,21 @@
 // - M-1103 (Financeiro passo 3, 18/12/2026): a coluna, o filtro e o campo dizem "Parceiro" nas duas abas e o
 //   link do "Nenhum parceiro cadastrado" leva a Cadastros › Financeiro › Parceiro (lib/financeiroContas.ts,
 //   ABAS). A lista do campo não muda aqui (a M-1102 a troca pela /opcoes).
-import { computed, onMounted, reactive, ref, watch } from 'vue'
+// - M-1102 (Financeiro passo 3, 18/12/2026, prévias 189/190): a conta completa.
+//   - Colunas: Empresa | Categoria | Centro de custo | Parceiro | PIX / conta | Histórico (a Observação) | Nº do
+//     documento | Emissão | Mês de referência | Vencimento | Valor | Parcela | Situação | Origem | Pago (a Receber
+//     sem PIX / conta e sem Pago). A Origem leva à tela de onde a conta veio (lib/financeiroContas.ts,
+//     TELA_DA_ORIGEM); o clique no link não abre o Editar, no celular também.
+//   - Barra: Em aberto | Pagas (Receber: Recebidas) | Todas nas duas abas (as duas abrem em Em aberto) | Buscar |
+//     Centro de custo | Empresa | Categoria | Situação (as mesmas caixas do Filtrar da coluna) | o resto igual.
+//   - Janela em 2 colunas: Empresa* | Parceiro* (+); Categoria* | Centro de custo; Valor | Nº do documento; Emissão
+//     (hoje, Brasília) | Mês de referência (segue a Emissão, sem ela o Vencimento, até ser mudado à mão);
+//     Vencimento* | Conta financeira prevista (só as da Empresa); Histórico; Repetição. As listas vêm da
+//     GET /api/financeiro/contas/opcoes (só ativos; a Categoria só as da aba). O Parceiro escolhido traz a Categoria
+//     sugerida do Parceiro modelo, sem apagar a escolhida à mão. O (+) do Parceiro (só administrador) inclui pelo
+//     nome e volta com ele escolhido. Empresa e Categoria obrigatórias só no Incluir; no Editar, o que a conta já
+//     tem continua no campo mesmo inativo, e o PATCH leva só o que mudou.
+import { computed, nextTick, onMounted, reactive, ref, watch } from 'vue'
 import { AlertCircle, ChevronDown, Download, Loader2, Plus, RefreshCw, Search, X } from 'lucide-vue-next'
 import { PopoverContent, PopoverPortal, PopoverRoot, PopoverTrigger } from 'reka-ui'
 import { useOrdemColunas } from '~/composables/useOrdemColunas'
@@ -36,24 +50,28 @@ import { gerarXlsx, TIPO_XLSX } from '~/lib/planilhaXlsx'
 import {
   ABAS,
   FREQUENCIAS,
+  NUMERO_DOCUMENTO_MAX,
   PARCELAS_MAX,
-  SITUACOES,
   avisoLibera,
   avisoPagas,
   celula,
   colunasDa,
+  competenciaPadrao,
   corpoDo,
   dataBr,
+  estadosDa,
   formularioDe,
   formularioVazio,
+  hojeBrasilia,
+  linkDaOrigem,
   linhasExcel,
   msgErro,
   mudancasDa,
   nomeArquivoExcel,
   opcoesDaColuna,
   passaBuscaConta,
+  passaEstado,
   passaFiltro,
-  passaSituacao,
   rotuloDoPagamento,
   textoDoPagamento,
   totalDa,
@@ -61,9 +79,9 @@ import {
   vistoDa,
   type ChaveColuna,
   type Conta,
+  type Estado,
   type Formulario,
   type PreviaItem,
-  type Situacao,
   type TipoConta,
 } from '~/lib/financeiroContas'
 
@@ -118,14 +136,16 @@ onMounted(() => {
 })
 const colunasVisiveis = computed(() => colunasOrdenadas.value.filter((c) => !colunasOcultas.value.includes(c.chave)))
 
-// Em aberto | Pagas | Todas (só na Pagar; a Receber não tem baixa).
+// Em aberto | Pagas | Todas. M-1102 (4): nas duas abas, as duas abrem em Em aberto; a Receber diz "Recebidas" (vazio
+// até a baixa da Receber, passo 4). Só a Pagar tem o Pago.
 const temPago = tipo === 'pagar'
-const situacao = ref<Situacao>(temPago ? 'abertas' : 'todas')
-const daSituacao = computed(() => contas.value.filter((c) => passaSituacao(c, situacao.value)))
-const quantas = (s: Situacao) => contas.value.filter((c) => passaSituacao(c, s)).length
+const ESTADOS = estadosDa(tipo)
+const estado = ref<Estado>('abertas')
+const doEstado = computed(() => contas.value.filter((c) => passaEstado(c, estado.value)))
+const quantas = (e: Estado) => contas.value.filter((c) => passaEstado(c, e)).length
 
 // O Filtrar guarda as caixas DESMARCADAS de cada coluna (tudo marcado = sem filtro). As caixas são as de todas as
-// contas, não só as da situação: o mesmo filtro vale em Em aberto, Pagas e Todas.
+// contas, não só as do estado: o mesmo filtro vale em Em aberto, Pagas e Todas.
 const filtros = reactive<Record<string, string[]>>({})
 const opcoes = computed(() => Object.fromEntries(
   COLUNAS.map((c) => [c.chave, opcoesDaColuna(contas.value, c.chave)]),
@@ -134,21 +154,33 @@ function filtrar(coluna: string, desmarcados: string[]) {
   filtros[coluna] = desmarcados
 }
 const busca = ref('')
-const visiveis = computed(() => daSituacao.value.filter((c) =>
+const visiveis = computed(() => doEstado.value.filter((c) =>
   passaBuscaConta(c, busca.value) && COLUNAS.every((col) => passaFiltro(c, col.chave, filtros[col.chave]))))
-const filtroCentro = computed(() => caixasLigado(filtros.centro, opcoes.value.centro))
 const algumFiltro = computed(() => !!busca.value.trim() || COLUNAS.some((c) => caixasLigado(filtros[c.chave], opcoes.value[c.chave])))
 
 const vazio = computed(() => {
   if (algumFiltro.value) return 'Nenhuma conta com este filtro.'
-  if (!temPago || !contas.value.length) return 'Nenhuma conta.'
-  return situacao.value === 'abertas' ? 'Nenhuma conta em aberto.' : 'Nenhuma conta paga.'
+  if (!contas.value.length || estado.value === 'todas') return 'Nenhuma conta.'
+  if (estado.value === 'abertas') return 'Nenhuma conta em aberto.'
+  return temPago ? 'Nenhuma conta paga.' : 'Nenhuma conta recebida.'
 })
 
-// O "Centro de custo ▾" da barra: as mesmas caixas do Filtrar da coluna.
+// O "Centro de custo ▾" da barra e (M-1102) "Empresa ▾", "Categoria ▾" e "Situação ▾": as mesmas caixas do Filtrar
+// da coluna, na ordem do pedido.
+const FILTROS_DA_BARRA: ReadonlyArray<{ chave: ChaveColuna; rotulo: string }> = [
+  { chave: 'centro', rotulo: 'Centro de custo' },
+  { chave: 'empresa', rotulo: 'Empresa' },
+  { chave: 'categoria', rotulo: 'Categoria' },
+  { chave: 'situacao', rotulo: 'Situação' },
+]
+const filtroLigado = (chave: ChaveColuna) => caixasLigado(filtros[chave], opcoes.value[chave])
+const filtroCentro = computed(() => filtroLigado('centro'))
+function marcarNaBarra(chave: ChaveColuna, valor: string, sim: boolean) {
+  const resto = (filtros[chave] ?? []).filter((v) => v !== valor)
+  filtros[chave] = sim ? resto : [...resto, valor]
+}
 function marcarCentro(valor: string, sim: boolean) {
-  const resto = (filtros.centro ?? []).filter((v) => v !== valor)
-  filtros.centro = sim ? resto : [...resto, valor]
+  marcarNaBarra('centro', valor, sim)
 }
 
 // ── Selecionar e excluir vários (a peça da M-550) ─────────────────────────────────────────────
@@ -166,7 +198,7 @@ const selecao = useSelecaoLote<Conta>({
   singular: 'conta',
   plural: 'contas',
   genero: 'a', // "24 contas · 0 selecionadas"
-  limparAo: [() => busca.value, () => JSON.stringify(filtros), () => situacao.value],
+  limparAo: [() => busca.value, () => JSON.stringify(filtros), () => estado.value],
   excluir: {
     pode: podeExcluir,
     dica: SEM_PERMISSAO,
@@ -253,18 +285,33 @@ function abrirLinha(c: Conta) {
 
 // ── Incluir / editar ──────────────────────────────────────────────────────────────────────────
 type Opcao = { id: string; nome: string }
+type OpcaoCategoria = Opcao & { tipo: string; grupo_id: string | null }
+type OpcaoContaFinanceira = Opcao & { company_id: string | null; empresa: string | null }
+type OpcaoParceiro = Opcao & { modelo_categoria_id: string | null }
+type Opcoes = { empresas?: Opcao[]; categorias?: OpcaoCategoria[]; contas_financeiras?: OpcaoContaFinanceira[]; parceiros?: OpcaoParceiro[] }
 const centros = ref<Opcao[]>([])
-const agentes = ref<Opcao[]>([])
+const empresas = ref<Opcao[]>([])
+const categorias = ref<OpcaoCategoria[]>([])
+const contasFinanceiras = ref<OpcaoContaFinanceira[]>([])
+const agentes = ref<OpcaoParceiro[]>([])
 const erroCadastros = ref<string | null>(null)
+// M-1102 (8): Empresa, Categoria, Conta financeira e Parceiro pela /opcoes (só os ativos, A–Z, sem PIX); a Categoria,
+// só as do tipo da aba. O Centro de custo, pela lista dele (como antes).
 async function carregarCadastros() {
   erroCadastros.value = null
-  const [c, a] = await Promise.allSettled([
+  const [c, o] = await Promise.allSettled([
     api<Opcao[]>('/api/centros-custo'),
-    api<Opcao[]>(`/api/financeiro/agentes/${aba.papel}`),
+    api<Opcoes>('/api/financeiro/contas/opcoes'),
   ])
-  if (c.status === 'fulfilled') centros.value = c.value.map((x) => ({ id: x.id, nome: x.nome }))
-  if (a.status === 'fulfilled') agentes.value = a.value.map((x) => ({ id: x.id, nome: x.nome }))
-  if (c.status === 'rejected' || a.status === 'rejected') erroCadastros.value = 'Não deu para ler os cadastros. Feche e abra de novo.'
+  if (c.status === 'fulfilled') centros.value = (c.value ?? []).map((x) => ({ id: x.id, nome: x.nome }))
+  if (o.status === 'fulfilled') {
+    const v: Opcoes = o.value ?? {}
+    empresas.value = v.empresas ?? []
+    categorias.value = (v.categorias ?? []).filter((x) => aba.tiposCategoria.includes(x.tipo))
+    contasFinanceiras.value = v.contas_financeiras ?? []
+    agentes.value = v.parceiros ?? []
+  }
+  if (c.status === 'rejected' || o.status === 'rejected') erroCadastros.value = 'Não deu para ler os cadastros. Feche e abra de novo.'
 }
 
 const janela = ref(false)
@@ -274,18 +321,126 @@ let antes: Formulario = formularioVazio()
 const erroJanela = ref<string | null>(null)
 const salvando = ref(false)
 
+// M-1102 (5): o Mês de referência segue a Emissão (sem ela, o Vencimento) até ser mudado à mão; a Categoria recebe a
+// sugerida do Parceiro modelo do parceiro escolhido, sem apagar a escolhida à mão.
+let competenciaAMao = false
+let categoriaAMao = false
+let agenteVisto = ''
 function abrir(c: Conta | null) {
   if (!podeEditar.value) return
   editando.value = c
-  Object.assign(form, c ? formularioDe(c) : formularioVazio())
+  const f = c ? formularioDe(c) : { ...formularioVazio(), emissao: hojeBrasilia() }
+  // A conta antiga (sem Mês de referência) mostra o que o servidor calcularia; só vai no PATCH se mudar.
+  if (!f.competencia) f.competencia = competenciaPadrao(f)
+  Object.assign(form, f)
   antes = { ...form }
+  competenciaAMao = !!c && form.competencia !== competenciaPadrao(form)
+  categoriaAMao = !!form.categoria_id
+  agenteVisto = form.agente_id
   erroJanela.value = null
   esquecerPrevia()
   janela.value = true
   void carregarCadastros()
 }
+watch(
+  () => [form.emissao, form.vencimento],
+  () => {
+    if (janela.value && !competenciaAMao) form.competencia = competenciaPadrao(form)
+  },
+)
+function mudarCompetencia(valor: string) {
+  competenciaAMao = !!valor
+  form.competencia = valor || competenciaPadrao(form)
+}
+watch(
+  () => form.agente_id,
+  (id) => {
+    if (!janela.value || id === agenteVisto) return
+    agenteVisto = id
+    if (categoriaAMao) return
+    const sugerida = agentes.value.find((a) => a.id === id)?.modelo_categoria_id ?? ''
+    form.categoria_id = categorias.value.some((x) => x.id === sugerida) ? sugerida : ''
+  },
+)
+function mudarCategoria(id: string) {
+  form.categoria_id = id
+  categoriaAMao = !!id
+}
+// A Conta financeira prevista é da Empresa da conta: trocou a Empresa, a de outra sai.
+watch(
+  () => form.company_id,
+  () => {
+    if (form.banco_id && !contasDaEmpresa.value.some((b) => b.id === form.banco_id)) form.banco_id = ''
+  },
+)
+
+// No Editar, o que a conta já tem e não veio na lista (inativo ou de antes) continua no campo, com o nome dela.
+function comAtual<T extends Opcao>(lista: T[], id: string | null | undefined, nome: string | null | undefined, extra: Omit<T, 'id' | 'nome'>): T[] {
+  if (!id || lista.some((x) => x.id === id)) return lista
+  return [...lista, { ...extra, id, nome: nome || '—' } as T]
+}
+const empresasDaJanela = computed(() => comAtual(empresas.value, editando.value?.company_id, editando.value?.empresa, {}))
+const agentesDaJanela = computed(() => comAtual(agentes.value, editando.value?.agente_id, editando.value?.agente, { modelo_categoria_id: null }))
+const categoriasDaJanela = computed(() => comAtual(categorias.value, editando.value?.categoria_id, editando.value?.categoria, { tipo: '', grupo_id: null }))
+const contasDaEmpresa = computed(() => {
+  const e = editando.value
+  const lista = contasFinanceiras.value.filter((b) => !!form.company_id && b.company_id === form.company_id)
+  return e?.company_id === form.company_id
+    ? comAtual(lista, e?.banco_id, e?.conta_financeira, { company_id: e?.company_id ?? null, empresa: e?.empresa ?? null })
+    : lista
+})
+
+// ── (+) do Parceiro: só o administrador; só o nome, em minúsculas (como o "+ Incluir parceiro" da Cotação). O
+// parceiro novo entra na lista e já fica escolhido; o resto se completa em Cadastros › Financeiro › Parceiro.
+const janelaParceiro = ref(false)
+const nomeParceiro = ref('')
+const erroParceiro = ref<string | null>(null)
+const incluindoParceiro = ref(false)
+const campoNomeParceiro = ref<HTMLInputElement | null>(null)
+async function abrirIncluirParceiro() {
+  if (!isAdmin.value || incluindoParceiro.value) return
+  nomeParceiro.value = ''
+  erroParceiro.value = null
+  janelaParceiro.value = true
+  await nextTick()
+  campoNomeParceiro.value?.focus()
+}
+function fecharIncluirParceiro() {
+  if (!incluindoParceiro.value) janelaParceiro.value = false
+}
+function digitarNomeParceiro(ev: Event) {
+  const el = ev.target as HTMLInputElement
+  const ini = el.selectionStart
+  const fim = el.selectionEnd
+  nomeParceiro.value = el.value.toLowerCase()
+  el.value = nomeParceiro.value
+  if (ini != null && fim != null) el.setSelectionRange(ini, fim)
+}
+async function incluirParceiro() {
+  if (incluindoParceiro.value) return
+  const nome = nomeParceiro.value.trim()
+  if (!nome) {
+    erroParceiro.value = 'Digite o nome do parceiro.'
+    return
+  }
+  incluindoParceiro.value = true
+  erroParceiro.value = null
+  try {
+    const novo = await api<{ id: string; nome: string }>('/api/financeiro/parceiros', { method: 'POST', body: { nome } })
+    const ordem = new Intl.Collator('pt-BR', { sensitivity: 'base', numeric: true })
+    agentes.value = [...agentes.value.filter((a) => a.id !== novo.id), { id: novo.id, nome: novo.nome, modelo_categoria_id: null }]
+      .sort((a, b) => ordem.compare(a.nome, b.nome))
+    form.agente_id = novo.id
+    janelaParceiro.value = false
+  } catch (e) {
+    erroParceiro.value = msgErro(e)
+  } finally {
+    incluindoParceiro.value = false
+  }
+}
 function fechar() {
-  if (salvando.value) return
+  if (salvando.value || incluindoParceiro.value) return
+  janelaParceiro.value = false
   janela.value = false
   editando.value = null
   esquecerPrevia()
@@ -331,7 +486,7 @@ async function atualizarPrevia() {
   clearTimeout(relogio)
   const n = ++previaN
   const de = formAgora.value
-  const r = corpoDo(form, tipo)
+  const r = corpoDo(form, tipo, { incluir: true })
   if ('erro' in r) {
     previa.value = []
     previaAviso.value = r.erro
@@ -371,7 +526,8 @@ async function salvar() {
     erroJanela.value = previaFalhou.value ? previaAviso.value : null
     return
   }
-  const r = corpoDo(form, tipo)
+  // M-1102 (5): Empresa e Categoria obrigatórias só no Incluir.
+  const r = corpoDo(form, tipo, { incluir: !editando.value })
   if ('erro' in r) {
     erroJanela.value = r.erro
     return
@@ -399,17 +555,17 @@ async function salvar() {
 <template>
   <div class="space-y-3">
     <div class="flex flex-wrap items-center gap-2" data-barra-contas>
-      <div v-if="temPago" class="inline-flex overflow-hidden rounded border text-sm md:h-7" role="group" aria-label="Situação" data-situacao>
+      <div class="inline-flex overflow-hidden rounded border text-sm md:h-7" role="group" aria-label="Em aberto ou pagas" data-estado>
         <button
-          v-for="s in SITUACOES"
-          :key="s.valor"
+          v-for="e in ESTADOS"
+          :key="e.valor"
           type="button"
           class="border-l px-2 first:border-l-0"
-          :class="situacao === s.valor ? 'bg-primary font-medium text-primary-foreground' : 'bg-background hover:bg-muted/50'"
-          :aria-pressed="situacao === s.valor"
-          :data-situacao-opcao="s.valor"
-          @click="situacao = s.valor"
-        >{{ s.rotulo }}<span v-if="s.valor !== 'todas'" class="ml-1 tabular-nums opacity-80">{{ quantas(s.valor) }}</span></button>
+          :class="estado === e.valor ? 'bg-primary font-medium text-primary-foreground' : 'bg-background hover:bg-muted/50'"
+          :aria-pressed="estado === e.valor"
+          :data-estado-opcao="e.valor"
+          @click="estado = e.valor"
+        >{{ e.rotulo }}<span v-if="e.valor !== 'todas'" class="ml-1 tabular-nums opacity-80">{{ quantas(e.valor) }}</span></button>
       </div>
       <div class="relative flex-1 min-w-[200px] max-w-sm">
         <Search class="absolute left-2 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-muted-foreground" />
@@ -420,15 +576,16 @@ async function salvar() {
           data-campo="busca-contas"
         />
       </div>
-      <PopoverRoot>
+      <!-- Centro de custo ▾ e (M-1102) Empresa ▾, Categoria ▾ e Situação ▾: as caixas do Filtrar da coluna. -->
+      <PopoverRoot v-for="f in FILTROS_DA_BARRA" :key="f.chave">
         <PopoverTrigger as-child>
           <button
             type="button"
             class="btn btn-sm h-7 py-0"
-            :class="{ 'border-primary bg-primary font-medium text-primary-foreground hover:bg-primary hover:text-primary-foreground': filtroCentro }"
-            data-filtro-centro
+            :class="{ 'border-primary bg-primary font-medium text-primary-foreground hover:bg-primary hover:text-primary-foreground': filtroLigado(f.chave) }"
+            v-bind="{ [`data-filtro-${f.chave}`]: '' }"
           >
-            Centro de custo
+            {{ f.rotulo }}
             <ChevronDown class="h-3 w-3 ml-1" />
           </button>
         </PopoverTrigger>
@@ -438,29 +595,29 @@ async function salvar() {
             align="start"
             :side-offset="4"
             :collision-padding="8"
-            data-menu-centro
+            v-bind="{ [`data-menu-${f.chave}`]: '' }"
             class="z-[70] w-64 max-w-[calc(100vw-16px)] rounded-md border bg-background p-2 shadow-lg"
           >
             <div class="flex items-center gap-2 px-1 pb-1 text-xs">
-              <button type="button" class="text-primary hover:underline" @click="filtros.centro = []">Marcar todos</button>
+              <button type="button" class="text-primary hover:underline" @click="filtros[f.chave] = []">Marcar todos</button>
               <span class="text-muted-foreground">·</span>
-              <button type="button" class="text-primary hover:underline" @click="filtros.centro = opcoes.centro.map((o) => o.valor)">Limpar</button>
+              <button type="button" class="text-primary hover:underline" @click="filtros[f.chave] = opcoes[f.chave].map((o) => o.valor)">Limpar</button>
             </div>
             <div class="max-h-72 overflow-y-auto border-t pt-1">
               <label
-                v-for="o in opcoes.centro"
+                v-for="o in opcoes[f.chave]"
                 :key="o.valor"
                 class="flex cursor-pointer items-center gap-2 rounded px-1 py-1 text-sm hover:bg-muted/50"
               >
                 <input
                   type="checkbox"
                   class="size-4 accent-primary"
-                  :checked="!(filtros.centro ?? []).includes(o.valor)"
-                  @change="marcarCentro(o.valor, ($event.target as HTMLInputElement).checked)"
+                  :checked="!(filtros[f.chave] ?? []).includes(o.valor)"
+                  @change="marcarNaBarra(f.chave, o.valor, ($event.target as HTMLInputElement).checked)"
                 />
                 <span class="truncate">{{ o.rotulo }}</span>
               </label>
-              <p v-if="!opcoes.centro.length" class="px-1 py-1 text-xs text-muted-foreground">Nenhuma conta na lista.</p>
+              <p v-if="!opcoes[f.chave].length" class="px-1 py-1 text-xs text-muted-foreground">Nenhuma conta na lista.</p>
             </div>
           </PopoverContent>
         </PopoverPortal>
@@ -597,6 +754,10 @@ async function salvar() {
                 </span>
                 <CopiarTexto :texto="textoDoPagamento(c.pagamento)" :rotulo="c.pagamento.forma === 'pix' ? 'Copiar a chave PIX' : 'Copiar os dados da conta'" />
               </span>
+              <!-- M-1102 (3): a Origem leva à tela de onde a conta veio; o clique no link não abre o Editar. -->
+              <span v-else-if="coluna.chave === 'origem' && linkDaOrigem(c)" @click.stop>
+                <NuxtLink :to="linkDaOrigem(c) ?? ''" class="text-primary hover:underline" data-origem-link>{{ celula(c, 'origem') }}</NuxtLink>
+              </span>
               <template v-else-if="coluna.chave === 'pago'">
                 <span v-if="c.pago_em" :title="c.pago_por ? `Baixa de ${c.pago_por}` : undefined">{{ dataBr(c.pago_em) }}</span>
                 <button v-else type="button" class="btn btn-sm h-6 px-2 py-0 text-xs" :disabled="!podeEditar" :title="podeEditar ? 'Já paguei: dar baixa' : SEM_PERMISSAO" data-acao="pago" @click.stop="abrirPago(c)">Pago</button>
@@ -626,6 +787,9 @@ async function salvar() {
             <span v-else-if="coluna.chave === 'pagamento' && c.pagamento" class="inline-flex items-center gap-1 align-middle">
               <span class="[overflow-wrap:anywhere]">{{ rotuloDoPagamento(c.pagamento) }} {{ textoDoPagamento(c.pagamento) }}</span>
               <CopiarTexto :texto="textoDoPagamento(c.pagamento)" :rotulo="c.pagamento.forma === 'pix' ? 'Copiar a chave PIX' : 'Copiar os dados da conta'" />
+            </span>
+            <span v-else-if="coluna.chave === 'origem' && linkDaOrigem(c)" @click.stop>
+              <NuxtLink :to="linkDaOrigem(c) ?? ''" class="text-primary hover:underline" data-origem-link>{{ celula(c, 'origem') }}</NuxtLink>
             </span>
             <template v-else>
               <span class="whitespace-pre-line">{{ celula(c, coluna.chave) }}</span>
@@ -657,7 +821,7 @@ async function salvar() {
       data-janela="conta"
       @click.self="fechar"
     >
-      <form class="w-full max-w-lg max-h-[calc(100vh-32px)] overflow-y-auto rounded-lg border border-border bg-background p-4 shadow-xl space-y-3" @submit.prevent="salvar">
+      <form class="w-full max-w-xl max-h-[calc(100vh-32px)] overflow-y-auto rounded-lg border border-border bg-background p-4 shadow-xl space-y-3" @submit.prevent="salvar">
         <div class="flex items-center justify-between">
           <h3 class="font-semibold text-sm">{{ editando ? aba.editar : aba.incluir }}</h3>
           <button type="button" class="p-1 hover:bg-muted rounded" title="Fechar" @click="fechar"><X class="h-4 w-4" /></button>
@@ -667,7 +831,41 @@ async function salvar() {
         </div>
         <p v-if="erroCadastros" class="text-xs text-destructive">{{ erroCadastros }}</p>
 
-        <div class="grid grid-cols-2 gap-2">
+        <!-- M-1102 (5): 2 colunas — Empresa* | Parceiro* (+); Categoria* | Centro de custo; Valor | Nº do documento;
+             Emissão | Mês de referência; Vencimento* | Conta financeira prevista; depois Histórico e Repetição. -->
+        <div class="grid grid-cols-2 gap-2" data-campos-conta>
+          <label class="block text-xs text-muted-foreground">
+            Empresa{{ editando ? '' : ' *' }}
+            <select v-model="form.company_id" class="mt-1 w-full h-8 text-sm border rounded px-2 bg-background text-foreground" data-campo="company_id">
+              <option value="">—</option>
+              <option v-for="e in empresasDaJanela" :key="e.id" :value="e.id">{{ e.nome }}</option>
+            </select>
+          </label>
+          <div class="block text-xs text-muted-foreground">
+            <label for="conta-agente">{{ aba.agente }} *</label>
+            <div class="mt-1 flex gap-1">
+              <select id="conta-agente" v-model="form.agente_id" class="min-w-0 flex-1 h-8 text-sm border rounded px-2 bg-background text-foreground" data-campo="agente_id">
+                <option value="">—</option>
+                <option v-for="a in agentesDaJanela" :key="a.id" :value="a.id">{{ a.nome }}</option>
+              </select>
+              <button
+                v-if="isAdmin"
+                type="button"
+                class="btn btn-sm h-8 w-8 shrink-0 p-0"
+                title="Incluir parceiro"
+                aria-label="Incluir parceiro"
+                data-acao="incluir-parceiro"
+                @click="abrirIncluirParceiro"
+              ><Plus class="size-4" /></button>
+            </div>
+          </div>
+          <label class="block text-xs text-muted-foreground">
+            Categoria{{ editando ? '' : ' *' }}
+            <select :value="form.categoria_id" class="mt-1 w-full h-8 text-sm border rounded px-2 bg-background text-foreground" data-campo="categoria_id" @change="mudarCategoria(($event.target as HTMLSelectElement).value)">
+              <option value="">—</option>
+              <option v-for="c in categoriasDaJanela" :key="c.id" :value="c.id">{{ c.nome }}</option>
+            </select>
+          </label>
           <label class="block text-xs text-muted-foreground">
             Centro de custo
             <select v-model="form.centro_custo_id" class="mt-1 w-full h-8 text-sm border rounded px-2 bg-background text-foreground" data-campo="centro_custo_id">
@@ -676,10 +874,30 @@ async function salvar() {
             </select>
           </label>
           <label class="block text-xs text-muted-foreground">
-            {{ aba.agente }} *
-            <select v-model="form.agente_id" class="mt-1 w-full h-8 text-sm border rounded px-2 bg-background text-foreground" data-campo="agente_id">
+            Valor
+            <input v-model="form.valor" type="text" inputmode="decimal" placeholder="ex: 1.500,00" class="mt-1 w-full h-8 text-sm border rounded px-2 bg-background text-foreground" data-campo="valor" />
+          </label>
+          <label class="block text-xs text-muted-foreground">
+            Nº do documento
+            <input v-model="form.numero_documento" type="text" :maxlength="NUMERO_DOCUMENTO_MAX" class="mt-1 w-full h-8 text-sm border rounded px-2 bg-background text-foreground" data-campo="numero_documento" />
+          </label>
+          <label class="block text-xs text-muted-foreground">
+            Emissão
+            <input v-model="form.emissao" type="date" class="mt-1 w-full h-8 text-sm border rounded px-2 bg-background text-foreground" data-campo="emissao" />
+          </label>
+          <label class="block text-xs text-muted-foreground">
+            Mês de referência
+            <input :value="form.competencia" type="month" placeholder="mm/aaaa" class="mt-1 w-full h-8 text-sm border rounded px-2 bg-background text-foreground" data-campo="competencia" @change="mudarCompetencia(($event.target as HTMLInputElement).value)" />
+          </label>
+          <label class="block text-xs text-muted-foreground">
+            {{ rotuloVencimento }} *
+            <input v-model="form.vencimento" type="date" class="mt-1 w-full h-8 text-sm border rounded px-2 bg-background text-foreground" data-campo="vencimento" />
+          </label>
+          <label class="block text-xs text-muted-foreground">
+            Conta financeira prevista
+            <select v-model="form.banco_id" class="mt-1 w-full h-8 text-sm border rounded px-2 bg-background text-foreground disabled:opacity-60" :disabled="!form.company_id" :title="form.company_id ? undefined : 'Escolha a empresa antes'" data-campo="banco_id">
               <option value="">—</option>
-              <option v-for="a in agentes" :key="a.id" :value="a.id">{{ a.nome }}</option>
+              <option v-for="b in contasDaEmpresa" :key="b.id" :value="b.id">{{ b.nome }}</option>
             </select>
           </label>
         </div>
@@ -688,23 +906,9 @@ async function salvar() {
           <NuxtLink v-if="isAdmin" :to="aba.cadastro" class="text-primary hover:underline">Cadastros › Financeiro › {{ aba.agente }}</NuxtLink>
           <template v-else>Cadastros › Financeiro › {{ aba.agente }} (só o administrador)</template>.
         </p>
-        <div class="grid grid-cols-2 gap-2">
-          <label class="block text-xs text-muted-foreground">
-            Emissão
-            <input v-model="form.emissao" type="date" class="mt-1 w-full h-8 text-sm border rounded px-2 bg-background text-foreground" data-campo="emissao" />
-          </label>
-          <label class="block text-xs text-muted-foreground">
-            {{ rotuloVencimento }} *
-            <input v-model="form.vencimento" type="date" class="mt-1 w-full h-8 text-sm border rounded px-2 bg-background text-foreground" data-campo="vencimento" />
-          </label>
-        </div>
         <label class="block text-xs text-muted-foreground">
-          Observação
+          Histórico
           <textarea v-model="form.observacao" rows="3" maxlength="2000" class="mt-1 w-full text-sm border rounded px-2 py-1 bg-background text-foreground resize-y" data-campo="observacao" />
-        </label>
-        <label class="block text-xs text-muted-foreground">
-          Valor
-          <input v-model="form.valor" type="text" inputmode="decimal" placeholder="ex: 1.500,00" class="mt-1 w-full h-8 text-sm border rounded px-2 bg-background text-foreground" data-campo="valor" />
         </label>
 
         <!-- Editar: a posição fica como está. -->
@@ -792,6 +996,43 @@ async function salvar() {
           <button type="submit" class="btn btn-sm btn-primary h-7 py-0" :disabled="salvando || (!editando && !previaEmDia)" data-acao="salvar">
             <Loader2 v-if="salvando" class="h-3.5 w-3.5 mr-1 animate-spin" />
             {{ editando ? 'Salvar' : previaFalhou ? 'Tentar de novo' : previa.length > 1 ? `Lançar ${previa.length} contas` : 'Lançar' }}
+          </button>
+        </div>
+      </form>
+    </div>
+
+    <!-- (+) do Parceiro: só o nome (o resto se completa em Cadastros › Financeiro › Parceiro). -->
+    <div
+      v-if="janelaParceiro"
+      class="fixed inset-0 z-[60] flex items-center justify-center bg-black/40 p-4"
+      data-janela="parceiro"
+      @click.self="fecharIncluirParceiro"
+      @keydown.esc="fecharIncluirParceiro"
+    >
+      <form role="dialog" aria-modal="true" aria-labelledby="conta-incluir-parceiro" class="w-full max-w-sm rounded-lg border border-border bg-background p-4 shadow-xl space-y-3" @submit.prevent="incluirParceiro">
+        <div class="flex items-center justify-between">
+          <h3 id="conta-incluir-parceiro" class="font-semibold text-sm">Incluir parceiro</h3>
+          <button type="button" class="p-1 hover:bg-muted rounded" title="Fechar" :disabled="incluindoParceiro" @click="fecharIncluirParceiro"><X class="h-4 w-4" /></button>
+        </div>
+        <label class="block text-xs text-muted-foreground">
+          Nome *
+          <input
+            ref="campoNomeParceiro"
+            :value="nomeParceiro"
+            type="text"
+            autocomplete="off"
+            class="mt-1 w-full h-8 text-sm border rounded px-2 bg-background text-foreground"
+            :disabled="incluindoParceiro"
+            data-campo="nome-parceiro"
+            @input="digitarNomeParceiro"
+          />
+          <span class="mt-1 block text-[11px]">Fica em letras minúsculas. O resto se completa em Cadastros › Financeiro › Parceiro.</span>
+        </label>
+        <p v-if="erroParceiro" class="text-xs text-destructive" role="alert" data-erro-parceiro>{{ erroParceiro }}</p>
+        <div class="flex justify-end gap-2">
+          <button type="button" class="btn btn-sm h-7 py-0" :disabled="incluindoParceiro" @click="fecharIncluirParceiro">Cancelar</button>
+          <button type="submit" class="btn btn-sm btn-primary h-7 py-0" :disabled="incluindoParceiro" data-acao="confirmar-parceiro">
+            <Loader2 v-if="incluindoParceiro" class="h-3.5 w-3.5 mr-1 animate-spin" /> Incluir
           </button>
         </div>
       </form>

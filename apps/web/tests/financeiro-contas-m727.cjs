@@ -14,6 +14,9 @@
 //  - Incluir: a lista que será lançada vem do servidor (POST …/previa) e o POST leva o corpo limpo;
 //    editar: o PATCH só o que mudou; quem não é administrador: + Incluir desligado e a linha não abre;
 //  - Receber: a mesma tela com Cliente e a rota dele.
+// M-1102 (18/12/2026): as colunas da conta completa (Empresa, Categoria, Histórico, Nº do documento, Mês de
+// referência, Situação, Origem), o Em aberto | Pagas | Todas também na Receber, os filtros da barra e a janela com
+// Empresa e Categoria (obrigatórias no Incluir) e as listas da /opcoes. O teste próprio: financeiro-contas-m1102.cjs.
 // Só dados FALSOS; nenhuma rede.
 const assert = require('node:assert/strict')
 const Vue = require('vue')
@@ -33,15 +36,23 @@ new Function('exports', 'require', transpile(ler('lib/financeiroContas.ts')))(li
 })[n] ?? require(n))
 
 const CONTAS = () => [
-  { id: 'c1', tipo: 'pagar', centro_custo_id: 'cc1', centro_custo: 'Celular', agente_id: 'f1', agente: 'hostinguer', observacao: 'oukitel.com.br', emissao: null, vencimento: '2026-12-18', valor: '59.90', parcela: '—', parcela_tipo: 'so_conta', parcela_numero: null, parcela_total: null, frequencia: null, grupo_id: null, origem: 'fatura', created_at: '', updated_at: '' },
-  { id: 'c2', tipo: 'pagar', centro_custo_id: null, centro_custo: null, agente_id: 'f2', agente: 'company hero', observacao: 'endereço fiscal: atlas - tatuapé (SP)\nlinha 2', emissao: '2026-12-01', vencimento: '2027-01-05', valor: '1152.90', parcela: '1/12', parcela_tipo: 'parcelamento', parcela_numero: 1, parcela_total: 12, frequencia: null, grupo_id: 'g1', origem: null, created_at: '', updated_at: '' },
-  { id: 'c3', tipo: 'pagar', centro_custo_id: null, centro_custo: null, agente_id: 'f3', agente: 'vurtr', observacao: null, emissao: null, vencimento: '2027-01-10', valor: null, parcela: 'Pagamento mensal · jan.27', parcela_tipo: 'frequencia', parcela_numero: 1, parcela_total: 12, frequencia: 'mensal', grupo_id: 'g2', origem: null, created_at: '', updated_at: '' },
+  { id: 'c1', tipo: 'pagar', centro_custo_id: 'cc1', centro_custo: 'Celular', agente_id: 'f1', agente: 'parceiro um', observacao: 'site-falso.example', emissao: null, vencimento: '2026-12-18', valor: '59.90', parcela: '—', parcela_tipo: 'so_conta', parcela_numero: null, parcela_total: null, frequencia: null, grupo_id: null, origem: 'fatura', created_at: '', updated_at: '' },
+  { id: 'c2', tipo: 'pagar', centro_custo_id: null, centro_custo: null, agente_id: 'f2', agente: 'parceiro dois', observacao: 'endereço fiscal: rua falsa - tatuapé (SP)\nlinha 2', emissao: '2026-12-01', vencimento: '2027-01-05', valor: '1152.90', parcela: '1/12', parcela_tipo: 'parcelamento', parcela_numero: 1, parcela_total: 12, frequencia: null, grupo_id: 'g1', origem: null, created_at: '', updated_at: '' },
+  { id: 'c3', tipo: 'pagar', centro_custo_id: null, centro_custo: null, agente_id: 'f3', agente: 'parceiro tres', observacao: null, emissao: null, vencimento: '2027-01-10', valor: null, parcela: 'Pagamento mensal · jan.27', parcela_tipo: 'frequencia', parcela_numero: 1, parcela_total: 12, frequencia: 'mensal', grupo_id: 'g2', origem: null, created_at: '', updated_at: '' },
 ]
+
+const PAGAR_COLUNAS = ['Empresa', 'Categoria', 'Centro de custo', 'Parceiro', 'PIX / conta', 'Histórico', 'Nº do documento', 'Emissão', 'Mês de referência', 'Vencimento', 'Valor', 'Parcela', 'Situação', 'Origem', 'Pago']
+const RECEBER_COLUNAS = PAGAR_COLUNAS.filter((c) => c !== 'PIX / conta' && c !== 'Pago')
+const O = { company_id: 'e1', categoria_id: 'k1' } // a Empresa e a Categoria (obrigatórias no Incluir, M-1102)
+const SEM = { company_id: null, categoria_id: null, numero_documento: null, competencia: null, banco_id: null }
 
 // ─────────────── a lib: textos, Filtrar, Excel e o formulário
 {
-  assert.deepEqual(lib.colunasDa('pagar').map((c) => c.rotulo), ['Centro de custo', 'Parceiro', 'PIX / conta', 'Observação', 'Emissão', 'Vencimento', 'Valor', 'Parcela', 'Pago'])
-  assert.deepEqual(lib.colunasDa('receber').map((c) => c.rotulo), ['Centro de custo', 'Parceiro', 'Observação', 'Emissão', 'Vencimento', 'Valor', 'Parcela'])
+  // M-1102 (1): Empresa | Categoria | Centro de custo | Parceiro | PIX / conta | Histórico | Nº do documento | Emissão |
+  // Mês de referência | Vencimento | Valor | Parcela | Situação | Origem | Pago; a Receber sem PIX e sem Pago.
+  assert.deepEqual(lib.colunasDa('pagar').map((c) => c.rotulo), PAGAR_COLUNAS)
+  assert.deepEqual(lib.colunasDa('receber').map((c) => c.rotulo), RECEBER_COLUNAS)
+  assert.deepEqual(lib.colunasDa('pagar').map((c) => c.chave).filter((k) => ['agente', 'observacao'].includes(k)), ['agente', 'observacao'], 'as chaves de antes ficam (o Layout guardado)')
   const [c1, c2, c3] = CONTAS()
   assert.equal(lib.celula(c1, 'parcela'), '—', 'Só conta = "—"')
   assert.equal(lib.celula(c1, 'emissao'), '—')
@@ -72,14 +83,14 @@ const CONTAS = () => [
   assert.equal(lib.passaBuscaConta(c1, 'tatuape'), false)
   // Excel: datas como data, Valor como número, vazio = vazio.
   const ex = lib.linhasExcel([c1, c3], lib.colunasDa('pagar'))
-  assert.deepEqual(ex[0], ['Centro de custo', 'Parceiro', 'PIX / conta', 'Observação', 'Emissão', 'Vencimento', 'Valor', 'Parcela', 'Pago'])
-  assert.deepEqual(ex[1], ['Celular', 'hostinguer', null, 'oukitel.com.br', null, { data: '2026-12-18' }, 59.9, null, null])
-  assert.deepEqual(ex[2], [null, 'vurtr', null, null, null, { data: '2027-01-10' }, null, 'Pagamento mensal · jan.27', null])
+  assert.deepEqual(ex[0], PAGAR_COLUNAS)
+  assert.deepEqual(ex[1], [null, null, 'Celular', 'parceiro um', null, 'site-falso.example', null, null, null, { data: '2026-12-18' }, 59.9, null, null, null, null])
+  assert.deepEqual(ex[2], [null, null, null, 'parceiro tres', null, null, null, null, null, { data: '2027-01-10' }, null, 'Pagamento mensal · jan.27', null, null, null])
   assert.equal(lib.nomeArquivoExcel('receber', '2026-12-10'), 'contas-a-receber-2026-12-10.xlsx')
   assert.deepEqual(lib.totalDa(CONTAS()), { reais: 'R$ 1.212,80', semValor: 1 })
   // O formulário → o corpo.
-  const f = { ...lib.formularioVazio(), agente_id: 'f1', vencimento: '2026-12-18', valor: '1.500,00', observacao: '  x  ' }
-  assert.deepEqual(lib.corpoDo(f, 'pagar'), { corpo: { centro_custo_id: null, agente_id: 'f1', emissao: null, vencimento: '2026-12-18', observacao: 'x', valor: '1500.00' } })
+  const f = { ...lib.formularioVazio(), ...O, agente_id: 'f1', vencimento: '2026-12-18', valor: '1.500,00', observacao: '  x  ' }
+  assert.deepEqual(lib.corpoDo(f, 'pagar'), { corpo: { ...SEM, ...O, centro_custo_id: null, agente_id: 'f1', emissao: null, vencimento: '2026-12-18', observacao: 'x', valor: '1500.00' } })
   assert.deepEqual(lib.corpoDo({ ...f, repeticao: 'frequencia', frequencia: 'semanal' }, 'pagar').corpo.repeticao, { frequencia: 'semanal' })
   assert.deepEqual(lib.corpoDo({ ...f, repeticao: 'parcelamento', parcelas: '3', valor_e: 'parcela' }, 'pagar').corpo.repeticao, { parcelamento: { parcelas: 3, intervalo: 'mensal', valor_e: 'parcela' } })
   assert.deepEqual(lib.corpoDo({ ...f, agente_id: '' }, 'receber'), { erro: 'Escolha o parceiro.' })
@@ -107,7 +118,7 @@ const CONTAS = () => [
   const a = lib.formularioDe(CONTAS()[1])
   assert.equal(a.valor, '1.152,90')
   const d = { ...a, observacao: 'nova' }
-  assert.deepEqual(lib.mudancasDa(a, d, lib.corpoDo(d, 'pagar').corpo), { observacao: 'nova' })
+  assert.deepEqual(lib.mudancasDa(a, d, lib.corpoDo(d, 'pagar', { incluir: false }).corpo), { observacao: 'nova' })
 }
 
 // ─────────────── o menu, as abas, a página e os endereços antigos
@@ -218,7 +229,15 @@ async function tabela({ tipo = 'pagar', admin = true, contas = CONTAS(), permiss
     }
     if (method === 'GET' && url === `/api/financeiro/contas/${tipo}`) return structuredClone(contas)
     if (method === 'GET' && url === '/api/centros-custo') return [{ id: 'cc1', nome: 'Celular' }]
-    if (method === 'GET' && url.startsWith('/api/financeiro/agentes/')) return [{ id: 'f1', nome: 'hostinguer' }]
+    // M-1102 (8): as listas da janela pela /opcoes.
+    if (method === 'GET' && url === '/api/financeiro/contas/opcoes') {
+      return {
+        empresas: [{ id: 'e1', nome: 'empresa falsa' }],
+        categorias: [{ id: 'k1', nome: 'Grupo › Aluguel', grupo_id: 'k0', tipo: 'despesa' }, { id: 'k2', nome: 'Vendas', grupo_id: null, tipo: 'receita' }],
+        contas_financeiras: [],
+        parceiros: [{ id: 'f1', nome: 'parceiro um', modelo_categoria_id: null }],
+      }
+    }
     if (url.endsWith('/previa')) return structuredClone(PREVIA)
     return []
   }
@@ -269,16 +288,17 @@ const linhas = (h) => [...tabelaDe(h).split('<tbody>')[1].matchAll(/<tr\b[\s\S]*
     const { html, chamadas, p, assentar, servidor } = await tabela()
     const h = await html()
     assert.deepEqual(chamadas, [['GET', '/api/financeiro/contas/pagar']])
-    assert.deepEqual(titulos(h), ['', 'Centro de custo', 'Parceiro', 'PIX / conta', 'Observação', 'Emissão', 'Vencimento', 'Valor', 'Parcela', 'Pago'])
+    assert.deepEqual(titulos(h), ['', ...PAGAR_COLUNAS])
+    // As contas de antes (sem Empresa, Categoria, Nº do documento, Mês de referência nem origem com rótulo): "—".
     assert.deepEqual(linhas(h), [
-      ['Celular', 'hostinguer', '—', 'oukitel.com.br', '—', '18/12/2026', '59,90', '—', 'Pago'],
-      ['—', 'company hero', '—', 'endereço fiscal: atlas - tatuapé (SP) linha 2', '01/12/2026', '05/01/2027', '1.152,90', '1/12', 'Pago'],
-      ['—', 'vurtr', '—', '—', '—', '10/01/2027', '—', 'Pagamento mensal · jan.27', 'Pago'],
+      ['—', '—', 'Celular', 'parceiro um', '—', 'site-falso.example', '—', '—', '—', '18/12/2026', '59,90', '—', '—', '—', 'Pago'],
+      ['—', '—', '—', 'parceiro dois', '—', 'endereço fiscal: rua falsa - tatuapé (SP) linha 2', '—', '01/12/2026', '—', '05/01/2027', '1.152,90', '1/12', '—', '—', 'Pago'],
+      ['—', '—', '—', 'parceiro tres', '—', '—', '—', '—', '—', '10/01/2027', '—', 'Pagamento mensal · jan.27', '—', '—', 'Pago'],
     ])
     assert.doesNotMatch(texto(tabelaDe(h)), /Status|dias/, 'Status (dias) saiu')
     // A barra, na ordem do pedido; à direita o contador.
     const barra = h.slice(h.indexOf('data-barra-contas'))
-    const pos = ['data-campo="busca-contas"', 'data-filtro-centro', 'data-acao="layout"', 'data-acao="excel"', 'data-acao="atualizar"', 'data-acao="incluir"', 'data-acao="selecionar-todos"', 'data-acao="excluir-selecionados"', 'data-contador']
+    const pos = ['data-estado', 'data-campo="busca-contas"', 'data-filtro-centro', 'data-filtro-empresa', 'data-filtro-categoria', 'data-filtro-situacao', 'data-acao="layout"', 'data-acao="excel"', 'data-acao="atualizar"', 'data-acao="incluir"', 'data-acao="selecionar-todos"', 'data-acao="excluir-selecionados"', 'data-contador']
       .map((m) => { const i = barra.indexOf(m); assert.ok(i >= 0, m); return i })
     assert.deepEqual([...pos].sort((a, b) => a - b), pos, 'ordem da barra')
     assert.match(h, /placeholder="Buscar conta…"/)
@@ -286,7 +306,7 @@ const linhas = (h) => [...tabelaDe(h).split('<tbody>')[1].matchAll(/<tr\b[\s\S]*
     assert.doesNotMatch(barra.slice(0, barra.indexOf('data-acao="incluir"') + 200), /Só administrador/)
     assert.doesNotMatch(barra, /data-acao="bloquear"|Bloquear/, 'sem o Bloquear da senha extra')
 
-    // O Filtrar da Parcela: desmarcar Frequência esconde a vurtr.
+    // O Filtrar da Parcela: desmarcar Frequência esconde a parceiro tres.
     p.filtrar('parcela', ['tipo:frequencia'])
     assert.deepEqual(p.visiveis.map((c) => c.id), ['c1', 'c2'])
     p.filtrar('parcela', [])
@@ -296,23 +316,29 @@ const linhas = (h) => [...tabelaDe(h).split('<tbody>')[1].matchAll(/<tr\b[\s\S]*
     assert.equal(p.filtroCentro, true)
     p.marcarCentro('', true)
     assert.equal(p.visiveis.length, 3)
-    p.busca = 'vurtr'
+    p.busca = 'parceiro tres'
     assert.deepEqual(p.visiveis.map((c) => c.id), ['c3'])
     p.busca = ''
 
     // Incluir com Parcelamento: a lista do servidor antes de lançar; o POST leva o corpo limpo.
     p.abrir(null)
     await assentar()
-    assert.ok(chamadas.some((c) => c[1] === '/api/centros-custo') && chamadas.some((c) => c[1] === '/api/financeiro/agentes/fornecedor'))
+    assert.ok(chamadas.some((c) => c[1] === '/api/centros-custo') && chamadas.some((c) => c[1] === '/api/financeiro/contas/opcoes'))
+    assert.ok(!chamadas.some((c) => c[1].startsWith('/api/financeiro/agentes/')), 'a lista do Parceiro vem da /opcoes')
+    // A Emissão nasce com hoje (Brasília) e o Mês de referência a segue.
+    const hoje = lib.hojeBrasilia()
+    assert.equal(p.form.emissao, hoje)
+    assert.equal(p.form.competencia, hoje.slice(0, 7))
     assert.equal(p.rotuloVencimento, 'Vencimento')
     p.marcarRepeticao('parcelamento', true)
     p.marcarRepeticao('frequencia', true)
     assert.equal(p.form.repeticao, 'frequencia', 'um de cada vez')
     p.marcarRepeticao('parcelamento', true)
     assert.equal(p.rotuloVencimento, '1º vencimento')
-    Object.assign(p.form, { agente_id: 'f1', centro_custo_id: 'cc1', vencimento: '2027-01-31', valor: '100,00', parcelas: '3', valor_e: 'total' })
+    Object.assign(p.form, { company_id: 'e1', agente_id: 'f1', centro_custo_id: 'cc1', vencimento: '2027-01-31', valor: '100,00', parcelas: '3', valor_e: 'total' })
+    p.mudarCategoria('k1') // escolhida à mão: o Parceiro (sem Categoria sugerida) não apaga
     await p.atualizarPrevia()
-    const corpo = { centro_custo_id: 'cc1', agente_id: 'f1', emissao: null, vencimento: '2027-01-31', observacao: null, valor: '100.00', repeticao: { parcelamento: { parcelas: 3, intervalo: 'mensal', valor_e: 'total' } } }
+    const corpo = { ...SEM, ...O, centro_custo_id: 'cc1', agente_id: 'f1', emissao: hoje, competencia: `${hoje.slice(0, 7)}-01`, vencimento: '2027-01-31', observacao: null, valor: '100.00', repeticao: { parcelamento: { parcelas: 3, intervalo: 'mensal', valor_e: 'total' } } }
     assert.deepEqual(chamadas.at(-1), ['POST', '/api/financeiro/contas/pagar/previa', corpo])
     assert.equal(p.previa.length, 3)
     const hj = await html()
@@ -368,14 +394,20 @@ const linhas = (h) => [...tabelaDe(h).split('<tbody>')[1].matchAll(/<tr\b[\s\S]*
     assert.deepEqual(chamadas.find((c) => c[0] === 'POST' && c[1] === '/api/financeiro/contas/pagar'), ['POST', '/api/financeiro/contas/pagar', corpo])
     assert.equal(p.janela, false)
 
-    // Sem Fornecedor, a prévia diz o que falta e não chama o servidor.
+    // Sem Empresa (M-1102), sem Parceiro ou sem Categoria, a prévia diz o que falta e não chama o servidor.
     p.abrir(null)
     const antes = chamadas.length
     await p.atualizarPrevia()
+    assert.equal(p.previaAviso, 'Escolha a empresa.')
+    p.form.company_id = 'e1'
+    await p.atualizarPrevia()
     assert.equal(p.previaAviso, 'Escolha o parceiro.')
+    p.form.agente_id = 'f1'
+    await p.atualizarPrevia()
+    assert.equal(p.previaAviso, 'Escolha a categoria.')
     assert.ok(!chamadas.slice(antes).some((c) => c[1].endsWith('/previa')))
     await p.salvar()
-    assert.equal(p.erroJanela, 'Escolha o parceiro.')
+    assert.equal(p.erroJanela, 'Escolha a categoria.')
     p.fechar()
 
     // Editar: o PATCH só com o que mudou; a Repetição não aparece.
@@ -408,7 +440,7 @@ const linhas = (h) => [...tabelaDe(h).split('<tbody>')[1].matchAll(/<tr\b[\s\S]*
     p.abrir(CONTAS()[0])
     assert.equal(p.janela, true)
     await assentar()
-    assert.ok(chamadas.some((c) => c[1] === '/api/financeiro/agentes/fornecedor'))
+    assert.ok(chamadas.some((c) => c[1] === '/api/financeiro/contas/opcoes'))
     assert.ok(chamadas.some((c) => c[1] === '/api/centros-custo'))
     p.fechar()
     p.abrirPago(CONTAS()[0])
@@ -426,12 +458,14 @@ const linhas = (h) => [...tabelaDe(h).split('<tbody>')[1].matchAll(/<tr\b[\s\S]*
     const { html, chamadas, p, assentar } = await tabela({ tipo: 'receber', contas: [] })
     const h = await html()
     assert.deepEqual(chamadas, [['GET', '/api/financeiro/contas/receber']])
-    assert.deepEqual(titulos(h), ['', 'Centro de custo', 'Parceiro', 'Observação', 'Emissão', 'Vencimento', 'Valor', 'Parcela'])
+    assert.deepEqual(titulos(h), ['', ...RECEBER_COLUNAS])
     assert.match(texto(h), /Nenhuma conta\./)
     assert.match(texto(h), /0 contas · 0 selecionadas/)
     p.abrir(null)
     await assentar()
-    assert.ok(chamadas.some((c) => c[1] === '/api/financeiro/agentes/cliente'))
+    assert.ok(chamadas.some((c) => c[1] === '/api/financeiro/contas/opcoes'))
+    // A Categoria da Receber: só receita ou fora do resultado.
+    assert.deepEqual(p.categoriasDaJanela.map((c) => c.id), ['k2'])
     assert.match(texto((await html()).slice(0)), /Incluir conta a receber/)
   }
   console.log('financeiro-contas-m727: ok')
