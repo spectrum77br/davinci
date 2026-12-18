@@ -2079,12 +2079,13 @@ async def test_p_pedidos_raio_x_e_excel_mostram_o_rateio(db, make_user, auth_as,
     r = await client.post("/api/conciliacao/export.xlsx", params={"loja": "jlas2"})
     assert r.status_code == 200
     linhas = list(load_workbook(BytesIO(r.content)).active.iter_rows(values_only=True))
-    col, col_ped = linhas[0].index("Rateio"), linhas[0].index("Pedido Bling")
+    # 17/12 (M-1069): o pedido sai pelo nº na plataforma
+    col, col_ped = linhas[0].index("Rateio"), linhas[0].index("Pedido na plataforma")
     assert linhas[0][col + 1] == "Sobrou"
     assert {x[col_ped]: x[col] for x in linhas[1:]} == {
-        "301001": 65.0,
-        "301002": 65.0,
-        "301003": None,
+        "2000010000001": 65.0,
+        "2000010000002": 65.0,
+        "2000010000003": None,
     }
 
 

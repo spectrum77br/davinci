@@ -2677,8 +2677,9 @@ async def _zerar_custo(
 
 _COLUNAS_XLSX = [
     ("Data", "data_pedido"),
-    ("Pedido Bling", "pedido_bling"),
-    ("Venda ML", "numeroloja"),
+    # 17/12 (M-1069): o nº do pedido na plataforma (sem ele, o nº que o pedido já tem); o
+    # "Pedido Bling" e o "Status Bling" saíram da planilha
+    ("Pedido na plataforma", "numeroloja"),
     ("Pack", "pack_id"),
     ("Conta", "conta"),
     ("Bling total", "bling_total"),
@@ -2712,7 +2713,6 @@ _COLUNAS_XLSX = [
     ("Margem", "margem"),
     ("Situação", "situacao_label"),
     ("Motivo", "motivo"),
-    ("Status Bling", "situacao_bling"),
     ("Etapa", "etapa_label"),
     ("Etapa em", "etapa_em"),
     ("Etapa por", "etapa_por"),
@@ -2781,6 +2781,8 @@ async def exportar_xlsx(
         linha = []
         for _, campo in _COLUNAS_XLSX:
             v = out.get(campo)
+            if campo == "numeroloja":
+                v = v or out.get("pedido_bling")  # balcão: o nº que o pedido já tem
             if isinstance(v, str) and len(v) >= 19 and v[4] == "-" and "T" in v:
                 try:
                     v = datetime.fromisoformat(v).astimezone(_BRT).strftime("%d/%m/%Y %H:%M")
@@ -3431,6 +3433,9 @@ async def extrato_do_dia(
             continue
         if mostrar == "sem_pedido" and m.pedido_bling:
             continue
+        # 17/12 (M-1069): o pedido ligado entra antes da busca (o nº dele na plataforma
+        # acha a linha ligada à mão) e vai na resposta
+        ped = pedidos.get(m.pedido_bling or "")
         if q:
             termo = q.strip().lower()
             if (
@@ -3439,6 +3444,7 @@ async def extrato_do_dia(
                     str(x or "")
                     for x in (
                         m.pedido_bling,
+                        ped.numeroloja if ped else None,
                         m.pedido_marketplace,
                         m.pack_id,
                         m.pagamento_id,
@@ -3448,7 +3454,6 @@ async def extrato_do_dia(
                 ).lower()
             ):
                 continue
-        ped = pedidos.get(m.pedido_bling or "")
         linhas.append(
             {
                 **_movimento_out(m),
@@ -3464,6 +3469,7 @@ async def extrato_do_dia(
                 "pedido_situacao": ped.situacao if ped else None,
                 "pedido_situacao_label": rotulo_situacao(ped) if ped else None,
                 "pedido_etapa": ped.etapa if ped else None,
+                "pedido_numeroloja": ped.numeroloja if ped else None,
                 # reserva: True = retida (aparece sempre); False = par fechado (pode esconder)
                 "reserva_aberta": reserva_aberta.get(m.id),
                 # fatura do ML: parte do débito paga com o segurado pra dívida (19/10)
@@ -3699,6 +3705,7 @@ async def marcar_movimento(
         raise HTTPException(status.HTTP_409_CONFLICT, detail=_ERRO_LINHA_RATEADA)
     agora = datetime.now(UTC)
     quem = nome_do_usuario(user)[:120]
+    numeroloja_achado: str | None = None
     # Dia fechado não se mexe: reabre primeiro (15/10, Vinicius).
     dia_mov = m.data.astimezone(_BRT).date()
     fechado = (
@@ -3730,16 +3737,49 @@ async def marcar_movimento(
         lojas_bling = await bling_store_ids_da_loja(
             session, await session.get(Integration, m.integration_id)
         )
+        digitado = body.pedido_bling.strip()
         alvo = (
             await session.execute(
-                select(BlingOrder.numero, BlingOrder.bling_id)
+                select(BlingOrder.numero, BlingOrder.bling_id, BlingOrder.numeroloja)
                 .where(
-                    BlingOrder.numero == body.pedido_bling.strip(),
+                    BlingOrder.numero == digitado,
                     BlingOrder.loja.in_(lojas_bling or {"-"}),
                 )
                 .limit(1)
             )
         ).first()
+        if alvo is None and digitado:
+            # 17/12 (M-1069): o nº do pedido na plataforma também vincula. Uma linha por
+            # item no bling_orders: conta o nº de pedido DISTINTO; pack do ML com 2 ou mais
+            # pedidos não escolhe sozinho
+            achados = (
+                await session.execute(
+                    select(BlingOrder.numero, BlingOrder.bling_id, BlingOrder.numeroloja)
+                    .where(
+                        BlingOrder.numeroloja == digitado,
+                        BlingOrder.numero.isnot(None),
+                        BlingOrder.loja.in_(lojas_bling or {"-"}),
+                    )
+                    .distinct()
+                    .order_by(BlingOrder.numero)
+                )
+            ).all()
+            if len(achados) > 1:
+                raise HTTPException(
+                    status.HTTP_409_CONFLICT,
+                    detail={
+                        "code": "pedido_ambiguo",
+                        "pedido": digitado,
+                        "opcoes": [
+                            {"pedido_bling": str(a[0]), "numeroloja": a[2]} for a in achados
+                        ],
+                        "mensagem": (
+                            f"o nº {digitado} é de {len(achados)} pedidos nesta conta: "
+                            f"digite um destes: {', '.join(str(a[0]) for a in achados)}"
+                        ),
+                    },
+                )
+            alvo = achados[0] if achados else None
         if alvo is None:
             raise HTTPException(
                 status.HTTP_404_NOT_FOUND,
@@ -3750,6 +3790,7 @@ async def marcar_movimento(
                 },
             )
         m.pedido_bling, m.bling_id = str(alvo[0]), alvo[1]
+        numeroloja_achado = alvo[2]
         m.classificacao = None
         m.vinculado_por = quem
         m.vinculado_em = agora
@@ -3769,7 +3810,23 @@ async def marcar_movimento(
     await recalcular_loja(session, loja)
     await session.commit()
     await session.refresh(m)
-    return {"movimento": _movimento_out(m), "status": _status_movimento(m, None)}
+    # 17/12 (M-1069): o nº do pedido ligado na plataforma, para a tela escrever "Vinculado
+    # ao pedido <nº>" (o da Conciliação; sem ele, o do pedido achado)
+    pedido_numeroloja: str | None = None
+    if m.pedido_bling:
+        pedido_numeroloja = (
+            await session.execute(
+                select(ConciliacaoPedido.numeroloja).where(
+                    ConciliacaoPedido.integration_id == m.integration_id,
+                    ConciliacaoPedido.pedido_bling == m.pedido_bling,
+                )
+            )
+        ).scalar_one_or_none() or numeroloja_achado
+    return {
+        "movimento": _movimento_out(m),
+        "status": _status_movimento(m, None),
+        "pedido_numeroloja": pedido_numeroloja,
+    }
 
 
 @router.post("/dias/{dia}/fechar")
@@ -5015,6 +5072,8 @@ async def montar_resumo(session: AsyncSession, dia: date | None = None) -> dict[
                 {
                     "loja": loja.conta,
                     "pedido": p.pedido_bling,
+                    # 17/12 (M-1069): o nº na plataforma para a tela ("pedido" é a chave)
+                    "numeroloja": p.numeroloja,
                     "situacao_label": rotulo_situacao(p),
                     "etapa": p.etapa,
                     "dif": _num(p.dif_previsto_recebido),
