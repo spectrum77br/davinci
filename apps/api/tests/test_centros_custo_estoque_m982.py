@@ -19,6 +19,7 @@ from tests.test_estoque_consulta import _saldo
 from tests.test_estoque_consulta_produto import NAO_ENCONTRADO, ROTA
 from tests.test_estoque_movimentacao import (  # noqa: F401 (fixtures)
     DIA,
+    SO_NO_ERP,
     VER,
     _pegar,
     _usuario,
@@ -142,4 +143,5 @@ async def test_movimentacao_so_os_do_centro(db, client, auth_as, erp, cena, cent
     r = await _pegar(client, "", de=DIA, ate=DIA)
     assert [x["sku"] for x in r.json()["data"]] == todas
     auth_as(cena.admin)
-    assert len((await _pegar(client, "", de=DIA, ate=DIA)).json()["data"]) == 6
+    # 17/12/2026: + os 2 que só o ERP tem (o cenário dele), sem centro de custo para cercar.
+    assert len((await _pegar(client, "", de=DIA, ate=DIA)).json()["data"]) == 6 + len(SO_NO_ERP)

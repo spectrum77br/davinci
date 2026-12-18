@@ -49,6 +49,9 @@ from app.services import estoque_movimentacao as svc
 BRT = ZoneInfo("America/Sao_Paulo")
 DIA = "2026-12-01"
 VER = {"controle_estoque": {"view": True, "edit": True, "delete": False}}
+# 17/12/2026: os simples do cenário do ERP (demo.seed) não estão na cópia; a lista do
+# administrador os mostra depois dos da cópia (test_movimentacao_so_no_erp_1712.py).
+SO_NO_ERP = ("demo.aparelho", "demo.fone")
 CAMPOS = {
     "sku",
     "numero",
@@ -264,13 +267,15 @@ async def test_lista_campos_somas_saldo_e_conferido(db, client, auth_as, erp, ce
     # M-379: as tags de Cadastros › Tag de envio, A–Z (administrador: todas).
     assert corpo["tags_envio"] == [".cd", ".ci", ".pi", ".ra", ".sa", ".sp"]
     linhas = {x["sku"]: x for x in corpo["data"]}
-    # Simples ativos do Controle de Estoque, menos o serviço do ERP; mesmo sem movimento.
+    # Simples ativos do Controle de Estoque, menos o serviço do ERP; mesmo sem movimento. Depois
+    # deles (17/12/2026), os que só o ERP tem: os dois simples do cenário do ERP (demo.seed).
     assert [x["sku"] for x in corpo["data"]] == [
         "a001.ci",
         "a001.pi",
         "a002.pi",
         "b009.pi",
         "z2825",
+        *SO_NO_ERP,
     ]
     assert all(set(x) == CAMPOS for x in corpo["data"])
     a001 = dict(linhas["a001.ci"])
@@ -546,6 +551,8 @@ async def test_numero_tag_de_envio_e_condicao_por_codigo(db, client, auth_as, er
         "c002.us": ("c002.us", ".sa"),
         "m003.us": ("m003.us", None),
         "m004.sp": ("m004", ".sp"),
+        # 17/12/2026: só no ERP (o cenário dele), sem tag no código: só no Total.
+        **{sku: (sku, None) for sku in SO_NO_ERP},
     }
     # Duas Condições: A–Z com vírgula; sem Condição: null. A coluna Tag não sai da Condição (M-463).
     assert linhas["m001"]["condicao"] == linhas["m001.cd"]["condicao"] == "Avulso, Salvado"
@@ -573,11 +580,13 @@ async def test_cadastros_nao_lidos(client, auth_as, erp, cena, monkeypatch):
         ("a002.pi", "a002.pi", None, None),
         ("b009.pi", "b009.pi", None, None),
         ("z2825", "z2825", None, None),
+        *((sku, sku, None, None) for sku in SO_NO_ERP),  # 17/12/2026: só no ERP
     ]
+    z = next(x for x in corpo["data"] if x["sku"] == "z2825")
     # M-639: sem o cadastro, a Descrição continua o nome gravado; M-462: o título limpo da busca
     # é o nome só sem o AVULSO.
-    assert corpo["data"][-1]["descricao"] == "Uranyx A17 Pro Max 8.256 - Preto AVULSO SALVADO"
-    assert corpo["data"][-1]["titulo_limpo"] == "Uranyx A17 Pro Max 8.256 - Preto SALVADO"
+    assert z["descricao"] == "Uranyx A17 Pro Max 8.256 - Preto AVULSO SALVADO"
+    assert z["titulo_limpo"] == "Uranyx A17 Pro Max 8.256 - Preto SALVADO"
 
 
 @pytest.mark.asyncio
@@ -645,9 +654,9 @@ async def test_cerca_por_tag_quando_o_acesso_abrir(db, client, auth_as, erp, cen
     for rota in ("", "/entradas", "/saidas"):
         r = await _pegar(client, rota, sku="a001.pi", de=DIA, ate=DIA)
         assert (r.status_code, r.json()["detail"]) == (403, {"code": "no_stock_tag"})
-    # Administrador: tudo; fora da lista (exista ou não), 404.
+    # Administrador: tudo (17/12/2026: e os 2 que só o ERP tem); fora da lista (exista ou não), 404.
     auth_as(cena.admin)
-    assert len((await _pegar(client, "", de=DIA, ate=DIA)).json()["data"]) == 5
+    assert len((await _pegar(client, "", de=DIA, ate=DIA)).json()["data"]) == 5 + len(SO_NO_ERP)
     for sku in ("nao-existe", "x001.ci", "k001.ci", "frete.ci", "dg001.pi+a001.pi", "7"):
         r = await _pegar(client, "/saidas", sku=sku, de=DIA, ate=DIA)
         assert r.status_code == 404, sku
@@ -1048,8 +1057,9 @@ async def test_erp_fora_e_503_nunca_zero(client, auth_as, erp, cena, monkeypatch
 
 @pytest.mark.asyncio
 async def test_uma_pergunta_ao_erp_para_a_lista_inteira(client, auth_as, erp, cena, monkeypatch):
-    """Sem consulta por produto: a lista faz UMA leitura das somas e (M-380) UMA dos pedidos
-    enviados no ERP, para todos os códigos, com cabeçalhos de leitura."""
+    """Sem consulta por produto: a lista faz UMA leitura das somas, (M-380) UMA dos pedidos
+    enviados e (17/12/2026) UMA da estoque-consulta no ERP, para todos os códigos, com cabeçalhos
+    de leitura."""
     pedidos = []
     original = svc._TRANSPORTE_ERP
 
@@ -1061,8 +1071,9 @@ async def test_uma_pergunta_ao_erp_para_a_lista_inteira(client, auth_as, erp, ce
     monkeypatch.setattr(svc, "_TRANSPORTE_ERP", Contando())
     auth_as(cena.admin)
     assert (await _pegar(client, "", de="2026-11-02", ate=DIA)).status_code == 200
-    assert len(pedidos) == 2
+    assert len(pedidos) == 3
     assert sorted(p.url.path for p in pedidos) == [
+        "/api/erp-local/estoque-consulta",
         "/api/erp-local/movimentacao",
         "/api/erp-local/movimentacao/pedidos",
     ]
@@ -1128,6 +1139,7 @@ async def test_m380_pedidos_enviados_de_cada_codigo(db, client, auth_as, erp, ce
         "a002.pi": [],
         "b009.pi": [],
         "z2825": [],
+        **dict.fromkeys(SO_NO_ERP, []),  # 17/12/2026: só no ERP
     }
     dois = await pedidos_da_lista(DIA, DIA2)
     assert dois["a001.ci"] == ["330300", "330301", "330302"]

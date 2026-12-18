@@ -42,6 +42,16 @@ De onde vem cada coisa:
   * Plataforma do pedido (M-1017, Prévia 178, 17/12/2026): cada saída de venda leva o canal e o
     número do pedido na plataforma (o `numeroloja` de bling_orders, o mesmo da coluna Número da
     Pedidos), numa leitura em lote; "pedido" continua o nº do Bling (a chave do clique).
+  * O código que só o ERP tem (17/12/2026): três devoluções deram Entrada no armazém .pi de
+    celulares que nunca tinham existido lá (dg053.pi, dg054.pi, dg087.pi). O ERP abriu o armazém e
+    tem 1 de cada, mas a cópia do Bling (davinci.products) não tem esses códigos, e a lista os
+    perdia. Agora a lista, o ✓ (`na_lista`) e o detalhe (`_produto_da_lista`) também aceitam o
+    código ativo na estoque-consulta do ERP (a leitura de pedidos_estoque_catalogo.da_equipe:
+    ativo, sem serviço), simples (sem kit e sem "+"), dentro das tags da pessoa
+    (sku_tags.na_cerca), fora das exclusões de sempre (`_baseline_sku_exclusions`) e SEM NENHUMA
+    linha na cópia (comparando lower(btrim)): o que a cópia tira de propósito (inativo, kit,
+    excluído) continua fora. Saldo e reserva: os do ERP (desconhecido = null, nunca 0). Os
+    códigos da cópia não mudam. ERP fora nessa leitura: a lista fica só com a cópia, como antes.
 """
 
 from __future__ import annotations
@@ -57,7 +67,8 @@ from zoneinfo import ZoneInfo
 
 import httpx
 import structlog
-from sqlalchemy import and_, func, or_, select
+from sqlalchemy import Text, and_, func, literal, or_, select
+from sqlalchemy.dialects.postgresql import ARRAY
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -85,7 +96,7 @@ from app.services.produto_regras import base_valida
 from app.services.produto_tag_envio import tag_de_envio, tag_gravada, tags_gravadas
 from app.services.quem_fez import nome_ou_traco, nomes_por_chave, traduzir
 from app.services.sku_tag_envio import tag_do_sku, tags_de_envio
-from app.services.sku_tags import sql_clause_for_tag
+from app.services.sku_tags import na_cerca, sql_clause_for_tag, z_do_centro
 
 logger = structlog.get_logger()
 
@@ -118,6 +129,12 @@ TIMEOUT_ERP = 25.0
 ROTA_LISTA = "/api/erp-local/movimentacao"
 ROTA_LANCAMENTOS = "/api/erp-local/movimentacao/lancamentos"
 ROTA_PEDIDOS = "/api/erp-local/movimentacao/pedidos"  # M-380
+# 17/12/2026: o código que só o ERP tem (`_so_no_erp`). A mesma rota de services/estoque_consulta
+# (ROTA), com os saldos, como pedidos_estoque_catalogo.da_equipe a lê.
+ROTA_CONSULTA = "/api/erp-local/estoque-consulta"
+# Até este tamanho de endereço os códigos vão no `sku` da consulta (o ERP só calcula o saldo
+# deles); acima, uma leitura de todos (a regra de pedidos_estoque_catalogo.por_sku).
+URL_CODIGOS_MAX = 3500
 
 # Origem de cada ligação no espelho (erp_local/bling_mirror.py).
 VENDA, TRANSFERENCIA, MANUAIS = "envio", "transferencia", ("entrada", "saida")
@@ -235,7 +252,131 @@ async def _no_centro(session: AsyncSession, user: User, itens: list, codigo) -> 
     return [i for i in itens if codigo(i) in meus]
 
 
-async def na_lista(session: AsyncSession, user: User, skus) -> dict[str, tuple[int, int]]:
+# ------------------------------------------------------------------ o código que só o ERP tem
+# 17/12/2026: dg053.pi, dg054.pi e dg087.pi (devoluções que abriram o armazém .pi no ERP) não estão
+# na cópia do Bling, e a lista os perdia. As regras estão no começo do arquivo.
+
+
+@dataclass(frozen=True)
+class SoNoErp:
+    """Um código que só o ERP tem, no lugar da linha da cópia (os mesmos nomes de campo): o
+    disponível (`stock`) e a reserva do ERP; None = o ERP não sabe (nunca 0)."""
+
+    sku: str
+    name: str | None
+    stock: Decimal | None
+    reserved_stock: Decimal | None
+
+
+def _da_consulta(dados: dict) -> list[dict]:
+    """Os produtos da estoque-consulta com os saldos (só os ativos, sem serviço), validados como
+    pedidos_estoque_catalogo.da_equipe os valida. Resposta que não dá para ler: ErpForaError."""
+    from app.services.estoque_consulta import _produtos_do_erp
+
+    out = []
+    for p in _produtos_do_erp(dados):
+        if not isinstance(p.get("nome"), str) or not {"disponivel", "reserva"} <= p.keys():
+            raise ErpForaError
+        out.append(
+            {
+                "sku": p["sku"],
+                "nome": p["nome"],
+                "kit": bool(p.get("kit")),
+                "disponivel": None if p["disponivel"] is None else _dec(p["disponivel"]),
+                "reserva": None if p["reserva"] is None else _dec(p["reserva"]),
+            }
+        )
+    return out
+
+
+async def _consulta(codigos: list[str] | None = None) -> list[dict] | None:
+    """A estoque-consulta do ERP com os saldos: de todos, ou só a destes códigos (o ERP os acha
+    sem olhar maiúsculas nem espaços). ERP fora ou resposta que não dá para ler: None (quem chama
+    fica como antes, só com a cópia)."""
+    params: dict[str, str | list[str]] = {"saldos": "1"}
+    if codigos is not None:
+        from urllib.parse import urlencode
+
+        if len(urlencode({"sku": codigos}, doseq=True)) <= URL_CODIGOS_MAX:
+            params["sku"] = codigos
+    try:
+        return _da_consulta(await ler_erp(ROTA_CONSULTA, params))
+    except ErpForaError:
+        logger.warning("estoque_movimentacao.consulta_fora")
+        return None
+
+
+async def _fora_da_copia(session: AsyncSession, codigos: Iterable[str]) -> set[str]:
+    """Dos `codigos`, os que passam nas exclusões de sempre do Controle de Estoque
+    (`_baseline_sku_exclusions`, a mesma cláusula) e não têm NENHUMA linha na cópia (nem inativa,
+    nem kit, nem de outra tag), comparando lower(btrim). Uma consulta só."""
+    from app.routers.estoque import _baseline_sku_exclusions
+
+    lista = sorted({c for c in codigos if c})
+    if not lista:
+        return set()
+    erp = func.unnest(literal(lista, ARRAY(Text))).table_valued("codigo").render_derived(name="erp")
+    codigo = erp.c.codigo
+    na_copia = (
+        select(Product.id)
+        .where(func.lower(func.btrim(Product.sku)) == func.lower(func.btrim(codigo)))
+        .exists()
+    )
+    return set(
+        (
+            await session.execute(
+                select(codigo).select_from(erp).where(*_baseline_sku_exclusions(codigo), ~na_copia)
+            )
+        ).scalars()
+    )
+
+
+async def _so_no_erp(
+    session: AsyncSession, tags: list[str] | None, produtos_erp: list[dict]
+) -> list[SoNoErp]:
+    """Dos produtos da estoque-consulta (`_da_consulta`), os que a lista mostra sem a cópia, na
+    ordem em que vieram: simples (sem kit e sem "+"), dentro das tags de quem pede
+    (`sku_tags.na_cerca`; tags None = administrador, todas) e fora da cópia (`_fora_da_copia`)."""
+    candidatos = [p for p in produtos_erp if not p["kit"] and "+" not in p["sku"]]
+    if tags is not None and candidatos:
+        centros = await z_do_centro(session)
+        candidatos = [p for p in candidatos if na_cerca(p["sku"], tags, centros)]
+    if not candidatos:
+        return []
+    livres = await _fora_da_copia(session, (p["sku"] for p in candidatos))
+    return [
+        SoNoErp(p["sku"], p["nome"] or None, p["disponivel"], p["reserva"])
+        for p in candidatos
+        if p["sku"] in livres
+    ]
+
+
+def _saldo_e_reserva(p: Any) -> tuple[int | float | None, int | float | None]:
+    """(Saldo, Reserva) da linha da lista. Da cópia: disponível + reserva e a reserva, como sempre
+    (vazio = 0). Só no ERP: os do ERP; qualquer um desconhecido deixa o Saldo null (nunca 0)."""
+    if isinstance(p, SoNoErp):
+        reserva = p.reserved_stock
+        saldo = None if p.stock is None or reserva is None else p.stock + reserva
+        return (
+            None if saldo is None else _num(saldo),
+            None if reserva is None else _num(reserva),
+        )
+    reserva = int(p.reserved_stock or 0)
+    return int(p.stock or 0) + reserva, reserva
+
+
+def _inteiro_ou_none(valor: Decimal | None) -> int | None:
+    """O número para as colunas inteiras da marca (stock_checks.saldo_virtual e reserved): o
+    inteiro que cabe nelas; decimal, grande demais ou desconhecido, None (nunca 0)."""
+    if valor is None or valor != valor.to_integral_value():
+        return None
+    inteiro = int(valor)
+    return inteiro if -(2**31) <= inteiro < 2**31 else None
+
+
+async def na_lista(
+    session: AsyncSession, user: User, skus
+) -> dict[str, tuple[int | None, int | None]]:
     """Os códigos de `skus` (o código exato, como a lista os manda) que a lista desta aba mostra
     a `user` — a mesma cerca de `_produtos_e_pedidos` (`_onde_produtos` com as tags dele): {sku:
     (saldo disponível, reserva)}, os do Controle de Estoque, que a lista mostra (Saldo = a soma
@@ -243,12 +384,14 @@ async def na_lista(session: AsyncSession, user: User, skus) -> dict[str, tuple[i
     12/12/2026 (Eduardo: "o pessoal dos armazéns não está conseguindo conferir o estoque em
     Movimentação"): o Conferido de HOJE só aceitava o que o catálogo do ERP devolve; a lista mostra
     também o que o ERP não tem ativo (excluído, sem armazém) ou nem tem. O serviço que a lista
-    esconde (só o ERP sabe o tipo) passa aqui, dentro das tags da pessoa: não é visto, não pesa."""
+    esconde (só o ERP sabe o tipo) passa aqui, dentro das tags da pessoa: não é visto, não pesa.
+    17/12/2026: e o código que só o ERP tem (`_so_no_erp`, o mesmo código exato), com o
+    disponível e a reserva do ERP; o que não cabe na marca (decimal, desconhecido) vai None."""
     codigos = sorted({s for s in skus if isinstance(s, str) and s})
     if not codigos:
         return {}
     tags = tags_do_usuario(user)  # sem tag: 403 no_stock_tag, como a lista
-    out: dict[str, tuple[int, int]] = {}
+    out: dict[str, tuple[int | None, int | None]] = {}
     for inicio in range(0, len(codigos), 1000):  # o lote vai até 20 mil códigos
         linhas = await session.execute(
             select(Product.sku, Product.stock, Product.reserved_stock)
@@ -257,6 +400,13 @@ async def na_lista(session: AsyncSession, user: User, skus) -> dict[str, tuple[i
         )
         for p in linhas:
             out.setdefault(p.sku, (int(p.stock or 0), int(p.reserved_stock or 0)))
+    faltam = [c for c in codigos if c not in out]
+    if faltam and (produtos_erp := await _consulta(faltam)):
+        procurados = set(faltam)
+        for p in await _so_no_erp(
+            session, tags, [p for p in produtos_erp if p["sku"] in procurados]
+        ):
+            out.setdefault(p.sku, (_inteiro_ou_none(p.stock), _inteiro_ou_none(p.reserved_stock)))
     # M-982: o ✓ só nos produtos que a lista mostra (os centros de custo da pessoa).
     return dict(await _no_centro(session, user, list(out.items()), lambda e: e[0]))
 
@@ -556,26 +706,34 @@ async def _produtos_e_pedidos(
     session: AsyncSession, tags: list[str] | None, de: date, ate: date
 ) -> tuple[list[tuple[Any, dict | None]], dict[str, dict[str, list[date]]]]:
     """Os produtos da lista de quem pede, cada um com a sua linha do ERP (ou None), menos os que
-    o ERP diz que são serviço, em ordem de código; e os pedidos das saídas (M-380). A mesma
-    leitura da Movimentação e da Conferência (M-633). ERP fora: ErpForaError."""
-    produtos = (
-        await session.execute(
-            select(Product.sku, Product.name, Product.stock, Product.reserved_stock)
-            .where(and_(*_onde_produtos(tags)))
-            .order_by(Product.sku)
-        )
-    ).all()
-    # As somas e (M-380) os pedidos das saídas: duas leituras do ERP ao mesmo tempo, cada uma para
-    # todos os códigos. Qualquer uma que falhe: 503, nunca zero.
-    dados, pedidos_erp = await asyncio.gather(
+    o ERP diz que são serviço: os da cópia em ordem de código e, depois deles, os que só o ERP
+    tem (`SoNoErp`, 17/12/2026); e os pedidos das saídas (M-380). A mesma leitura da
+    Movimentação e da Conferência (M-633). ERP fora: ErpForaError (a estoque-consulta fora não:
+    a lista fica só com a cópia, como antes)."""
+    produtos: list[Any] = list(
+        (
+            await session.execute(
+                select(Product.sku, Product.name, Product.stock, Product.reserved_stock)
+                .where(and_(*_onde_produtos(tags)))
+                .order_by(Product.sku)
+            )
+        ).all()
+    )
+    # As somas, (M-380) os pedidos das saídas e (17/12/2026) a estoque-consulta: três leituras do
+    # ERP ao mesmo tempo, cada uma para todos os códigos. Somas ou pedidos que falhem: 503, nunca
+    # zero; a consulta que falhe (`_consulta` = None): só os da cópia, como antes.
+    dados, pedidos_erp, produtos_erp = await asyncio.gather(
         ler_erp(ROTA_LISTA, {"de": de.isoformat(), "ate": ate.isoformat()}),
         pedidos_enviados(de, ate),
+        _consulta(),
         return_exceptions=True,
     )
     if isinstance(dados, BaseException):
         raise dados
     if isinstance(pedidos_erp, BaseException):
         raise pedidos_erp
+    if isinstance(produtos_erp, BaseException):
+        raise produtos_erp
     linhas_erp = dados.get("produtos")
     if not isinstance(linhas_erp, list):
         raise ErpForaError
@@ -586,6 +744,8 @@ async def _produtos_e_pedidos(
             raise ErpForaError
         erp[item["sku"]] = item
         minusculos.setdefault(item["sku"].lower(), []).append(item["sku"])
+    if produtos_erp:
+        produtos.extend(await _so_no_erp(session, tags, produtos_erp))
 
     escolhidos = []
     for p in produtos:
@@ -602,7 +762,8 @@ async def lista(
     session: AsyncSession, user: User, de: date, ate: date
 ) -> tuple[list[dict], list[str]]:
     """(linhas, tags_envio). Uma linha por produto (mesmo sem movimento), só os campos do pedido
-    (vazio null, número 0), em ordem de código. tags_envio: as de Cadastros › Tag de envio, A–Z;
+    (vazio null, número 0), em ordem de código (os que só o ERP tem, depois; a tela ordena; o
+    saldo que o ERP não sabe vai null). tags_envio: as de Cadastros › Tag de envio, A–Z;
     quem só vê algumas tags recebe só as tag_envio das suas linhas; sem os cadastros, []."""
     tags = tags_do_usuario(user)
     escolhidos, pedidos_erp = await _produtos_e_pedidos(session, tags, de, ate)
@@ -674,7 +835,7 @@ async def lista(
             c.produto(composto) if c else None,
         )
         marca = conferidos.get(p.sku)
-        reserva = int(p.reserved_stock or 0)
+        saldo, reserva = _saldo_e_reserva(p)  # 17/12/2026: só no ERP, os saldos do ERP
         # M-380: pelo código como o ERP o guarda (o mesmo das somas); sem ele, nenhum.
         pedidos = pedidos_erp.get(no_erp["sku"], {}) if no_erp else {}
         # M-381: a marca é pelo código do DaVinci (p.sku); o pedido vale se saiu num dia conferido
@@ -699,7 +860,7 @@ async def lista(
                 "titulo_limpo": limpo or None,  # M-639: só para a busca (o que a tela mostrava)
                 "entrada": _num(_dec(no_erp.get("entrada", 0))) if no_erp else 0,
                 "saida": _num(_dec(no_erp.get("saida", 0))) if no_erp else 0,
-                "saldo": int(p.stock or 0) + reserva,
+                "saldo": saldo,
                 "reserva": reserva,
                 "pedidos_enviados": list(pedidos),
                 "pedidos_conferidos": pedidos_conferidos,
@@ -832,7 +993,9 @@ class ForaDaListaError(Exception):
 
 
 async def _produto_da_lista(session: AsyncSession, tags: list[str] | None, sku: str) -> str:
-    """O código como o Controle de Estoque o guarda, se ele está na lista de quem pede."""
+    """O código como o Controle de Estoque o guarda, se ele está na lista de quem pede. Sem ele
+    na cópia (17/12/2026): o código como o ERP o guarda (o mesmo, ou o único que só muda nas
+    maiúsculas), se só o ERP o tem e a lista o mostra (`_so_no_erp`)."""
     texto = (sku or "").strip()
     if not texto or len(texto) > 120:
         raise ForaDaListaError
@@ -851,6 +1014,12 @@ async def _produto_da_lista(session: AsyncSession, tags: list[str] | None, sku: 
         return texto
     if len(achados) == 1:
         return achados[0]
+    if not achados and (produtos_erp := await _consulta([texto])):
+        from app.erp_local.stock_consult import por_codigo
+
+        achado = por_codigo(produtos_erp, [texto]).get(texto)
+        if achado is not None and await _so_no_erp(session, tags, [achado]):
+            return achado["sku"]
     raise ForaDaListaError
 
 
