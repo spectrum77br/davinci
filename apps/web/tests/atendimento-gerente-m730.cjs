@@ -81,8 +81,8 @@ assert.match(servico, /AREA_ATENDIMENTO: "\/atendimento\?tab=gerente&gerente=res
   const pagina = web('pages/atendimento.vue')
   assert.match(pagina, /const ABA_GERENTE_NA_TELA = true/)
   const abas = [...pagina.matchAll(/\{ value: '([a-z]+)', label: '([^']+)' \}/g)].map((m) => `${m[1]}:${m[2]}`)
-  // M-798: Gerente primeiro; as demais em ordem alfabética.
-  assert.deepEqual(abas, ['gerente:Gerente', 'caixa:Caixa', 'mail:E-mail', 'garantia:Garantia', 'metricas:Métricas'], 'Gerente | Caixa | E-mail | Garantia | Métricas')
+  // M-798: Gerente primeiro; as demais em ordem alfabética. M-1060 (Prévia 186): + Mensagens.
+  assert.deepEqual(abas, ['gerente:Gerente', 'caixa:Caixa', 'mail:E-mail', 'garantia:Garantia', 'mensagens:Mensagens', 'metricas:Métricas'], 'Gerente | Caixa | E-mail | Garantia | Mensagens | Métricas')
   const resto = abas.slice(1).map((a) => a.split(':')[1])
   assert.deepEqual(resto, [...resto].sort((a, b) => a.localeCompare(b, 'pt-BR')), 'depois do Gerente, A–Z')
   // O quadro: só na aba Gerente, a área do Atendimento e a sub-aba ligada ao endereço.
@@ -103,7 +103,8 @@ assert.match(servico, /AREA_ATENDIMENTO: "\/atendimento\?tab=gerente&gerente=res
   assert.equal(gerenteAbaDe({}), 'tarefas')
   // A conta da aba Gerente: só o administrador (o watch fecha a aba de quem deixa de ser).
   assert.match(pagina, /const veAbaGerente = computed\(\(\) => ABA_GERENTE_NA_TELA && ehAdmin\.value\)/)
-  assert.match(pagina, /function abasDe\(veEmail: boolean, veGerente: boolean\) \{\s*return ABAS\.filter\(\(a\) => \(a\.value !== 'mail' \|\| veEmail\) && \(a\.value !== 'gerente' \|\| veGerente\) && veDoGrupo\(a\.value\)\)/)
+  // M-1060 (Prévia 186): a aba Mensagens, só o administrador.
+  assert.match(pagina, /function abasDe\(veEmail: boolean, veGerente: boolean\) \{\s*return ABAS\.filter\(\(a\) => \(a\.value !== 'mail' \|\| veEmail\) && \(a\.value !== 'gerente' \|\| veGerente\) && \(a\.value !== 'mensagens' \|\| ehAdmin\.value\) && veDoGrupo\(a\.value\)\)/)
   assert.match(pagina, /watch\(veAbaGerente, \(v\) => \{\s*if \(!v && aba\.value === 'gerente'\) aba\.value = 'caixa'\s*\}\)/)
   assert.match(pagina, /if \(aba\.value === 'gerente'\) query\.gerente = gerenteAba\.value\s*\n\s*else delete query\.gerente/)
   assert.match(pagina, /watch\(\[aba, selecionada, emailConversa, gerenteAba\], sincronizarUrl\)/)

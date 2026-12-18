@@ -915,13 +915,14 @@ async def test_patch_enviar_sem_o_acordo_com_o_duoke(db, client, pessoa, tudo_li
     _chaves.atendimento_automacoes_envio = False
     r = await client.patch(url, json={"modo": "enviar"})
     assert r.status_code == 409 and r.json()["detail"]["code"] == "envio_desligado", r.text
-    # As outras continuam pedindo a caixinha.
+    # M-1066 (17/12/2026): as outras também não pedem mais a caixinha do Duoke.
     _chaves.atendimento_automacoes_envio = True
     r = await client.patch(
         f"/api/atendimento/automacoes/shopee_avaliacao_boa/{integ.id}",
         json={"modo": "enviar"},
     )
-    assert r.status_code == 422 and r.json()["detail"]["code"] == "confirmar_duoke", r.text
+    assert r.status_code == 200, r.text
+    assert r.json()["regra"]["modo"] == "enviar"
 
 
 async def test_lista_e_botao_de_simular_em_todas(db, client, pessoa):  # noqa: F811

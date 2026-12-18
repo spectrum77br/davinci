@@ -28,11 +28,9 @@ Esta é a aba "Automáticas" do /atendimento:
         automática (a chave E o envio por ela no adaptador), na loja sem
         acesso e na regra sem texto — e SEMPRE na automação que só simula
         (`so_simulacao`, também na regra que já estivesse em `enviar`: qualquer
-        mudança nela tem de levá-la para simular ou desligado); e pede (422)
-        a confirmação "desliguei no Duoke" e, se o critério da troca não
-        passou NESTA loja em 7 dias (com os 7 dias de dados da regra nela), a
-        confirmação de que a pessoa sabe disso (`troca_sem_criterio`). A chave
-        de envio desligada recusa (409) antes de tudo isso. O texto passa no
+        mudança nela tem de levá-la para simular ou desligado). Ligar é só
+        marcar e gravar (M-1066, 17/12/2026: o Duoke não faz mais parte da
+        operação). O texto passa no
         validador (422 com os motivos). Sobe a versão, carimba
         `ligada_desde`/`enviar_desde` e, na troca `simular → enviar`, rearma
         as linhas ainda válidas.
@@ -50,6 +48,17 @@ Esta é a aba "Automáticas" do /atendimento:
         LOJA que o Duoke mandou de verdade (hora, diferença, se bateu). Nunca o
         texto do comprador (`services/atendimento/automacoes_previa.py`).
 
+Atendimento › Mensagens (M-1059, 17/12/2026; só leitura, só administrador):
+
+  GET   /api/atendimento/mensagens
+        As mensagens de EVENTO numa lista só: as 5 da Amazon (e-mail ao
+        comprador, os textos da Logística) e as do chat da Shopee e da TikTok
+        (convite, dúvida, pedido recebido, entregue, pós-conclusão, não pago,
+        avaliação). Fora o menu, as respostas das opções, o "aguarde" e o ML.
+  GET   /api/atendimento/mensagens/{mensagem}/historico?limite=20
+        As últimas enviadas (e, na Amazon, as que falharam) da linha de
+        `chave` = {mensagem}, sem destinatário e sem texto.
+
 A MESMA TRAVA do /atendimento (`_so_admin`: na observação, toda a equipe
 lê — e pede a prévia, que só renderiza — e só ATENDIMENTO_USUARIOS muda
 regra ou simula nas lojas), a mesma permissão (`_view` para ler, `_edit`
@@ -59,6 +68,7 @@ tabela de regras tem o gatilho; o registro não).
 
 from __future__ import annotations
 
+import re
 from datetime import UTC, datetime, time, timedelta
 from typing import Annotated, Any
 from uuid import UUID
@@ -66,20 +76,24 @@ from uuid import UUID
 import structlog
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, Field
-from sqlalchemy import and_, or_, select
+from sqlalchemy import and_, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import get_settings
 from app.db import get_session
+from app.deps.auth import require_admin
 from app.deps.team_scope import TeamScope
 from app.models import (
     AtendimentoAutomacaoRegistro,
     AtendimentoAutomacaoRegra,
     AtendimentoCanal,
     Integration,
+    Logistica,
+    LogisticaMensagemCliente,
     User,
 )
 from app.routers.atendimento import _clausula_escopo, _edit, _no_escopo, _so_admin, _view
+from app.services import logistica_cliente_mensagens as msgs_amazon
 from app.services.atendimento import automacoes_catalogo as cat
 from app.services.atendimento import automacoes_comparar as comparar
 from app.services.atendimento import automacoes_previa, lojas
@@ -624,10 +638,10 @@ class RegraIn(BaseModel):
     condicoes: dict[str, Any] | None = None
     teto_dia: int | None = Field(default=None, ge=0, le=6000)
     sem_teto: bool = False
-    # "Desliguei esta automação desta loja no Duoke" — obrigatório para `enviar`.
+    # M-1066 (17/12/2026, o dono: "duoke não faz mais parte da nossa operação"): as duas
+    # confirmações de antes para `enviar` ("desliguei no Duoke" e "sei que o critério da troca
+    # não passou") continuam ACEITAS — quem ainda mandar não leva erro — e são IGNORADAS.
     desliguei_no_duoke: bool = False
-    # "Sei que o critério da troca não passou nesta loja e quero trocar mesmo
-    # assim" — obrigatório para `enviar` quando ele não passou (7 dias, §6.5).
     troca_sem_criterio: bool = False
 
 
@@ -799,41 +813,9 @@ async def mudar_regra(
                     "detail": "Esta regra não pode ir para ENVIAR agora.",
                 },
             )
-        if not body.desliguei_no_duoke and not aut.duoke_nao_manda:
-            raise HTTPException(
-                422,
-                detail={
-                    "code": "confirmar_duoke",
-                    "detail": "Marque que desligou esta automação desta loja no Duoke.",
-                },
-            )
-        # A troca é LOJA por loja: o critério desta loja nos últimos 7 dias,
-        # com os 7 dias de dados da regra nela (`com_os_dias`). O que o Duoke não
-        # manda (o brinde, 05/11/2026) não tem com o que comparar: as chaves acima bastam.
-        if not aut.duoke_nao_manda:
-            inicios = await comparar.inicio_dos_dados(
-                session, automacao=aut.codigo, integration_id=integ.id
-            )
-            conta = await comparar.estatisticas(
-                session,
-                desde=agora - timedelta(days=CRITERIO_DIAS),
-                ate=agora,
-                automacao=aut.codigo,
-                integration_id=integ.id,
-                inicios=inicios,
-            )
-            criterio = conta.get((aut.codigo, integ.id)) or comparar.com_os_dias(
-                comparar.resumir({}, aut), desde=inicios.get((aut.codigo, integ.id)), agora=agora
-            )
-            if not criterio["pode_trocar"] and not body.troca_sem_criterio:
-                raise HTTPException(
-                    422,
-                    detail={
-                        "code": "criterio_nao_passou",
-                        "motivos": list(criterio["por_que_nao"]),
-                        "detail": "O critério da troca não passou nesta loja nos últimos 7 dias.",
-                    },
-                )
+        # M-1066 (17/12/2026): sem a confirmação "desliguei no Duoke" (o 422 confirmar_duoke) e
+        # sem o critério da troca (o 422 criterio_nao_passou), que comparava com o que o Duoke
+        # mandava e não vale mais. Os bloqueios reais (o 409 acima) continuam.
     mudou_versao = False
     if body.partes is not None:
         partes = _partes_limpas(body.partes)
@@ -916,7 +898,6 @@ async def mudar_regra(
         para=modo,
         versao=regra.versao,
         rearmadas=rearmadas,
-        troca_sem_criterio=bool(modo == cat.MODO_ENVIAR and body.troca_sem_criterio),
         user_id=str(user.id),
     )
     return {
@@ -1062,3 +1043,273 @@ async def previa_do_registro(
         "davinci": previa_linha["davinci"],
         "duoke": previa_linha["duoke"],
     }
+
+
+# ── Atendimento › Mensagens (M-1059, 17/12/2026) ──────────────────────────
+#
+# Aprovado pelo dono em 17/12/2026 (Prévia 186): a aba Atendimento › Mensagens junta numa
+# lista só as mensagens automáticas de EVENTO — as da Amazon (e-mail ao comprador, os
+# textos da Logística) e as do chat da Shopee e da TikTok. Aqui só as LEITURAS, só do
+# administrador; as escritas continuam nas rotas de sempre (PUT e POST teste de
+# /api/logistica/mensagens-cliente, PATCH e prévia de /api/atendimento/automacoes).
+
+# As do chat que entram (pelo código): fora o menu, as respostas das opções e o "aguarde".
+EVENTOS_DO_CHAT = (
+    "convite",
+    "duvida",
+    "pedido_recebido",
+    "entregue",
+    "pos_conclusao",
+    "nao_pago",
+    "avaliacao",
+)
+PLATAFORMAS_DA_ABA = {"amazon": "Amazon", "shopee": "Shopee", "tiktok": "TikTok"}
+SEM_SITUACAO = "—"
+# Quando cada mensagem sai, em uma frase (o texto é do dono, Prévia 186).
+SITUACAO: dict[str, str] = {
+    "amazon_rastreio": "Postado nos Correios",
+    "amazon_problema_correios": "Ocorrência grave no rastreio",
+    "amazon_aguardando_retirada": "Pacote na agência para retirar",
+    "amazon_previsao_vencida": "Previsão dos Correios passou",
+    "amazon_entregue": "Rastreio registrou a entrega",
+    "shopee_pedido_recebido": "Pedido pago → 5 min",
+    "shopee_entregue": "Entregue → das 9h às 20h",
+    "shopee_pos_conclusao": "Concluído sem avaliação → 4 h",
+    "shopee_nao_pago": "Não pago → 30 min",
+    "shopee_nao_pago_brinde": "Não pago → 3 h",
+    "shopee_nao_pago_lembrete": "Não pago → 3 h",
+    "shopee_avaliacao_boa": "Avaliação 4 ou 5★ → 1 h",
+    "shopee_avaliacao_ruim": "Avaliação 1 a 3★ → 1 h",
+    "shopee_duvida_2h": "Mensagem de quem nunca comprou → 2 h",
+    "shopee_duvida_26h": "Ficou alguma dúvida → mais 24 h",
+    "tiktok_duvida_24h": "Ficou alguma dúvida → mais 24 h",
+    "shopee_convite": "1ª mensagem do comprador → 1 min",
+    "tiktok_convite": "1ª mensagem do comprador → 1 min",
+    "tiktok_duvida_2h": "Última mensagem do comprador → 2 h",
+    "tiktok_pedido_recebido": "Aviso de pedido da TikTok → 5 min",
+    "tiktok_nao_pago_brinde": "Não pago → 3 h",
+    "tiktok_nao_pago_lembrete": "Não pago → 3 h",
+}
+LIMITE_HISTORICO = 100
+_LMC = LogisticaMensagemCliente
+
+
+def mensagem_de_evento(aut: cat.Automacao) -> bool:
+    """A automação do chat entra na aba? (Shopee/TikTok, só as de evento.)"""
+    return aut.plataforma in ("shopee", "tiktok") and any(e in aut.codigo for e in EVENTOS_DO_CHAT)
+
+
+def nome_curto(nome: str) -> str:
+    """O nome do catálogo sem o que vem depois de " — ", sem os parênteses e sem aspas."""
+    nome = nome.split(" — ", 1)[0]
+    nome = re.sub(r"\([^)]*\)", "", nome)
+    nome = re.sub(r"[\"“”]", "", nome)
+    return re.sub(r"\s+", " ", nome).strip()
+
+
+def _texto_das_partes(partes: list[dict] | None) -> str:
+    """As partes de texto (e a resposta pública) juntas com " / " — sem cartão nem figurinha."""
+    return " / ".join(
+        (p.get("texto") or "").strip()
+        for p in partes or []
+        if p.get("tipo") in cat.TIPOS_COM_TEXTO and (p.get("texto") or "").strip()
+    )
+
+
+def _chave_amazon(evento: str) -> str:
+    return f"amazon_{evento}"
+
+
+def _evento_amazon(chave: str) -> str | None:
+    if not chave.startswith("amazon_"):
+        return None
+    evento = chave.removeprefix("amazon_")
+    return evento if evento in msgs_amazon.EVENTOS else None
+
+
+def _automacao_da_aba(chave: str) -> cat.Automacao | None:
+    aut = cat.CATALOGO.get(chave)
+    return aut if aut is not None and mensagem_de_evento(aut) else None
+
+
+async def _linhas_amazon(session: AsyncSession, agora: datetime) -> list[dict[str, Any]]:
+    templates = await msgs_amazon.carregar_templates(session)
+    contas = {
+        evento: (int(n7 or 0), int(total or 0))
+        for evento, n7, total in (
+            await session.execute(
+                select(
+                    _LMC.evento,
+                    func.count().filter(_LMC.enviado_em >= agora - timedelta(days=7)),
+                    func.count().filter(_LMC.enviado_em.is_not(None)),
+                ).group_by(_LMC.evento)
+            )
+        ).all()
+    }
+    # Os campos que o texto pode usar (o nº do pedido no Bling não aparece na tela).
+    campos = {k: v for k, v in msgs_amazon.PLACEHOLDERS.items() if k != "pedido_bling"}
+    linhas = []
+    for evento in msgs_amazon.EVENTOS:
+        t = templates[evento]
+        chave = _chave_amazon(evento)
+        n7, total = contas.get(evento, (0, 0))
+        linhas.append(
+            {
+                "chave": chave,
+                "plataforma": PLATAFORMAS_DA_ABA["amazon"],
+                "mensagem": msgs_amazon.EVENTO_LABELS_PT.get(evento, evento),
+                "situacao": SITUACAO.get(chave, SEM_SITUACAO),
+                "canal": "E-mail",
+                "contas_ligadas": "Todas" if t.ativo else "Nenhuma",
+                "texto": t.corpo,
+                "enviadas_7d": n7,
+                "detalhe": {
+                    "evento": evento,
+                    "assunto": t.assunto,
+                    "corpo": t.corpo,
+                    "ativo": t.ativo,
+                    "enviadas_total": total,
+                    "campos": campos,
+                },
+            }
+        )
+    return linhas
+
+
+def _linha_chat(a: dict[str, Any]) -> dict[str, Any]:
+    """Uma automação da lista do GET /automacoes (dias=7) como linha da aba."""
+    lojas_a_z = sorted(
+        a["lojas"], key=lambda x: ((x["loja"] or "").casefold(), str(x["integration_id"]))
+    )
+    em_enviar = [x for x in lojas_a_z if x["regra"]["modo"] == cat.MODO_ENVIAR]
+    textos = [_texto_das_partes(x["regra"]["partes"]) for x in lojas_a_z]
+    texto = next(
+        (_texto_das_partes(x["regra"]["partes"]) for x in em_enviar),
+        next((t for t in textos if t), ""),
+    )
+    return {
+        "chave": a["codigo"],
+        "plataforma": PLATAFORMAS_DA_ABA[a["plataforma"]],
+        "mensagem": nome_curto(a["nome"]),
+        "situacao": SITUACAO.get(a["codigo"], SEM_SITUACAO),
+        "canal": "Chat",
+        "contas_ligadas": f"{len(em_enviar)} de {len(lojas_a_z)}" if em_enviar else "Nenhuma",
+        "texto": texto,
+        "enviadas_7d": int((a.get("total_periodo") or {}).get("enviado") or 0),
+        "detalhe": {
+            "automacao": a["codigo"],
+            "campos": a["placeholders"],
+            "so_simulacao": a["so_simulacao"],
+            "travada": a["travada"],
+            "duoke_nao_manda": a["duoke_nao_manda"],
+            "textos_iguais": len(set(textos)) <= 1,
+            "lojas": [
+                {
+                    "integration_id": x["integration_id"],
+                    "loja": x["loja"],
+                    "modo": x["regra"]["modo"],
+                    "partes": x["regra"]["partes"],
+                    "pode_enviar": x["pode_enviar"],
+                    "por_que_nao_enviar": x["por_que_nao_enviar"],
+                    "pode_trocar": x["pode_trocar"],
+                }
+                for x in lojas_a_z
+            ],
+        },
+    }
+
+
+@router.get("/mensagens")
+async def listar_mensagens(
+    session: Annotated[AsyncSession, Depends(get_session)],
+    user: Annotated[User, Depends(require_admin)],
+) -> dict[str, Any]:
+    """A lista da aba Mensagens: as 5 da Amazon e as de evento do chat (Shopee e TikTok)."""
+    agora = datetime.now(UTC)
+    chat = await listar_automacoes(session=session, user=user, plataforma=None, dias=7)
+    linhas = await _linhas_amazon(session, agora)
+    linhas += [
+        _linha_chat(a)
+        for a in chat["automacoes"]
+        if (aut := cat.CATALOGO.get(a["codigo"])) is not None and mensagem_de_evento(aut)
+    ]
+    ordem = list(PLATAFORMAS_DA_ABA.values())
+    linhas.sort(key=lambda x: (ordem.index(x["plataforma"]), x["mensagem"].casefold()))
+    return {
+        "envio_amazon_ligado": bool(get_settings().amazon_mensagens_cliente),
+        "chaves": chat["chaves"],
+        "linhas": linhas,
+    }
+
+
+@router.get("/mensagens/{mensagem}/historico")
+async def historico_da_mensagem(
+    mensagem: str,
+    session: Annotated[AsyncSession, Depends(get_session)],
+    user: Annotated[User, Depends(require_admin)],
+    limite: Annotated[int, Query(ge=1, le=LIMITE_HISTORICO)] = 20,
+) -> list[dict[str, Any]]:
+    """As últimas da mensagem, as mais novas primeiro. Sem destinatário e sem texto.
+
+    `mensagem` é a `chave` da linha da lista (o nome do parâmetro não é "chave" só para
+    não parecer chave de acesso ao Gerentão — `tests/test_gerente_api.py`).
+    """
+    evento = _evento_amazon(mensagem)
+    if evento is not None:
+        linhas = (
+            await session.execute(
+                select(
+                    _LMC.enviado_em,
+                    _LMC.updated_at,
+                    _LMC.tentativas,
+                    Logistica.conta,
+                    Logistica.pedido_marketplace,
+                )
+                .join(Logistica, Logistica.id == _LMC.logistica_id)
+                .where(
+                    _LMC.evento == evento,
+                    # Enviada, ou falhou (erro sem o envio); a pendente não entra.
+                    or_(
+                        _LMC.enviado_em.is_not(None), and_(_LMC.erro.is_not(None), _LMC.erro != "")
+                    ),
+                )
+                .order_by(func.coalesce(_LMC.enviado_em, _LMC.updated_at).desc(), _LMC.id)
+                .limit(limite)
+            )
+        ).all()
+        return [
+            {
+                "data": enviado_em or atualizado_em,
+                "conta": conta or SEM_SITUACAO,
+                "pedido": (pedido or "").strip() or SEM_SITUACAO,
+                "situacao": "Enviada" if enviado_em is not None else "Falhou",
+                "tentativas": int(tentativas or 0),
+            }
+            for enviado_em, atualizado_em, tentativas, conta, pedido in linhas
+        ]
+    aut = _automacao_da_aba(mensagem)
+    if aut is None:
+        # O mesmo 404 da automação desconhecida (todo código desta rota tem frase na tela).
+        raise HTTPException(404, detail={"code": "automacao_nao_encontrada"})
+    # A consulta do GET /automacoes/registro (escopo incluído), só as enviadas.
+    reg = await registro(
+        session=session,
+        user=user,
+        automacao=aut.codigo,
+        integration_id=None,
+        estado=cat.ESTADO_ENVIADO,
+        duoke=None,
+        so=None,
+        limite=limite,
+        antes=None,
+    )
+    return [
+        {
+            "data": x["decidido_em"] or x["devido_em"],
+            "conta": x["loja"] or SEM_SITUACAO,
+            "pedido": (x["pedido"] or "").strip() or SEM_SITUACAO,
+            "situacao": "Enviada",
+            "tentativas": int(x["tentativas"] or 0),
+        }
+        for x in reg["linhas"]
+    ]
