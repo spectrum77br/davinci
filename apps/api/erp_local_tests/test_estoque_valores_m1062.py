@@ -108,3 +108,60 @@ def test_rota_so_le_e_recusa_data_ruim(tmp_path):
         r = c.get("/api/erp-local/inventory/values", params={"ate": "2026-12-01"})
         assert r.status_code == 200 and r.json()["valores"]["dg2"] == "50.00"
         assert c.get("/api/erp-local/inventory/values", params={"ate": "01/12"}).status_code == 422
+
+
+def test_atras_do_portao_so_admin_compras_e_o_davinci_leem(tmp_path, monkeypatch):
+    """Revisão da M-1062: o valor é o custo médio da Compras, que o /state esconde de quem não tem
+    a área Compras (access.STATE_AREAS["procurement"]). Quem só acompanha (usuário do DaVinci sem
+    perfil aqui) e um perfil sem Compras recebem 403; admin, perfil com Compras e o ator do DaVinci
+    (a Valuation, pela rede interna), 200."""
+    from app.erp_local import access
+
+    monkeypatch.setenv("ERP_TRUST_PROXY", "1")
+    monkeypatch.setenv(access.ADMINS_ENV, "dono@x.com")
+    c = TestClient(create_app(tmp_path / "api.sqlite3"), base_url="http://127.0.0.1:8765")
+    rota = "/api/erp-local/inventory/values"
+    with c:
+        erp = c.app.state.erp
+        erp.command("seed", "demo.seed", {})
+        _base(erp)
+        for quem, perfil in (("ana@x.com", "vendas"), ("ze@x.com", "estoque")):
+            r = c.post(
+                "/api/erp-local/commands",
+                headers={"x-erp-local": "1", "x-erp-actor": "dono@x.com"},
+                json={
+                    "operation_key": "perfil-" + quem,
+                    "kind": "access.user.save",
+                    "payload": {"actor": quem, "profile": perfil, "active": True},
+                },
+            )
+            assert r.status_code == 200, r.text
+
+        def ler(ator, papel=None):
+            cab = {"x-erp-actor": ator, **({"x-erp-role": papel} if papel else {})}
+            return c.get(rota, headers=cab)
+
+        # Quem só acompanha: usuário ativo do DaVinci sem perfil aqui (entra, não vê o valor).
+        r = ler("pessoa@x.com", "user")
+        assert r.status_code == 403 and r.json()["code"] == "access_denied"
+        assert "valores" not in r.json()
+        assert ler("ana@x.com").status_code == 403  # perfil Vendas: sem a área Compras
+        assert ler("fora@x.com").status_code == 403  # desconhecido: nem entra
+        assert c.get(rota).status_code == 403  # sem ator
+        # Admin (do servidor ou do DaVinci), perfil com Compras e o próprio DaVinci leem.
+        for ator, papel in (
+            ("dono@x.com", None),
+            ("chefe@x.com", "admin"),
+            ("ze@x.com", None),
+            (estoque_valores.ATOR_DAVINCI, "user"),
+        ):
+            r = ler(ator, papel)
+            assert r.status_code == 200, (ator, r.text)
+            assert r.json()["valores"]["dg1"] == "160.00"
+        # A data ruim continua 422 para quem pode ler; quem não pode leva 403 antes.
+        assert (
+            c.get(rota, params={"ate": "01/12"}, headers={"x-erp-actor": "ze@x.com"}).status_code
+            == 422
+        )
+        r = c.get(rota, params={"ate": "01/12"}, headers={"x-erp-actor": "ana@x.com"})
+        assert r.status_code == 403

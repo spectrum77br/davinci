@@ -770,15 +770,25 @@ def create_app(database: str | Path, *, reference_source=None, refresh_seconds=3
             return {"produtos": produtos_numeros_m518.tipos(db)}
 
     @app.get("/api/erp-local/inventory/values")
-    def inventory_values(ate: str | None = Query(None, max_length=10)):
+    def inventory_values(request: Request, ate: str | None = Query(None, max_length=10)):
         """M-1062 (17/12/2026): o valor do Estoque de cada número no fim do dia `ate` (AAAA-MM-DD;
         sem ele ou de hoje em diante, o de agora), para a Valuation do DaVinci (Dashboard e Resumo).
         {"valores": {número: valor ou null}}; null = custo desconhecido. Só lê
-        (estoque_valores)."""
+        (estoque_valores). Atrás do portão, só para administradores, quem tem a área Compras e o
+        próprio DaVinci (estoque_valores.pode_ler): é o custo médio que o /state esconde dos
+        outros."""
         from datetime import date
 
         from app.erp_local import estoque_valores
 
+        if access.enforced():
+            with erp.connection() as db:
+                if not estoque_valores.pode_ler(
+                    db, request.headers.get("x-erp-actor"), request.headers.get("x-erp-role")
+                ):
+                    raise ERPError(
+                        "access_denied", "Seu perfil não permite ver o valor do estoque.", 403
+                    )
         dia = None
         if ate:
             try:

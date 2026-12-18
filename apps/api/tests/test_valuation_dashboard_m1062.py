@@ -429,8 +429,13 @@ async def test_valores_do_estoque_le_a_rota_do_erp(tmp_path, monkeypatch):
     import httpx
 
     from app.config import get_settings
+    from app.erp_local import estoque_valores
     from app.erp_local.api import create_app
     from app.services import pedidos_consulta, valuation_estoque_erp
+
+    # Revisão da M-1062: a rota do ERP só deixa ler, além de admin e Compras, o ator do DaVinci;
+    # é o que pedidos_consulta._ler manda (o portão está ligado abaixo: um ator diferente = 403).
+    assert estoque_valores.ATOR_DAVINCI == pedidos_consulta.ATOR_ERP
 
     monkeypatch.setenv("ERP_ALLOWED_HOSTS", urlsplit(get_settings().erp_interno_url).hostname or "")
     monkeypatch.setenv("ERP_TRUST_PROXY", "1")

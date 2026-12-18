@@ -22,10 +22,25 @@ from datetime import UTC, date, datetime, time, timedelta
 from decimal import Decimal, InvalidOperation
 from zoneinfo import ZoneInfo
 
-from app.erp_local import deposits, tags_envio
+from app.erp_local import access, deposits, tags_envio
 from app.erp_local.numero import numero
 
 ZONA = ZoneInfo("America/Sao_Paulo")
+# Quem lê (revisão da M-1062): o valor gravado é o custo médio da Compras, que o /state só mostra
+# a administradores e a quem tem a área Compras (access.STATE_AREAS["procurement"]). A rota dá o
+# mesmo a eles e ao próprio DaVinci, que chama pela rede interna com o ator de
+# services/pedidos_consulta (ATOR_ERP; o Caddy apaga o X-ERP-Actor do navegador e a Valuation de lá
+# já exige admin e a senha). Quem só acompanha ou não tem a área, não.
+ATOR_DAVINCI = "davinci-api/pedidos-consulta"
+
+
+def pode_ler(db, actor, role) -> bool:
+    if actor == ATOR_DAVINCI:
+        return True
+    pessoa = access.who(db, actor, role)
+    return bool(pessoa) and (
+        pessoa["admin"] or access.STATE_AREAS["procurement"] in pessoa["areas"]
+    )
 
 
 def hoje() -> date:
