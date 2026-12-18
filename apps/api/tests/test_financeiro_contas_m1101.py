@@ -212,7 +212,7 @@ def test_0702_na_corrente_e_so_aditiva():
     soltos = re.findall(r"op\.execute\((.*)\)", texto)
     assert soltos == ["\"SET LOCAL lock_timeout = '5s'\""] * 2
     assert "UPDATE" not in texto.split('"""', 2)[2]
-    # A cabeça é esta.
+    # Uma corrente só: depois desta vem só a 0703 (a Regra de lançamento, M-1105).
     apontam = [
         p.name
         for p in _MIGRATION.parent.glob("*.py")
@@ -220,7 +220,7 @@ def test_0702_na_corrente_e_so_aditiva():
         and "down_revision" in p.read_text(encoding="utf-8")
         and p != _MIGRATION
     ]
-    assert apontam == []
+    assert apontam == ["0703_financeiro_juncoes.py"]
 
 
 async def _catalogo(db: AsyncSession, schema: str, tabela: str) -> dict:
