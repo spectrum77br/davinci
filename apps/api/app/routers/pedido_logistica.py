@@ -254,7 +254,9 @@ def suspensao_out(out: LogisticaOut, *, pode: bool = False) -> dict[str, Any]:
     status = out.suspensao_status or None
     motivo = None
     if status == logistica_robo.STATUS_FALHOU:
-        motivo = str(d.get("reason") or d.get("detail") or "").strip()[:300] or None
+        # Como a Logística mostrava (resumoDetalheRobo): sem "reason" nem "detail", o texto gravado.
+        bruto = d.get("reason") or d.get("detail") or out.suspensao_detalhe or ""
+        motivo = str(bruto).strip()[:300] or None
     por = d.get("por")
     return {
         "status": status,

@@ -142,6 +142,15 @@ async def test_recusa_do_melhor_envio_fica_falhou_com_o_motivo_e_pode_tentar_de_
     assert s["pode"] is True  # "Tentar de novo"
 
 
+async def test_falhou_sem_reason_mostra_o_texto_gravado(client, db, harry, monkeypatch):
+    """Revisão: o robô pode gravar o resultado sem "reason" nem "detail"; o motivo é o texto
+    gravado, como a Logística mostrava."""
+    await _linha(db, suspensao_status="falhou", suspensao_detalhe='{"via": "robo", "erro": "tela"}')
+    s = (await client.get(f"{ROTA}/logistica")).json()["caso"]["suspensao"]
+    assert s["status"] == "falhou" and s["motivo"] == '{"via": "robo", "erro": "tela"}'
+    assert s["pode"] is True
+
+
 async def test_sem_token_vai_para_o_robo(client, db, harry, monkeypatch):
     pedidos = _fake_me(monkeypatch, token=None)
     await _linha(db)
