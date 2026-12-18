@@ -23,6 +23,8 @@ import { fmtDia, rotuloCriterio, somaDias, type CriterioRateio, type LinhaDespes
 export type PedidoElegivel = {
   id: string
   pedido_bling: string
+  // 17/12 (M-1081): o nº do pedido na plataforma (o servidor já manda)
+  numeroloja?: string | null
   data_venda: string | null
   bling_total: number | null
   situacao: string
@@ -56,6 +58,12 @@ export function emDevolucaoNoBling(p: Pick<PedidoElegivel, 'situacao_bling'>) {
 }
 
 export const centavos = (v: number | null | undefined) => Math.round((Number(v) || 0) * 100)
+
+// 17/12 (M-1081): como o pedido aparece na janela — o nº na plataforma; sem ele (balcão),
+// o nº que o pedido já tem. A chave (data-pedido, escolha, partes) segue o pedido_bling. PURA.
+export function numeroDoPedido(p: Pick<PedidoElegivel, 'pedido_bling' | 'numeroloja'>): string {
+  return p.numeroloja || p.pedido_bling
+}
 
 // A linha como aparece na tela ("11/11 Fatura: publicidade R$ 40,00"): é assim que a
 // recusa do servidor diz qual linha, no lugar do id (que não aparece na tela). PURA.
@@ -118,11 +126,11 @@ export function partesDigitadas(
   for (const p of pedidos) {
     const lido = lerValor(textos[p.id])
     if (!lido) {
-      problema = problema || `Digite a parte do pedido ${p.pedido_bling}.`
+      problema = problema || `Digite a parte do pedido ${numeroDoPedido(p)}.`
       continue
     }
     if ('erro' in lido) {
-      problema = problema || `Pedido ${p.pedido_bling}: ${lido.erro}`
+      problema = problema || `Pedido ${numeroDoPedido(p)}: ${lido.erro}`
       continue
     }
     partes.push({ pedido_id: p.id, valor: centavos(lido.valor) / 100 })
@@ -152,7 +160,7 @@ export function problemaDoRateio(o: {
   if (!o.pedidos.length) return 'Marque pelo menos um pedido.'
   if (o.criterio === 'proporcional') {
     const semBase = o.pedidos.find((p) => !(centavos(p.bling_total) > 0))
-    if (semBase) return `O pedido ${semBase.pedido_bling} não tem valor no Bling: tire o pedido ou use partes iguais.`
+    if (semBase) return `O pedido ${numeroDoPedido(semBase)} não tem valor total: tire o pedido ou use partes iguais.`
   }
   if (o.criterio === 'digitado' && o.digitadas?.problema) return o.digitadas.problema
   return null
@@ -682,7 +690,7 @@ watch(aberto, (v) => {
                   <th class="w-6 border-b px-1.5 py-1"><input type="checkbox" :checked="todosMarcados" :disabled="!pedidos.length" aria-label="marcar ou desmarcar todos os pedidos" data-marcar-todos @change="alternarTodos"></th>
                   <th class="border-b px-1.5 py-1 text-left">Pedido</th>
                   <th class="border-b px-1.5 py-1 text-left">Venda</th>
-                  <th class="border-b px-1.5 py-1 text-right" title="total do pedido no Bling: a base do proporcional">Total Bling</th>
+                  <th class="border-b px-1.5 py-1 text-right" title="total do pedido: a base do proporcional">Total do pedido</th>
                   <th class="border-b px-1.5 py-1 text-left">Situação</th>
                   <th class="border-b px-1.5 py-1 text-right">Parte</th>
                 </tr>
@@ -692,14 +700,14 @@ watch(aberto, (v) => {
                 <tr v-else-if="erroLeitura"><td colspan="6" class="px-2 py-3 text-center text-red-600" data-erro-leitura>{{ erroLeitura }}</td></tr>
                 <tr v-else-if="!pedidos.length"><td colspan="6" class="px-2 py-3 text-center text-amber-800 dark:text-amber-300" data-sem-pedidos>{{ NENHUM_PEDIDO }}</td></tr>
                 <tr v-for="p in pedidos" :key="p.id" class="border-b" :class="!marcado(p) && 'text-muted-foreground'" data-pedido-elegivel :data-pedido="p.pedido_bling">
-                  <td class="px-1.5 py-1"><input v-model="pedidosMarcados" type="checkbox" :value="p.id" :aria-label="`ratear para o pedido ${p.pedido_bling}`"></td>
-                  <td class="whitespace-nowrap px-1.5 py-1 font-bold">{{ p.pedido_bling }}</td>
+                  <td class="px-1.5 py-1"><input v-model="pedidosMarcados" type="checkbox" :value="p.id" :aria-label="`ratear para o pedido ${numeroDoPedido(p)}`"></td>
+                  <td class="whitespace-nowrap px-1.5 py-1 font-bold">{{ numeroDoPedido(p) }}</td>
                   <td class="whitespace-nowrap px-1.5 py-1">{{ fmtDia(p.data_venda) }}</td>
                   <td class="whitespace-nowrap px-1.5 py-1 text-right">{{ fmtMoney(p.bling_total) }}</td>
                   <td class="px-1.5 py-1">
                     <span class="rounded px-1 py-0.5 text-[10px] font-bold" :class="sitCls(p.situacao)">{{ p.situacao_label || p.situacao }}</span>
                     <span v-if="p.rateio" class="ml-1 text-[10px] text-muted-foreground" :title="`já recebeu ${fmtMoney(p.rateio)} de outro rateio`">RAT</span>
-                    <span v-if="emDevolucaoNoBling(p)" class="ml-1 whitespace-nowrap rounded bg-amber-100 px-1 text-[10px] text-amber-800 dark:bg-amber-900/40 dark:text-amber-300" :title="`no Bling: ${p.situacao_bling} — se a devolução se confirmar, o rateio ganha o aviso de pedido que deixou de ser venda`" data-devolucao-bling>devolução no Bling</span>
+                    <span v-if="emDevolucaoNoBling(p)" class="ml-1 whitespace-nowrap rounded bg-amber-100 px-1 text-[10px] text-amber-800 dark:bg-amber-900/40 dark:text-amber-300" :title="'pedido em devolução: se a devolução se confirmar, o rateio ganha o aviso de pedido que deixou de ser venda'" data-devolucao-bling>devolução</span>
                   </td>
                   <td class="whitespace-nowrap px-1.5 py-1 text-right">
                     <input
@@ -710,7 +718,7 @@ watch(aberto, (v) => {
                       autocomplete="off"
                       placeholder="0,00"
                       class="h-6 w-20 rounded border bg-background px-1 text-right tabular-nums"
-                      :aria-label="`parte do pedido ${p.pedido_bling}`"
+                      :aria-label="`parte do pedido ${numeroDoPedido(p)}`"
                       data-campo-parte
                       @blur="formatarParte(p.id)"
                     >

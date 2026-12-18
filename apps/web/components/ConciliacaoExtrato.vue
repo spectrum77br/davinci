@@ -65,7 +65,9 @@ const notaRodape = computed(() =>
 )
 // 16/10, revisão: `update:dia` deixa a página saber o dia que as setas escolheram
 // (sair e voltar pro Extrato caía no dia de antes).
-const emit = defineEmits<{ (e: 'ver-pedido', pedido: string): void; (e: 'update:dia', dia: string): void }>()
+// 17/12 (M-1082): 'ver-pedido' leva a chave (nº de hoje) e o nº na plataforma (o que a aba
+// Pedidos põe no campo de busca)
+const emit = defineEmits<{ (e: 'ver-pedido', pedido: string, numero?: string): void; (e: 'update:dia', dia: string): void }>()
 
 type Mov = {
   id: string
@@ -79,6 +81,8 @@ type Mov = {
   pedido_marketplace: string | null
   pack_id: string | null
   pedido_bling: string | null
+  // 17/12 (M-1082): o nº na plataforma do pedido ligado (o servidor manda)
+  pedido_numeroloja?: string | null
   bruto: number | null
   tarifa: number | null
   parcelamento: number | null
@@ -226,9 +230,16 @@ async function abrir(m: Mov) {
   await Promise.all([buscarSugestoes(m), lerRateioDaLinha(m)])
 }
 
+// 17/12 (M-1082): o pedido ligado em texto — nome da plataforma + nº nela ("pedido Shopee
+// 2612162AWPSD54"); sem o nº na plataforma, o nº de hoje sem o nome.
+function pedidoNoTexto(m: Pick<Mov, 'pedido_bling' | 'pedido_numeroloja'>): string {
+  if (m.pedido_numeroloja) return `${props.plataforma ? `${plataformas.nome(props.plataforma)} ` : ''}${m.pedido_numeroloja}`
+  return m.pedido_bling || ''
+}
+
 async function marcar(body: Record<string, unknown>) {
   if (!selecionado.value || !props.canEdit) return
-  if (body.desvincular && !confirm(`Desvincular esta linha do pedido ${selecionado.value.pedido_bling || ''}? O robô não religa sozinho.`)) return
+  if (body.desvincular && !confirm(`Desvincular esta linha do pedido ${pedidoNoTexto(selecionado.value)}? O robô não religa sozinho.`)) return
   salvando.value = true
   try {
     await api(`/api/conciliacao/movimentos/${selecionado.value.id}`, { method: 'PATCH', body: { loja: dados.value?.loja || props.loja, ...body } })
@@ -240,7 +251,7 @@ async function marcar(body: Record<string, unknown>) {
     const d = e?.data?.detail
     toasts.error?.(
       d?.code === 'pedido_bling_nao_encontrado'
-        ? `pedido ${d.pedido} não é desta conta`
+        ? `pedido ${d.pedido} não achado nesta conta`
         : d?.code === 'dia_fechado'
           ? `dia ${fmtDia(d.dia + 'T12:00:00')} fechado por ${d.por}: reabra pra mexer`
           : d?.code === 'linha_rateada'
@@ -454,7 +465,7 @@ onMounted(() => {
       </label>
       <label class="inline-flex items-center gap-1 rounded-md border bg-card px-2 py-1">
         <Search class="size-3.5 text-muted-foreground" />
-        <input v-model="q" placeholder="pedido, venda, pagamento, SKU" class="w-48 bg-transparent outline-none" @keyup.enter="carregar()" />
+        <input v-model="q" placeholder="nº do pedido na plataforma, pagamento, SKU" class="w-48 bg-transparent outline-none" @keyup.enter="carregar()" />
       </label>
       <span v-if="dados" class="text-muted-foreground">{{ movimentosVisiveis.length }} de {{ dados.totais.linhas }} movimentos<template v-if="reservas"> · {{ reservas }} reserva(s) {{ mostrarReservas ? 'à mostra' : 'escondida(s)' }} (par fechado: foi e voltou, soma zero) <button type="button" class="underline" @click="mostrarReservas = !mostrarReservas">{{ mostrarReservas ? 'esconder' : 'mostrar' }}</button></template><template v-if="reservasRetidas"> · <b class="text-red-700 dark:text-red-400">{{ reservasRetidas }} reserva(s) retida(s)</b> à mostra: dinheiro que saiu e ainda não voltou</template></span>
       <span class="ml-auto inline-flex items-center gap-1.5">
@@ -502,8 +513,7 @@ onMounted(() => {
                 <th class="px-1.5 py-1">Hora</th>
                 <th class="px-1.5 py-1">Nº pagamento</th>
                 <th class="px-1.5 py-1">Tipo</th>
-                <th class="px-1.5 py-1">Pedido Bling</th>
-                <th class="px-1.5 py-1">{{ props.plataforma === 'temu' ? 'Pedido Temu' : 'Venda ML' }}</th>
+                <th class="px-1.5 py-1">Pedido</th>
                 <th class="px-1.5 py-1">Bruto</th>
                 <th class="px-1.5 py-1">Tarifa</th>
                 <th class="px-1.5 py-1">Frete</th>
@@ -516,9 +526,9 @@ onMounted(() => {
               </tr>
             </thead>
             <tbody>
-              <tr v-if="loading && !dados"><td colspan="14" class="py-8 text-center text-muted-foreground"><Loader2 class="mr-1 inline size-4 animate-spin" /> carregando…</td></tr>
-              <tr v-else-if="erro"><td colspan="14" class="py-8 text-center text-red-600">{{ erro }}</td></tr>
-              <tr v-else-if="dados && !movimentosVisiveis.length"><td colspan="14" class="py-8 text-center text-muted-foreground">{{ dados.totais.linhas ? (dados.movimentos.length ? 'só reservas neste dia (escondidas)' : 'nada com esse filtro') : (props.plataforma === 'tiktok' ? 'nenhum extrato da TikTok neste dia (ela fecha um extrato por dia à meia-noite UTC; o robô lê às 06:00, pago ou não — "Sincronizar agora" busca o que já saiu)' : props.plataforma === 'amazon' ? 'nenhum lançamento da Amazon neste dia (os pedidos entram 3 a 4 dias depois do envio; "Sincronizar agora" relê os últimos dias)' : props.plataforma === 'temu' ? 'nenhum lançamento da Temu neste dia (o robô lê a tela dela às 06:00; "Sincronizar agora" pede uma leitura nova)' : 'nenhum movimento lido neste dia (o extrato é lido de madrugada; "Sincronizar agora" pede o de ontem)') }}</td></tr>
+              <tr v-if="loading && !dados"><td colspan="13" class="py-8 text-center text-muted-foreground"><Loader2 class="mr-1 inline size-4 animate-spin" /> carregando…</td></tr>
+              <tr v-else-if="erro"><td colspan="13" class="py-8 text-center text-red-600">{{ erro }}</td></tr>
+              <tr v-else-if="dados && !movimentosVisiveis.length"><td colspan="13" class="py-8 text-center text-muted-foreground">{{ dados.totais.linhas ? (dados.movimentos.length ? 'só reservas neste dia (escondidas)' : 'nada com esse filtro') : (props.plataforma === 'tiktok' ? 'nenhum extrato da TikTok neste dia (ela fecha um extrato por dia à meia-noite UTC; o robô lê às 06:00, pago ou não — "Sincronizar agora" busca o que já saiu)' : props.plataforma === 'amazon' ? 'nenhum lançamento da Amazon neste dia (os pedidos entram 3 a 4 dias depois do envio; "Sincronizar agora" relê os últimos dias)' : props.plataforma === 'temu' ? 'nenhum lançamento da Temu neste dia (o robô lê a tela dela às 06:00; "Sincronizar agora" pede uma leitura nova)' : 'nenhum movimento lido neste dia (o extrato é lido de madrugada; "Sincronizar agora" pede o de ontem)') }}</td></tr>
               <tr
                 v-for="m in movimentosVisiveis"
                 :key="m.id"
@@ -531,13 +541,17 @@ onMounted(() => {
                 <!-- reserva da Temu: o "pagamento" é o nº do saque (31 letras), que empurrava os valores pra fora da tela; ele aparece no detalhe da linha -->
                 <td class="whitespace-nowrap px-1.5 py-1" :title="m.pagamento_id || undefined">{{ m.tipo === 'reserva_temu' ? '' : m.pagamento_id }}</td>
                 <td class="whitespace-nowrap px-1.5 py-1">{{ m.tipo_label }}<span v-if="m.descricao && m.descricao !== m.tipo" class="ml-1 text-muted-foreground">{{ m.descricao }}</span><span v-if="(m.pago_com_reserva || 0) > 0.005" class="ml-1 rounded bg-amber-100 px-1 text-[10px] font-semibold text-amber-800 dark:bg-amber-900/40 dark:text-amber-300" title="essa parte da fatura foi paga com o dinheiro que o Mercado Pago já tinha segurado pra dívida: não saiu do saldo disponível">{{ fmtMoney(m.pago_com_reserva) }} pagos com o segurado</span></td>
-                <td class="whitespace-nowrap px-1.5 py-1">
-                  <button v-if="m.pedido_bling" type="button" class="underline decoration-dotted" :title="m.pedido_situacao_label || ''" @click.stop="emit('ver-pedido', m.pedido_bling)">{{ m.pedido_bling }}</button>
-                  <span v-else-if="m.classificacao === CLASSIFICACAO_RATEADO" class="text-muted-foreground" title="rateada entre pedidos: a parte de cada um sai do Sobrou dele">rateada</span>
-                  <span v-else-if="m.classificacao" class="text-muted-foreground">sem pedido</span>
-                  <span v-else class="text-muted-foreground">?</span>
+                <!-- 17/12 (M-1082): UMA coluna "Pedido": o nº na plataforma do pedido ligado; sem vínculo, o nº da própria linha (cinza) e rateada/sem pedido/? -->
+                <td class="whitespace-nowrap px-1.5 py-1" data-celula-pedido>
+                  <button v-if="m.pedido_bling" type="button" class="underline decoration-dotted" :title="m.pedido_situacao_label || ''" @click.stop="emit('ver-pedido', m.pedido_bling, m.pedido_numeroloja || '')">{{ m.pedido_numeroloja || m.pedido_bling }}</button>
+                  <template v-else>
+                    <span v-if="m.pedido_marketplace" class="mr-1 text-muted-foreground">{{ m.pedido_marketplace }}</span>
+                    <span v-if="m.classificacao === CLASSIFICACAO_RATEADO" class="text-muted-foreground" title="rateada entre pedidos: a parte de cada um sai do Sobrou dele">rateada</span>
+                    <span v-else-if="m.classificacao" class="text-muted-foreground">sem pedido</span>
+                    <span v-else class="text-muted-foreground">?</span>
+                  </template>
+                  <span v-if="m.pack_id"> · pack</span>
                 </td>
-                <td class="whitespace-nowrap px-1.5 py-1">{{ m.pedido_marketplace || '—' }}<span v-if="m.pack_id"> · pack</span></td>
                 <td class="whitespace-nowrap px-1.5 py-1 tabular-nums">{{ fmtMoney(m.bruto, '') }}</td>
                 <td class="whitespace-nowrap px-1.5 py-1 tabular-nums">{{ m.tarifa ? fmtMoney(Math.abs(m.tarifa)) : '' }}</td>
                 <td class="whitespace-nowrap px-1.5 py-1 tabular-nums">{{ m.frete ? fmtMoney(Math.abs(m.frete)) : '' }}</td>
@@ -580,7 +594,7 @@ onMounted(() => {
             <span v-if="selecionado.descricao && selecionado.descricao !== selecionado.tipo" class="text-muted-foreground"> ({{ selecionado.descricao }})</span>
             <div class="mt-1 grid grid-cols-2 gap-x-3 gap-y-0.5 text-muted-foreground">
               <span>pagamento <b class="text-foreground">{{ selecionado.pagamento_id || '—' }}</b></span>
-              <span>{{ props.plataforma === 'temu' ? 'pedido Temu' : 'venda ML' }} <b class="text-foreground">{{ selecionado.pedido_marketplace || '—' }}</b><span v-if="selecionado.pack_id"> · pack {{ selecionado.pack_id }}</span></span>
+              <span>nº na plataforma <b class="text-foreground">{{ selecionado.pedido_marketplace || '—' }}</b><span v-if="selecionado.pack_id"> · pack {{ selecionado.pack_id }}</span></span>
               <span>bruto <b class="text-foreground">{{ fmtMoney(selecionado.bruto) }}</b></span>
               <span>SKU <b class="text-foreground">{{ selecionado.sku || '—' }}</b></span>
               <span>crédito <b class="text-emerald-700">{{ fmtMoney(selecionado.credito) }}</b></span>
@@ -590,7 +604,7 @@ onMounted(() => {
           </div>
 
           <div v-if="selecionado.pedido_bling" class="rounded border px-2 py-1.5">
-            Vinculado ao pedido <button type="button" class="font-bold underline decoration-dotted" @click="emit('ver-pedido', selecionado.pedido_bling!)">{{ selecionado.pedido_bling }}</button>
+            Vinculado ao pedido <button type="button" class="font-bold underline decoration-dotted" data-vinculado-pedido @click="emit('ver-pedido', selecionado.pedido_bling!, selecionado.pedido_numeroloja || '')">{{ selecionado.pedido_numeroloja || selecionado.pedido_bling }}</button>
             <span v-if="selecionado.pedido_situacao" class="ml-1 rounded px-1.5 py-0.5 font-bold" :class="sitCls(selecionado.pedido_situacao)">{{ selecionado.pedido_situacao_label }}</span>
             <div v-if="selecionado.vinculado_por" class="text-muted-foreground">por {{ selecionado.vinculado_por }} em {{ fmtDiaHora(selecionado.vinculado_em) }}</div>
             <button v-if="canEdit && !dados?.fechado" type="button" class="mt-1 rounded border px-2 py-0.5 font-semibold hover:bg-muted" :disabled="salvando" @click="marcar({ desvincular: true })">Desvincular</button>
@@ -614,7 +628,7 @@ onMounted(() => {
             </div>
             <div v-if="verPartes && rateioDaLinha" class="max-h-40 overflow-auto rounded border bg-card" data-partes-rateio>
               <div v-for="p in rateioDaLinha.partes || []" :key="p.pedido_bling" class="flex items-center justify-between gap-2 border-b px-2 py-0.5 tabular-nums last:border-b-0">
-                <button type="button" class="font-bold underline decoration-dotted" @click="emit('ver-pedido', p.pedido_bling)">{{ p.pedido_bling }}</button>
+                <button type="button" class="font-bold underline decoration-dotted" data-ver-pedido-parte @click="emit('ver-pedido', p.pedido_bling, p.numeroloja || '')">{{ p.numeroloja || p.pedido_bling }}</button>
                 <span v-if="p.situacao" class="rounded px-1 text-[10px] font-bold" :class="sitCls(p.situacao)">{{ p.situacao_label || p.situacao }}</span>
                 <span class="ml-auto text-red-600">− {{ fmtMoney(p.valor) }}</span>
               </div>
@@ -636,7 +650,7 @@ onMounted(() => {
           <template v-if="canEdit && !dados?.fechado && !selecionado.pedido_bling && !linhaRateada">
             <div class="font-bold text-[#1f3a5f] dark:text-slate-200">Vincular a um pedido</div>
             <div class="flex gap-1.5">
-              <input v-model="pedidoInput" placeholder="nº do pedido Bling" class="w-full rounded border bg-background px-2 py-1" @keyup.enter="pedidoInput.trim() && marcar({ pedido_bling: pedidoInput.trim() })" />
+              <input v-model="pedidoInput" placeholder="nº do pedido na plataforma" class="w-full rounded border bg-background px-2 py-1" @keyup.enter="pedidoInput.trim() && marcar({ pedido_bling: pedidoInput.trim() })" />
               <button type="button" class="rounded bg-primary px-2 py-1 font-semibold text-primary-foreground disabled:opacity-50" :disabled="salvando || !pedidoInput.trim()" @click="marcar({ pedido_bling: pedidoInput.trim() })">Vincular</button>
             </div>
             <div v-if="sugLoading" class="text-muted-foreground"><Loader2 class="mr-1 inline size-3.5 animate-spin" /> procurando sugestões…</div>
@@ -651,7 +665,7 @@ onMounted(() => {
                 :disabled="salvando"
                 @click="marcar({ pedido_bling: s.pedido_bling })"
               >
-                <span><b>{{ s.pedido_bling }}</b><span v-if="s.numeroloja" class="text-muted-foreground"> · {{ s.numeroloja }}</span><span v-if="s.data_pedido" class="text-muted-foreground"> · {{ fmtDia(s.data_pedido) }}</span><span v-if="s.total !== null" class="text-muted-foreground"> · {{ fmtMoney(s.total) }}</span></span>
+                <span><b>{{ s.numeroloja || s.pedido_bling }}</b><span v-if="s.data_pedido" class="text-muted-foreground"> · {{ fmtDia(s.data_pedido) }}</span><span v-if="s.total !== null" class="text-muted-foreground"> · {{ fmtMoney(s.total) }}</span></span>
                 <span class="rounded bg-muted px-1.5 py-0.5 text-[10px] font-bold">{{ s.motivo }}</span>
               </button>
             </template>

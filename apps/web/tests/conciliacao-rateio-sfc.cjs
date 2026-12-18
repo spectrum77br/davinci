@@ -150,6 +150,43 @@ const propsDoStub = (h) => {
   return m ? JSON.parse(m[1].replace(/&quot;/g, '"').replace(/&amp;/g, '&')) : null
 }
 
+// 17/12 (M-1082): render no "cliente" com um renderizador mínimo (sem DOM): os @click do
+// template viram props onClick que o teste chama — um clique de verdade no handler.
+function montarNoCliente(sfcx, estado) {
+  const solto = (extra) => ({ props: {}, children: [], parent: null, ...extra })
+  const ops = {
+    insert(filho, pai, ancora) {
+      filho.parent = pai
+      const i = ancora ? pai.children.indexOf(ancora) : -1
+      if (i >= 0) pai.children.splice(i, 0, filho)
+      else pai.children.push(filho)
+    },
+    remove(filho) { const p = filho.parent; if (p) p.children.splice(p.children.indexOf(filho), 1) },
+    // o bastante para as diretivas v-model (escutam eventos e leem options/value)
+    createElement: (tag) => solto({ tag, options: [], style: {}, addEventListener() {}, removeEventListener() {}, setAttribute() {} }),
+    createText: (text) => solto({ text }),
+    createComment: (comentario) => solto({ comentario }),
+    setText(no, text) { no.text = text },
+    setElementText(el, text) { el.children = [solto({ text, parent: el })] },
+    parentNode: (no) => no.parent || null,
+    nextSibling(no) { const p = no.parent; return p ? p.children[p.children.indexOf(no) + 1] || null : null },
+    patchProp(el, chave, _antes, depois) { el.props[chave] = depois },
+    insertStaticContent(conteudo, pai, ancora) { const n = solto({ text: conteudo }); ops.insert(n, pai, ancora); return [n, n] },
+  }
+  const raiz = solto({ tag: 'raiz' })
+  const app = Vue.createRenderer(ops).createApp({ setup: () => estado, render: renderDe(sfcx) })
+  app.config.warnHandler = () => {}
+  for (const nome of new Set([...sfcx.descriptor.template.content.matchAll(/<([A-Z][A-Za-z0-9]*)/g)].map((m) => m[1]))) app.component(nome, { render: () => null })
+  app.mount(raiz)
+  const achar = (no, attr, lista = []) => {
+    if (no.props && no.props[attr] !== undefined) lista.push(no)
+    for (const f of no.children || []) achar(f, attr, lista)
+    return lista
+  }
+  const textoDe = (no) => (no.text || '') + (no.children || []).map(textoDe).join('')
+  return { raiz, achar: (attr) => achar(raiz, attr), textoDe, desmontar: () => app.unmount() }
+}
+
 const RC = requerer('~/components/AtendimentoReembolsoCliente.vue')
 const dialogoSfc = sfc('../components/ConciliacaoRateio.vue')
 const RT = exportsDe(dialogoSfc.descriptor)
@@ -159,9 +196,10 @@ const paginaSfc = sfc('../pages/conciliacao.vue')
 
 // ------------------------------------------------------------------ os dados
 const PEDIDOS = [
-  { id: 'p1', pedido_bling: '300001', data_venda: '2026-11-10T15:00:00Z', bling_total: 100, situacao: 'bateu', situacao_label: 'Bateu', etapa: 'conciliado', sobrou: 30, rateio: null },
-  { id: 'p2', pedido_bling: '300002', data_venda: '2026-11-11T15:00:00Z', bling_total: 50, situacao: 'aguardando', situacao_label: 'Aguardando liberação', etapa: 'aguardando', sobrou: null, rateio: null },
-  { id: 'p3', pedido_bling: '300003', data_venda: '2026-11-12T15:00:00Z', bling_total: 50, situacao: 'vencido', situacao_label: 'Não liberado (vencido)', etapa: 'pendencia', sobrou: null, rateio: 5 },
+  // 17/12 (M-1081): o nº na plataforma (p3 sem ele: balcão, aparece o 300003)
+  { id: 'p1', pedido_bling: '300001', numeroloja: '2000015873341921', data_venda: '2026-11-10T15:00:00Z', bling_total: 100, situacao: 'bateu', situacao_label: 'Bateu', etapa: 'conciliado', sobrou: 30, rateio: null },
+  { id: 'p2', pedido_bling: '300002', numeroloja: '2612162AWPSD54', data_venda: '2026-11-11T15:00:00Z', bling_total: 50, situacao: 'aguardando', situacao_label: 'Aguardando liberação', etapa: 'aguardando', sobrou: null, rateio: null },
+  { id: 'p3', pedido_bling: '300003', numeroloja: null, data_venda: '2026-11-12T15:00:00Z', bling_total: 50, situacao: 'vencido', situacao_label: 'Não liberado (vencido)', etapa: 'pendencia', sobrou: null, rateio: 5 },
 ]
 const DESPESAS = [
   { id: 'm1', origem: 'ml_fatura', tipo: 'fatura_publicidade', tipo_label: 'Fatura: publicidade', data: '2026-11-10T03:00:00Z', descricao: 'Product Ads', valor: 60, classificacao: 'publicidade', dia_fechado: false, tem_credito_igual: false },
@@ -239,8 +277,16 @@ function testarLib() {
   const lista = LIB.erroDoRateio(erroHttp(422, { code: 'pedido_nao_pode_receber', mensagem: 'pedidos que não podem receber parte', pedidos: ['300009', { pedido_bling: '300010', motivo: 'cancelado' }] }))
   assert.deepEqual(lista.detalhes, ['300009', '300010: cancelado'], 'a lista do porquê vem junto')
   // o servidor manda pedidos (nºs) E detalhes (nº + motivo): vale o detalhe, sem repetir o nº
-  const comMotivo = LIB.erroDoRateio(erroHttp(422, { code: 'pedido_nao_pode_receber', mensagem: 'não recebe parte', pedidos: ['301014'], detalhes: [{ pedido_bling: '301014', situacao: 'bateu', motivo: 'devolvido (mudou no Bling desde a última rodada)' }] }))
-  assert.deepEqual(comMotivo.detalhes, ['301014: devolvido (mudou no Bling desde a última rodada)'], 'o motivo de cada pedido aparece')
+  // 17/12 (M-1083): o detalhe com o nº na plataforma mostra ele (o texto do servidor já sem "Bling")
+  const comMotivo = LIB.erroDoRateio(erroHttp(422, { code: 'pedido_nao_pode_receber', mensagem: 'não recebe parte', pedidos: ['301014'], pedidos_plataforma: ['2612162AWPSD54'], detalhes: [{ pedido_bling: '301014', numeroloja: '2612162AWPSD54', situacao: 'bateu', motivo: 'devolvido (mudou desde a última rodada)' }] }))
+  assert.deepEqual(comMotivo.detalhes, ['2612162AWPSD54: devolvido (mudou desde a última rodada)'], 'o motivo de cada pedido aparece, pelo nº na plataforma')
+  // sem o nº na plataforma (balcão): o nº de hoje, como antes
+  const semNumero = LIB.erroDoRateio(erroHttp(422, { code: 'pedido_nao_pode_receber', mensagem: 'não recebe parte', pedidos: ['301014'], detalhes: [{ pedido_bling: '301014', numeroloja: null, motivo: 'devolvido' }] }))
+  assert.deepEqual(semNumero.detalhes, ['301014: devolvido'])
+  // "pedidos_plataforma"/"faltando_plataforma" no lugar de "pedidos"/"faltando"; sem elas, como hoje
+  assert.deepEqual(LIB.erroDoRateio(erroHttp(422, { code: 'base_zero', mensagem: 'sem total', pedidos: ['300001'], pedidos_plataforma: ['2000015873341921'] })).detalhes, ['2000015873341921'])
+  assert.deepEqual(LIB.erroDoRateio(erroHttp(422, { code: 'partes_nao_batem', mensagem: 'cada pedido', faltando: ['300002'], faltando_plataforma: ['2612162AWPSD54'], sobrando: [] })).detalhes, ['2612162AWPSD54'])
+  assert.deepEqual(LIB.erroDoRateio(erroHttp(422, { code: 'base_zero', mensagem: 'sem total', pedidos: ['300001'] })).detalhes, ['300001'])
   const linhas = LIB.erroDoRateio(erroHttp(422, { code: 'linha_nao_rateavel', mensagem: 'linha que não pode', linhas: [{ id: 'm9', descricao: 'Saque', motivo: 'saque não é despesa' }] }))
   assert.deepEqual(linhas.detalhes, ['Saque: saque não é despesa'])
   // a recusa diz a linha como está na tela (data, tipo, valor), nunca o id (UUID) cru
@@ -270,6 +316,26 @@ function testarLib() {
 }
 
 // ================================================================ os ajudantes do diálogo
+// 17/12 (M-1081): Margem sem a coluna "Número", Raio-X do saldo sem o "· mkt", frases da
+// lib sem "no Bling" (leitura dos arquivos).
+function testarArquivosM1081() {
+  const ler = (rel) => fs.readFileSync(path.join(__dirname, rel), 'utf8')
+  const margem = ler('../components/MargemPainel.vue')
+  assert.ok(!margem.includes('o mesmo da tela Pedidos'), 'MargemPainel sem a coluna Número')
+  assert.match(margem, /\{\{ r\.pedido_marketplace \|\| r\.pedido_bling \|\| '—' \}\}/, 'Pedido Marketplace com o nº do pedido no balcão')
+  assert.match(margem, /colspan="2">Identificação</)
+  assert.equal((margem.match(/canSeeFreteResultado \? 22 : 21/g) || []).length, 2, 'linhas vazias com uma coluna a menos')
+  assert.match(margem, /:numero="raioXNumero"/)
+  const modal = ler('../components/MargemSaldoRaioXModal.vue')
+  assert.ok(!modal.includes('· mkt'), 'Raio-X do saldo sem o "· mkt"')
+  assert.match(modal, /Raio-X do saldo — pedido <PlataformaSimbolo v-if="temMarketplace"[^>]*\/> \{\{ numeroDoTitulo \}\}/)
+  const lib = ler('../lib/conciliacao.ts')
+  assert.ok(!lib.includes('pelo total do pedido no Bling') && !lib.includes('não tem valor no Bling'), 'lib sem "no Bling" nas frases do proporcional e do base_zero')
+  assert.equal(LIB.ERROS_RATEIO.base_zero, 'Algum pedido não tem valor total: tire o pedido ou use partes iguais.')
+  assert.match(LIB.CRITERIOS_RATEIO.find((c) => c.key === 'proporcional').dica, /\(pelo total do pedido\)$/)
+  console.log('PASS arquivos (M-1081): Margem sem "Número", Raio-X do saldo sem "· mkt", lib sem "no Bling"')
+}
+
 function testarAjudantes() {
   assert.equal(RT.totalDasLinhas([{ valor: 0.1 }, { valor: 0.2 }]), 0.3, 'em centavos (0,1 + 0,2 = 0,30)')
   assert.deepEqual(RT.periodoDoMes('2026-11', '2026-10-24', '2026-11-18'), { de: '2026-11-01', ate: '2026-11-18' }, 'até ontem')
@@ -285,7 +351,7 @@ function testarAjudantes() {
   assert.match(d.problema.replace(/ /g, ' '), /Faltam R\$ 0,01/)
   d = RT.partesDigitadas(ped, { p1: '60,01', p2: '40' }, 100)
   assert.match(d.problema.replace(/ /g, ' '), /passou R\$ 0,01/)
-  assert.match(RT.partesDigitadas(ped, { p1: '100' }, 100).problema, /Digite a parte do pedido 300002/)
+  assert.match(RT.partesDigitadas(ped, { p1: '100' }, 100).problema, /Digite a parte do pedido 2612162AWPSD54/)
   assert.match(RT.partesDigitadas(ped, { p1: '-1', p2: '101' }, 100).problema, /maior que zero/)
   // a prévia só confere com uma parte por pedido marcado e a soma no centavo
   const pv = previaFalsa({ movimento_ids: ['m1', 'm2'], pedido_ids: ['p1', 'p2', 'p3'], criterio: 'iguais' })
@@ -426,7 +492,7 @@ async function testarDialogo() {
     const semBase = [{ ...PEDIDOS[0], bling_total: 0 }, PEDIDOS[1]]
     const m = await montarDialogo({ rotas: { 'GET /api/conciliacao/rateios/pedidos-elegiveis': () => ({ pedidos: semBase, total: 2 }) } })
     assert.equal(m.posts('/api/conciliacao/rateios/previa').length, 0)
-    assert.match(m.estado.bloqueio.value, /300001 não tem valor no Bling: tire o pedido ou use partes iguais/)
+    assert.match(m.estado.bloqueio.value, /O pedido 2000015873341921 não tem valor total: tire o pedido ou use partes iguais/)
   }
 
   // A lista cortada no teto do servidor: avisa para encurtar o período.
@@ -444,7 +510,13 @@ async function testarDialogo() {
     const m = await montarDialogo({ rotas: { 'GET /api/conciliacao/rateios/pedidos-elegiveis': () => ({ pedidos: comDev, total: comDev.length }) } })
     const h = await m.html()
     assert.equal((h.match(/data-devolucao-bling/g) || []).length, 1, 'só o pedido em devolução ganha a etiqueta')
-    assert.match(texto(h), /300002[^]*devolução no Bling/)
+    assert.match(texto(h), /2612162AWPSD54[^]*devolução/)
+    assert.doesNotMatch(texto(h), /Bling/, '17/12 (M-1081): sem "Bling" na janela')
+    assert.match(h, /title="pedido em devolução: se a devolução se confirmar/)
+    assert.match(texto(h), /Total do pedido/)
+    assert.match(texto(h), /300003/, 'sem nº na plataforma: o nº que o pedido já tem')
+    assert.equal(RT.numeroDoPedido({ pedido_bling: '300003', numeroloja: null }), '300003')
+    assert.equal(RT.numeroDoPedido({ pedido_bling: '300002', numeroloja: '2612162AWPSD54' }), '2612162AWPSD54')
     assert.ok(m.estado.pedidosMarcados.value.includes('p2'), 'continua marcado: quem decide é a pessoa')
   }
   // Sem pedido no período: a despesa continua nas Cobranças (decisão 10).
@@ -513,12 +585,13 @@ async function testarDialogo() {
     assert.equal(m.chamadas.filter((c) => c.url === '/api/conciliacao/despesas-sem-pedido').length, lidas + 1, 'a lista de despesas relê')
   }
   {
-    const m = await montarDialogo({ rotas: { 'POST /api/conciliacao/rateios': () => erroHttp(422, { code: 'pedido_nao_pode_receber', mensagem: 'pedido que não pode receber parte', pedidos: ['300003'], detalhes: [{ pedido_bling: '300003', situacao: 'cancelado', motivo: 'cancelado (mudou no Bling desde a última rodada)' }] }) } })
+    // 17/12 (M-1070/M-1083): o motivo do servidor sem "Bling"; o p3 não tem nº na plataforma
+    const m = await montarDialogo({ rotas: { 'POST /api/conciliacao/rateios': () => erroHttp(422, { code: 'pedido_nao_pode_receber', mensagem: 'pedido que não pode receber parte', pedidos: ['300003'], pedidos_plataforma: ['300003'], detalhes: [{ pedido_bling: '300003', numeroloja: null, situacao: 'cancelado', motivo: 'cancelado (mudou desde a última rodada)' }] }) } })
     const lidas = m.chamadas.filter((c) => c.url === '/api/conciliacao/rateios/pedidos-elegiveis').length
     await m.estado.ratear()
     const t = texto(await m.html())
     assert.match(t, /pedido que não pode receber parte/)
-    assert.match(t, /300003: cancelado \(mudou no Bling/, 'o motivo do pedido aparece')
+    assert.match(t, /300003: cancelado \(mudou desde a última rodada\)/, 'o motivo do pedido aparece')
     assert.equal(m.chamadas.filter((c) => c.url === '/api/conciliacao/rateios/pedidos-elegiveis').length, lidas + 1, 'a lista de pedidos relê')
   }
 
@@ -859,7 +932,8 @@ const RATEIO = (extra = {}) => ({
   id: 'r1', integration_id: 'int-kfa', valor_total: 120.5, criterio: 'iguais', n_pedidos: 3, n_linhas: 1, ativo: true, periodo_de: '2026-11-06', periodo_ate: '2026-11-12', descricao: 'Amazon Ads 12/11',
   criado_por: 'fulana', criado_em: '2026-11-13T12:30:00Z',
   origens: [{ movimento_id: 'mv1', origem: 'amazon_transacoes', tipo: 'publicidade', data: '2026-11-12T13:00:00Z', descricao: 'ProductAdsPayment', valor: 120.5 }],
-  partes: [{ pedido_bling: '300001', valor: 40.18, situacao: 'bateu', situacao_label: 'Bateu' }, { pedido_bling: '300002', valor: 40.16, situacao: 'aguardando' }, { pedido_bling: '300003', valor: 40.16, situacao: 'cancelado', situacao_label: 'Cancelado' }],
+  // 17/12 (M-1082): a 1ª parte com o nº na plataforma
+  partes: [{ pedido_bling: '300001', numeroloja: '2612162AWPSD54', valor: 40.18, situacao: 'bateu', situacao_label: 'Bateu' }, { pedido_bling: '300002', valor: 40.16, situacao: 'aguardando' }, { pedido_bling: '300003', valor: 40.16, situacao: 'cancelado', situacao_label: 'Cancelado' }],
   avisos: { tem_pedido_cancelado: true, orfao: false },
   ...extra,
 })
@@ -873,6 +947,7 @@ async function montarExtrato({ canEdit = true, movs = [MOV()], fechado = true, r
   })
   const toasts = toastsFalsos()
   const emitidos = []
+  const perguntas = []
   const estado = await setupDe(extratoSfc, {
     ...LIB, periodoDaSemana: RT.periodoDaSemana, usePlataformas: PLAT.usePlataformas,
     ref: Vue.ref, computed: Vue.computed, watch: Vue.watch, onMounted: () => {},
@@ -880,13 +955,13 @@ async function montarExtrato({ canEdit = true, movs = [MOV()], fechado = true, r
     defineEmits: () => (...a) => emitidos.push(a),
     useApi: () => ({ api: falsa.api }),
     useToasts: () => toasts,
-    confirm: () => true,
+    confirm: (pergunta) => { perguntas.push(pergunta); return true },
     window: { prompt: () => null },
   })
   estado.dia.value = '2026-11-12' // o watch lê o extrato
   await assentar()
   return {
-    p, estado, chamadas: falsa.chamadas, toasts: toasts.lista, emitidos,
+    p, estado, chamadas: falsa.chamadas, toasts: toasts.lista, emitidos, perguntas,
     async abrir(id = 'mv1') { await estado.abrir(estado.dados.value.movimentos.find((m) => m.id === id)); await assentar() },
     html: () => html(extratoSfc, { ...LIB, ...p, props: p, ...estado }),
   }
@@ -960,7 +1035,19 @@ async function testarExtrato() {
     assert.match(h, /data-desfazer-rateio/)
     m.estado.verPartes.value = true
     t = texto(await m.html())
-    assert.match(t, /300001 Bateu − 40,18/)
+    assert.match(t, /2612162AWPSD54 Bateu − 40,18/)
+    assert.match(t, /300002 aguardando − 40,16/, 'parte sem nº na plataforma: o nº que já tem')
+    // 17/12 (M-1082): "ver pedidos" leva a chave e o nº na plataforma
+    {
+      const c = montarNoCliente(extratoSfc, { ...LIB, ...m.p, props: m.p, ...m.estado })
+      const [primeira] = c.achar('data-ver-pedido-parte')
+      assert.equal(c.textoDe(primeira), '2612162AWPSD54')
+      primeira.props.onClick()
+      assert.deepEqual(m.emitidos.at(-1), ['ver-pedido', '300001', '2612162AWPSD54'])
+      c.achar('data-ver-pedido-parte')[1].props.onClick()
+      assert.deepEqual(m.emitidos.at(-1), ['ver-pedido', '300002', ''])
+      c.desmontar()
+    }
 
     // Desfazer: sem motivo (ou curto) não manda; com motivo, POST + aviso do dia reaberto.
     m.estado.pedirDesfazer()
@@ -1019,7 +1106,63 @@ async function testarExtrato() {
     assert.match(hf, /data-desfazer-rateio/, 'desfaz pelo id que veio na linha, mesmo sem o detalhe')
     assert.doesNotMatch(hf, /data-ver-pedidos-rateio/)
   }
-  console.log('PASS extrato: "Ou ratear" fora do bloco do dia fechado, só com canEdit; linha rateada sem Vincular/Classificar; Desfazer com motivo; 409')
+  // 17/12 (M-1082): UMA coluna "Pedido" (13 colunas): a linha vinculada mostra o nº na
+  // plataforma do pedido ligado; a sem vínculo, o nº da própria linha e "?"; a rateada,
+  // "rateada". "Vinculado ao pedido", Desvincular, Vincular e sugestões sem "Bling".
+  {
+    const tpl = extratoSfc.descriptor.template.content
+    const tabela = tpl.slice(tpl.indexOf('<thead class="sticky top-0 z-10">'), tpl.indexOf('v-for="m in movimentosVisiveis"'))
+    const colunas = (tabela.split('</thead>')[0].match(/<th[\s>]/g) || []).length
+    assert.equal(colunas, 13, 'o cabeçalho tem 13 colunas')
+    assert.deepEqual([...tabela.split('</thead>')[1].matchAll(/colspan="(\d+)"/g)].map((x) => Number(x[1])), [13, 13, 13], 'linhas vazias com 13')
+    assert.ok(!/Bling/.test(tpl), 'template sem "Bling"')
+    const script = extratoSfc.descriptor.scriptSetup.content
+    for (const frase of ['não é desta conta', 'do pedido Bling', 'Pedido Bling']) assert.ok(!script.includes(frase), `script sem "${frase}"`)
+    const vinculada = MOV({ id: 'mvA', tipo: 'liberacao', tipo_label: 'Liberação', descricao: null, debito: null, credito: 80, classificacao: null, classificacao_label: null, status: 'manual', pedido_bling: '300001', pedido_numeroloja: '2612162AWPSD54', pedido_situacao: 'bateu', pedido_situacao_label: 'Bateu', vinculado_por: 'fulana', vinculado_em: '2026-11-12T15:00:00Z' })
+    const solta = MOV({ id: 'mvB', tipo: 'liberacao', tipo_label: 'Liberação', descricao: null, debito: null, credito: 30, classificacao: null, classificacao_label: null, status: 'pendente', pedido_marketplace: '2000015873341921' })
+    const rateada = MOV({ id: 'mvC', classificacao: 'rateado', classificacao_label: 'Rateada entre pedidos', rateio: { id: 'r1', valor_total: 120.5, criterio: 'iguais', n_pedidos: 3, criado_por: 'fulana', criado_em: '2026-11-13T12:30:00Z' } })
+    const m = await montarExtrato({ movs: [vinculada, solta, rateada], fechado: false, rotas: {
+      'GET /api/conciliacao/movimentos/mvA/sugestoes': () => ({ sugestoes: [] }),
+      'GET /api/conciliacao/movimentos/mvB/sugestoes': () => ({ sugestoes: [{ pedido_bling: '300009', numeroloja: '2612169SUGEST1', data_pedido: '2026-11-11T12:00:00Z', total: 30, motivo: 'mesmo valor' }] }),
+      'PATCH /api/conciliacao/movimentos/mvA': () => ({ movimento: {}, status: 'pendente', pedido_numeroloja: null }),
+      'PATCH /api/conciliacao/movimentos/mvB': () => erroHttp(404, { code: 'pedido_bling_nao_encontrado', pedido: '999', loja: 'KFA' }),
+    } })
+    let h = await m.html()
+    const ths = [...h.split('<thead')[1].split('</thead>')[0].matchAll(/<th[^>]*>([^<]*)</g)].map((x) => x[1].trim())
+    assert.ok(ths.includes('Pedido') && !ths.includes('Pedido Bling') && !ths.includes('Venda ML'), `cabeçalho: ${ths.join(' | ')}`)
+    const celulas = [...h.matchAll(/<td[^>]*data-celula-pedido[^>]*>([\s\S]*?)<\/td>/g)].map((x) => texto(x[1]))
+    assert.deepEqual(celulas, ['2612162AWPSD54', '2000015873341921 ?', 'rateada'])
+    assert.doesNotMatch(texto(h), /300001/, 'o nº de hoje não aparece na tabela')
+    // a linha vinculada: "Vinculado ao pedido <nº na plataforma>", clique com os dois números
+    await m.abrir('mvA')
+    h = await m.html()
+    assert.match(texto(h), /Vinculado ao pedido 2612162AWPSD54/)
+    assert.match(texto(h), /nº na plataforma —/, 'o nº da própria linha (vazio aqui)')
+    let c = montarNoCliente(extratoSfc, { ...LIB, ...m.p, props: m.p, ...m.estado })
+    c.achar('data-vinculado-pedido')[0].props.onClick()
+    assert.deepEqual(m.emitidos.at(-1), ['ver-pedido', '300001', '2612162AWPSD54'])
+    c.achar('data-celula-pedido')[0].children.find((n) => n.tag === 'button').props.onClick({ stopPropagation() {} })
+    assert.deepEqual(m.emitidos.at(-1), ['ver-pedido', '300001', '2612162AWPSD54'], 'o nº da tabela também')
+    c.desmontar()
+    // Desvincular pergunta com o nome da plataforma + nº nela
+    await m.estado.marcar({ desvincular: true })
+    assert.equal(m.perguntas.at(-1), 'Desvincular esta linha do pedido Amazon 2612162AWPSD54? O robô não religa sozinho.')
+    // sem o nº na plataforma: o nº de hoje, sem o nome
+    m.estado.selecionado.value = { ...m.estado.selecionado.value, pedido_numeroloja: null }
+    await m.estado.marcar({ desvincular: true })
+    assert.equal(m.perguntas.at(-1), 'Desvincular esta linha do pedido 300001? O robô não religa sozinho.')
+    // a linha sem vínculo: Vincular pelo nº na plataforma e a sugestão pelo nº na plataforma
+    await m.abrir('mvB')
+    h = await m.html()
+    const t = texto(h)
+    assert.match(h, /placeholder="nº do pedido na plataforma"/)
+    assert.match(t, /sugestões do robô: 2612169SUGEST1 · 11\/11 · 30,00 mesmo valor/)
+    assert.doesNotMatch(t, /300009/, 'a sugestão não mostra o nº de hoje')
+    assert.doesNotMatch(t, /Bling/)
+    await m.estado.marcar({ pedido_bling: '999' })
+    assert.deepEqual(m.toasts.at(-1), ['erro', 'pedido 999 não achado nesta conta', undefined])
+  }
+  console.log('PASS extrato: "Ou ratear" fora do bloco do dia fechado, só com canEdit; linha rateada sem Vincular/Classificar; Desfazer com motivo; 409; coluna "Pedido" pelo nº na plataforma, ver-pedido com os dois números, sem "Bling"')
 }
 
 // ================================================================ o Resumo
@@ -1100,7 +1243,10 @@ async function testarResumo() {
     assert.deepEqual(m.chamadas.filter((c) => c.url === '/api/conciliacao/rateios').map((c) => c.query), [{ loja: 'int-a', orfao: 1 }]) // 19/11: só os órfãos, o servidor filtra
     const h2 = await m.html()
     assert.match(h2, /data-orfaos-rateio/)
-    assert.match(h2, /href="\/conciliacao\?visao=pedidos&amp;loja=Loja\+A&amp;q=300001"/)
+    // 17/12 (M-1083): o link leva o nº na plataforma no q e a chave no pedido; o texto mostra o nº na plataforma
+    assert.match(h2, /href="\/conciliacao\?visao=pedidos&amp;loja=Loja\+A&amp;q=2612162AWPSD54&amp;pedido=300001"/)
+    assert.match(h2, /href="\/conciliacao\?visao=pedidos&amp;loja=Loja\+A&amp;q=300002&amp;pedido=300002"/, 'parte sem nº na plataforma: o nº de hoje nos dois')
+    assert.match(texto(h2), /pelo Raio-X de um deles: 2612162AWPSD54 , 300002 , 300003/)
     assert.equal((h2.match(/Amazon Ads 12\/11/g) || []).length, 1, 'só o órfão')
     assert.equal(m.estado.rotuloAcao(a), 'Esconder')
   }
@@ -1131,7 +1277,24 @@ async function testarResumo() {
     assert.match(t, /= Entrou líquido nas plataformas no mês \+ 250,00 \+ 250,00/)
     assert.match(t, /a despesa rateada entre pedidos continua no caixa/)
   }
-  console.log('PASS resumo: "Ratear" só com canEdit, "Rateado para pedidos" informativo, "Ver rateios" dos órfãos, caixa do mês com o rateado')
+  // 17/12 (M-1083): Conferidos, esperando — o texto mostra o nº na plataforma; o link leva
+  // ele no q e a chave no pedido (sem o nº na plataforma: o nº de hoje nos dois).
+  {
+    const comEsperando = () => ({ ...RESUMO(), esperando: [
+      { loja: 'oliveira', pedido: '314711', numeroloja: '2612162AWPSD54', situacao_label: 'Bateu', etapa: 'pendencia', dif: null, motivo: 'celular voltando', por: 'fulana', em: null, ate: null },
+      { loja: 'balcão', pedido: '313800', numeroloja: null, situacao_label: 'Bateu', etapa: 'pendencia', dif: null, motivo: null, por: null, em: null, ate: null },
+    ] })
+    const m = await montarResumo({ rotas: { 'GET /api/conciliacao/resumo': comEsperando } })
+    m.estado.esperandoAberto.value = true
+    const h = await m.html()
+    const t = texto(h)
+    assert.match(t, /oliveira · 2612162AWPSD54 · Bateu/)
+    assert.doesNotMatch(t, /314711/, 'o nº de hoje não aparece')
+    assert.match(t, /balcão · 313800 · Bateu/)
+    assert.match(h, /href="\/conciliacao\?visao=pedidos&amp;loja=oliveira&amp;q=2612162AWPSD54&amp;pedido=314711"/)
+    assert.match(h, /href="\/conciliacao\?visao=pedidos&amp;loja=balc%C3%A3o&amp;q=313800&amp;pedido=313800"/)
+  }
+  console.log('PASS resumo: "Ratear" só com canEdit, "Rateado para pedidos" informativo, "Ver rateios" dos órfãos, caixa do mês com o rateado; órfãos e esperando pelo nº na plataforma (q) com a chave (pedido)')
 }
 
 // ================================================================ a página (Pedidos e Raio-X)
@@ -1146,10 +1309,10 @@ const PEDIDO = (extra = {}) => ({
 const RAIOX = (pedido = PEDIDO(), extra = {}) => ({
   pedido, versoes: { bling: {}, venda: {}, fatura: {}, extrato: {} }, comparativo: { linhas: [], real_rotulo: 'extrato', rodape: null, comparar: false, nota: null, frete_liquido_loja: null },
   movimentos: [], frete_pago: [], troca: null,
-  rateios: [{ rateio_id: 'r1', valor: 25.5, base: 100, descricao: 'Ads ML 09 a 15/11', criado_por: 'fulana', criado_em: '2026-11-16T12:00:00Z', criterio: 'proporcional', valor_total: 51, n_pedidos: 2, n_linhas: 1, origens: [{ tipo: 'fatura_publicidade', tipo_label: 'Product Ads (fatura do ML)', data: '2026-11-10T03:00:00Z', valor: 51 }], tem_pedido_cancelado: true, pedidos_cancelados: ['300005'], este_cancelado: false, orfao: false }],
+  rateios: [{ rateio_id: 'r1', valor: 25.5, base: 100, descricao: 'Ads ML 09 a 15/11', criado_por: 'fulana', criado_em: '2026-11-16T12:00:00Z', criterio: 'proporcional', valor_total: 51, n_pedidos: 2, n_linhas: 1, origens: [{ tipo: 'fatura_publicidade', tipo_label: 'Product Ads (fatura do ML)', data: '2026-11-10T03:00:00Z', valor: 51 }], tem_pedido_cancelado: true, pedidos_cancelados: ['300005'], pedidos_cancelados_plataforma: ['2612162AWPSD54'], este_cancelado: false, orfao: false }],
   ...extra,
 })
-async function montarPagina({ canEdit = true, rotas = {}, itens = [PEDIDO()] } = {}) {
+async function montarPagina({ canEdit = true, rotas = {}, itens = [PEDIDO()], query = {} } = {}) {
   const falsa = apiFalsa({
     'GET /api/conciliacao/lojas': () => ({ lojas: [{ conta: 'Loja A', integration_id: 'int-a', platform: 'ml', inicio: '2026-10-24', ultimo_extrato_em: null, ultimo_fatura_em: null, ultimo_recalculo_em: null, ultimo_erro: null }] }),
     'GET /api/conciliacao/pedidos': () => ({ itens, total: itens.length, resumo: { pedidos: itens.length, vendido: 0, tarifas_frete: 0, previsto: 0, recebido: 0, diferenca: 0, custo: 0, reembolso: 0, sobrou: 0, margem: null, liberados: 0, rateio: itens.reduce((x, i) => x + (i.rateio || 0), 0), com_rateio: itens.filter((i) => i.rateio).length, por_situacao: {}, por_etapa: {} } }),
@@ -1170,7 +1333,7 @@ async function montarPagina({ canEdit = true, rotas = {}, itens = [PEDIDO()] } =
     podeVerGerente: GERENTES.podeVerGerente, usePlataformas: PLAT.usePlataformas,
     useAuthStore: () => ({ user: { role: 'user', permissions: { conciliacao: { view: true } } } }),
     useRouter: () => ({ replace: async () => {}, resolve: () => ({ href: '' }) }),
-    useRoute: () => ({ query: {} }),
+    useRoute: () => ({ query }),
     confirm: () => true,
   })
   estado.visao.value = 'pedidos'
@@ -1179,14 +1342,15 @@ async function montarPagina({ canEdit = true, rotas = {}, itens = [PEDIDO()] } =
 }
 
 async function testarPagina() {
-  // O cabeçalho tem 20 colunas: as linhas vazias (carregando, erro, nenhum) também.
+  // O cabeçalho tem 18 colunas (17/12, M-1080: saíram "Pedido" e "Status Bling"): as
+  // linhas vazias (carregando, erro, nenhum) também.
   {
     const tpl = paginaSfc.descriptor.template.content
-    const tabela = tpl.slice(tpl.indexOf('Pedidos — uma linha por pedido do Bling'), tpl.indexOf('v-for="p in itens"'))
+    const tabela = tpl.slice(tpl.indexOf('Pedidos — uma linha por pedido<'), tpl.indexOf('v-for="p in itens"'))
     const linhasDoCabecalho = tabela.split('<thead')[1].split('</thead>')[0].split('<tr').slice(1)
     const grupos = [...linhasDoCabecalho[0].matchAll(/colspan="(\d+)"/g)].map((x) => Number(x[1])).reduce((a, b) => a + b, 0) + (linhasDoCabecalho[0].match(/<th(?![^>]*colspan)/g) || []).length
     const colunas = (linhasDoCabecalho[1].match(/<th[\s>]/g) || []).length
-    assert.equal(colunas, 20, 'o cabeçalho tem 20 colunas')
+    assert.equal(colunas, 18, 'o cabeçalho tem 18 colunas')
     assert.equal(grupos, colunas, 'os grupos de cima somam as colunas')
     const vazias = [...tabela.split('</thead>')[1].matchAll(/colspan="(\d+)"/g)].map((x) => Number(x[1]))
     assert.deepEqual(vazias, [colunas, colunas, colunas], 'carregando, erro e "nenhum pedido" com o colspan do cabeçalho')
@@ -1194,6 +1358,77 @@ async function testarPagina() {
     assert.match(tpl, /<template v-if="raiox\.pedido\.rateio"> − rateio \{\{ fmtMoney\(raiox\.pedido\.rateio\) \}\}<\/template> = \{\{ fmtMoney\(raiox\.pedido\.sobrou\) \}\}/, 'o termo na conta do Raio-X')
     assert.match(tpl, /<b v-if="raiox\.pedido\.sobrou != null">Sobrou: \{\{ fmtMoney\(raiox\.pedido\.recebido \?\? 0\) \}\} − custo/, 'a conta aparece sempre que há Sobrou (o cancelado sem dinheiro também)')
     assert.match(tpl, /despesa rateada entre pedidos, como Ads e ajustes \(marcado RAT\)/, 'o rodapé explica a marca')
+  }
+
+  // 17/12 (M-1080): sem "Pedido Bling", "Status Bling" nem "Bling:" na aba Pedidos e no
+  // Raio-X; o título do Raio-X usa o nº na plataforma (com o símbolo) e, sem ele, o nº
+  // que o pedido já tem (sem símbolo).
+  {
+    const tpl = paginaSfc.descriptor.template.content
+    for (const sai of ['Status Bling', 'Pedido Bling', 'Bling:', 'pedido Bling']) assert.ok(!tpl.includes(sai), `sem "${sai}" na página`)
+    const comNumero = PEDIDO({ numeroloja: '2612162AWPSD54' })
+    const m = await montarPagina({ itens: [comNumero], rotas: { 'GET /api/conciliacao/pedidos/300001': () => RAIOX(comNumero, { rateios: [] }) } })
+    await m.estado.abrir(m.estado.itens.value[0])
+    let h = await m.html()
+    let t = texto(h)
+    assert.match(t, /Raio-X do pedido 2612162AWPSD54/)
+    assert.doesNotMatch(t, /300001/, 'o nº de hoje não aparece')
+    assert.doesNotMatch(t, /Bling/, 'nem a palavra Bling')
+    assert.match(h, /<span>Raio-X do pedido <i data-icone="PlataformaSimbolo" plataforma="ml" tamanho="14" decorativo><\/i> 2612162AWPSD54<\/span>/, 'o símbolo da plataforma da aba antes do nº')
+    const balcao = PEDIDO({ numeroloja: null })
+    const b = await montarPagina({ itens: [balcao], rotas: { 'GET /api/conciliacao/pedidos/300001': () => RAIOX(balcao, { rateios: [] }) } })
+    await b.estado.abrir(b.estado.itens.value[0])
+    h = await b.html()
+    t = texto(h)
+    assert.match(t, /Raio-X do pedido 300001/, 'sem nº na plataforma: o nº que o pedido já tem')
+    assert.doesNotMatch(h, /<span>Raio-X do pedido <i data-icone="PlataformaSimbolo"/, 'e sem símbolo')
+    // revisão (18/12, regra geral da Prévia 185): sem a coluna "Pedido", a linha do balcão
+    // mostra o nº que o pedido já tem na coluna do nº (não fica sem número)
+    assert.match(h, /<td class="whitespace-nowrap px-1 py-1" data-celula-numero>300001</)
+    assert.match(await m.html(), /<td class="whitespace-nowrap px-1 py-1" data-celula-numero>2612162AWPSD54</)
+    // a troca no ML: o botão do outro pedido mostra o nº na plataforma
+    const troca = await montarPagina({ itens: [comNumero], rotas: { 'GET /api/conciliacao/pedidos/300001': () => RAIOX(comNumero, { rateios: [], troca: { papel: 'antigo', outro: PEDIDO({ pedido_bling: '300009', numeroloja: '2612169TROCA01' }), venda_inteira: 150, falta_liberar: false } }) } })
+    await troca.estado.abrir(troca.estado.itens.value[0])
+    assert.match(texto(await troca.html()), /O produto novo está no pedido 2612169TROCA01 \./)
+  }
+  // 17/12 (M-1080): o link ?q=<nº na plataforma>&pedido=<nº de hoje> abre o Raio-X da
+  // chave e deixa o nº na plataforma no campo; ?q= de um pedido que não está avisa com o q.
+  {
+    const comNumero = PEDIDO({ numeroloja: '2612162AWPSD54' })
+    const m = await montarPagina({ itens: [comNumero], query: { visao: 'pedidos', q: '2612162AWPSD54', pedido: '300001' }, rotas: { 'GET /api/conciliacao/pedidos/300001': () => RAIOX(comNumero, { rateios: [] }) } })
+    await m.estado.carregar()
+    await assentar()
+    assert.equal(m.estado.q.value, '2612162AWPSD54', 'o campo fica com o nº na plataforma')
+    assert.equal(m.estado.selecionado.value?.pedido_bling, '300001', 'abriu o pedido da chave')
+    assert.match(texto(await m.html()), /Raio-X do pedido 2612162AWPSD54/)
+    // link antigo (só o nº de hoje no q, como o da Chamados) continua abrindo
+    const antigo = await montarPagina({ itens: [comNumero], query: { visao: 'pedidos', q: '300001' }, rotas: { 'GET /api/conciliacao/pedidos/300001': () => RAIOX(comNumero, { rateios: [] }) } })
+    await antigo.estado.carregar()
+    await assentar()
+    assert.equal(antigo.estado.selecionado.value?.pedido_bling, '300001')
+    // só o nº na plataforma no q: acha pelo numeroloja
+    const soQ = await montarPagina({ itens: [comNumero], query: { visao: 'pedidos', q: '2612162AWPSD54' }, rotas: { 'GET /api/conciliacao/pedidos/300001': () => RAIOX(comNumero, { rateios: [] }) } })
+    await soQ.estado.carregar()
+    await assentar()
+    assert.equal(soQ.estado.selecionado.value?.pedido_bling, '300001')
+    const fora = await montarPagina({ itens: [], query: { visao: 'pedidos', q: '999' } })
+    await fora.estado.carregar()
+    await assentar()
+    assert.match(fora.estado.avisoPedido.value, /^O pedido 999 não está na Conciliação\./)
+  }
+
+  // 17/12 (M-1082): do Extrato, "ver pedido" põe no campo o nº na plataforma (sem ele, o
+  // nº de hoje); a aba Pedidos busca pelos dois no servidor.
+  {
+    const m = await montarPagina()
+    m.estado.visao.value = 'extrato'
+    m.estado.verPedido('300001', '2612162AWPSD54')
+    assert.equal(m.estado.visao.value, 'pedidos')
+    assert.equal(m.estado.q.value, '2612162AWPSD54')
+    m.estado.verPedido('300001', '')
+    assert.equal(m.estado.q.value, '300001')
+    m.estado.verPedido('300002')
+    assert.equal(m.estado.q.value, '300002')
   }
 
   // A lista: a marca RAT; vazia, o colspan renderizado bate com o cabeçalho.
@@ -1205,7 +1440,7 @@ async function testarPagina() {
     assert.match(texto(h), /1 com rateio \(RAT\) · 25,50/, 'a soma do rateio no resumo da lista')
     const vazia = await montarPagina({ itens: [] })
     h = await vazia.html()
-    assert.match(h, /colspan="20"[^>]*>nenhum pedido com esse filtro</)
+    assert.match(h, /colspan="18"[^>]*>nenhum pedido com esse filtro</)
   }
 
   // O Raio-X: a conta com "− rateio", o bloco "Rateios recebidos", o aviso de pedido
@@ -1220,7 +1455,9 @@ async function testarPagina() {
     assert.match(t, /Rateios recebidos Ads ML 09 a 15\/11 − 25,50/)
     assert.match(t, /51,00 entre 2 pedidos · proporcional ao valor do pedido · rateado por fulana em 16\/11/)
     assert.match(h, /data-aviso-rateio-cancelado/)
-    assert.match(t, /O pedido 300005 deixou de ser venda depois do rateio/)
+    // 17/12 (M-1083): o aviso mostra o nº na plataforma (o Refazer segue pelo 300005)
+    assert.match(t, /O pedido 2612162AWPSD54 deixou de ser venda depois do rateio/)
+    assert.doesNotMatch(t, /300005 deixou/)
     assert.match(t, /Product Ads \(fatura do ML\) 10\/11/, 'as linhas de origem resumidas')
     assert.match(h, /data-desfazer-rateio/)
     assert.match(h, /data-refazer-rateio/)
@@ -1327,7 +1564,7 @@ async function testarPagina() {
     assert.equal(m.estado.diaBrt('2026-10-31'), '2026-10-31', 'o dia puro passa como está')
     assert.equal(m.estado.diaBrt(null), '')
   }
-  console.log('PASS página: colspan = cabeçalho (20), marca RAT, "− rateio" no Raio-X, Rateios recebidos com aviso, Desfazer e Refazer')
+  console.log('PASS página: colspan = cabeçalho (18), sem Bling, Raio-X pelo nº na plataforma, link ?q=&pedido=, marca RAT, "− rateio" no Raio-X, Rateios recebidos com aviso, Desfazer e Refazer')
 }
 
 async function principal() {
@@ -1336,6 +1573,7 @@ async function principal() {
   await testarDialogo()
   await testarExtrato()
   await testarResumo()
+  testarArquivosM1081()
   await testarPagina()
 }
 principal().catch((error) => {

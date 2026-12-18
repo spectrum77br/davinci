@@ -119,8 +119,12 @@ def build_margem_xlsx(
     colunas: list[tuple[str, Callable[[Mapping], object], str | None]] = [
         ("Data", lambda r: _data(r["data"]), _DATA),
         ("Hora", lambda r: _hora(r["pedido_entrou_em"]), None),
-        ("Pedido Bling", lambda r: r["pedido_bling"] or "", None),
-        ("Pedido Marketplace", lambda r: r["pedido_marketplace"] or "", None),
+        # 17/12 (M-1071): sem "Pedido Bling"; o nº na plataforma (balcão: o nº do pedido)
+        (
+            "Pedido Marketplace",
+            lambda r: r["pedido_marketplace"] or r["pedido_bling"] or "",
+            None,
+        ),
         ("Plataforma", lambda r: (r["plataforma"] or "").upper(), None),
         ("Conta", _conta, None),
         ("Segmento", lambda r: r["pricing_leaf_segment_name"] or "", None),

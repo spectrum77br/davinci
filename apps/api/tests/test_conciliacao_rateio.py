@@ -571,6 +571,7 @@ async def test_a_iguais_grava_e_o_centavo_vai_pro_de_maior_base(db, make_user, a
     assert corpo["avisos"] == {
         "tem_pedido_cancelado": False,
         "pedidos_cancelados": [],
+        "pedidos_cancelados_plataforma": [],
         "orfao": False,
     }
     linha = await _linha(db, c.movs["ads_ml"].id)
@@ -639,6 +640,8 @@ async def test_b_proporcional_e_base_zero(db, make_user, auth_as, client):
     d = r.json()["detail"]
     assert d["code"] == "base_zero" and d["pedidos"] == ["301002"]
     assert "partes iguais" in d["mensagem"] and d["message"] == d["mensagem"]
+    # 17/12 (M-1070): o nº na plataforma junto e "Bling" fora do texto
+    assert d["pedidos_plataforma"] == ["2000010000002"] and "Bling" not in d["mensagem"]
     r = await _ratear(client, c, ["ads_ml"], ["301001", "301002"], "proporcional")
     assert r.status_code == 422 and r.json()["detail"]["code"] == "base_zero"
     # com partes iguais passa
@@ -666,6 +669,9 @@ async def test_c_digitado(db, make_user, auth_as, client):
     assert r.status_code == 422 and r.json()["detail"]["code"] == "parte_invalida"
     r = await previa([{"pedido_id": ida, "valor": 100}])
     assert r.status_code == 422 and r.json()["detail"]["code"] == "partes_nao_batem"
+    # 17/12 (M-1070): "faltando" também pelo nº na plataforma
+    assert r.json()["detail"]["faltando"] == ["301002"]
+    assert r.json()["detail"]["faltando_plataforma"] == ["2000010000002"]
     r = await previa(None)
     assert r.status_code == 422 and r.json()["detail"]["code"] == "partes_obrigatorias"
     # NaN (texto ou o literal do JSON) e infinito: 422, nunca 500 — nem na gravação
@@ -788,9 +794,12 @@ async def test_d_pedidos_que_nao_podem_receber(db, make_user, auth_as, client):
     inexistente = "00000000-0000-0000-0000-00000000abcd"
     r = await previa([a, inexistente])
     assert r.status_code == 422 and r.json()["detail"]["pedidos"] == [inexistente]
+    # 17/12 (M-1070): id desconhecido segue o id também na lista nova
+    assert r.json()["detail"]["pedidos_plataforma"] == [inexistente]
     r = await previa([a, a])
     assert r.status_code == 422 and r.json()["detail"]["code"] == "pedido_repetido"
     assert r.json()["detail"]["pedidos"] == ["301001"]
+    assert r.json()["detail"]["pedidos_plataforma"] == ["2000010000001"]
     r = await previa([])
     assert r.status_code == 422 and r.json()["detail"]["code"] == "sem_pedidos"
     # gravação recusa igual (e não marca a linha)
@@ -914,7 +923,12 @@ async def test_d_pedido_que_mudou_no_bling_desde_a_ultima_rodada_nao_recebe(
     d = r.json()["detail"]
     assert d["code"] == "pedido_nao_pode_receber" and d["pedidos"] == ["301003"]
     assert d["detalhes"][0]["situacao"] == como
-    assert "mudou no Bling" in d["mensagem"] and d["mensagem"] == d["message"]
+    # 17/12 (M-1070): sem "Bling" no texto e o nº na plataforma junto
+    assert "mudou desde a última rodada" in d["mensagem"] and d["mensagem"] == d["message"]
+    assert "Bling" not in d["mensagem"] and "Bling" not in d["detalhes"][0]["motivo"]
+    assert d["detalhes"][0]["motivo"].endswith("(mudou desde a última rodada)")
+    assert d["pedidos_plataforma"] == ["2000010000003"]
+    assert d["detalhes"][0]["numeroloja"] == "2000010000003"
     # nada gravado
     assert (await _linha(db, c.movs["ads_ml"].id)).classificacao == "publicidade"
     assert (await db.execute(select(ConciliacaoRateio))).first() is None
@@ -937,7 +951,8 @@ async def test_e_linhas_que_nao_podem_ser_rateadas(db, make_user, auth_as, clien
     await db.commit()
     auth_as(await _editor(make_user))
     casos = {
-        "lib1": "já está vinculada ao pedido 301001",
+        # 17/12 (M-1070): nome da plataforma + nº nela
+        "lib1": "já está vinculada ao pedido Mercado Livre 2000010000001",
         "saque": "saque não é despesa",
         "reserva": "reserva vai e volta: não é despesa",
         "fatura_ml": "pagamento da fatura do ML (o Ads já entra pelas linhas da fatura)",
@@ -1316,8 +1331,11 @@ async def test_k_devolvido_antes_de_liquidar_depois_avisa_e_mostra_o_rotulo(
     await db.commit()
     corpo = (await client.get(f"/api/conciliacao/rateios/{rid}")).json()
     assert corpo["avisos"]["pedidos_cancelados"] == ["301003"]
+    # 17/12 (M-1070): os mesmos pelo nº na plataforma
+    assert corpo["avisos"]["pedidos_cancelados_plataforma"] == ["2000010000003"]
     parte_c = next(p for p in corpo["partes"] if p["pedido_bling"] == "301003")
     assert parte_c["cancelado"] is True and parte_c["ativa"]
+    assert parte_c["numeroloja"] == "2000010000003"
     assert parte_c["situacao_label"] == "Devolvido, aguarda a liquidação"
     parte_a = next(p for p in corpo["partes"] if p["pedido_bling"] == "301001")
     assert parte_a["cancelado"] is False
@@ -1342,12 +1360,20 @@ async def test_k_pedido_cancelado_depois_fica_com_a_parte_e_avisa(db, make_user,
     corpo = r.json()
     assert corpo["tem_pedido_cancelado"] is True
     assert corpo["avisos"]["pedidos_cancelados"] == ["301003"]
+    assert corpo["avisos"]["pedidos_cancelados_plataforma"] == ["2000010000003"]
     parte_c = next(p for p in corpo["partes"] if p["pedido_bling"] == "301003")
     assert parte_c["cancelado"] is True and parte_c["situacao"] == "cancelado" and parte_c["ativa"]
+    assert [p["numeroloja"] for p in corpo["partes"]] == [
+        "2000010000001",
+        "2000010000002",
+        "2000010000003",
+    ]
     # Raio-X do pedido cancelado avisa (a tela oferece Refazer)
     rx = (await client.get("/api/conciliacao/pedidos/301003", params={"loja": "jlas2"})).json()
     assert rx["rateios"][0]["este_cancelado"] is True
     assert rx["rateios"][0]["tem_pedido_cancelado"] is True
+    assert rx["rateios"][0]["pedidos_cancelados"] == ["301003"]
+    assert rx["rateios"][0]["pedidos_cancelados_plataforma"] == ["2000010000003"]
     # o Resultado do mês não perde a parte do cancelado (vai à parte)
     from app.routers.conciliacao import _resultado_mes
 
@@ -2079,12 +2105,13 @@ async def test_p_pedidos_raio_x_e_excel_mostram_o_rateio(db, make_user, auth_as,
     r = await client.post("/api/conciliacao/export.xlsx", params={"loja": "jlas2"})
     assert r.status_code == 200
     linhas = list(load_workbook(BytesIO(r.content)).active.iter_rows(values_only=True))
-    col, col_ped = linhas[0].index("Rateio"), linhas[0].index("Pedido Bling")
+    # 17/12 (M-1069): o pedido sai pelo nº na plataforma
+    col, col_ped = linhas[0].index("Rateio"), linhas[0].index("Pedido na plataforma")
     assert linhas[0][col + 1] == "Sobrou"
     assert {x[col_ped]: x[col] for x in linhas[1:]} == {
-        "301001": 65.0,
-        "301002": 65.0,
-        "301003": None,
+        "2000010000001": 65.0,
+        "2000010000002": 65.0,
+        "2000010000003": None,
     }
 
 

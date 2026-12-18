@@ -47,6 +47,10 @@ type RaioX = {
 const props = defineProps<{
   open: boolean
   pedido: string
+  // 17/12 (M-1081): o nº que o título mostra (na plataforma; balcão: o nº do pedido) e a
+  // plataforma do símbolo. A rota segue pelo `pedido` (o nº de hoje).
+  numero?: string
+  plataforma?: string | null
 }>()
 
 const emit = defineEmits<{ (e: 'close'): void }>()
@@ -56,6 +60,9 @@ const { api } = useApi()
 const loading = ref(false)
 const errorMsg = ref<string | null>(null)
 const data = ref<RaioX | null>(null)
+// O título: o nº na plataforma com o símbolo; sem ele (balcão), o nº do pedido, sem símbolo.
+const numeroDoTitulo = computed(() => props.numero || data.value?.pedido_marketplace || props.pedido)
+const temMarketplace = computed(() => !!data.value?.pedido_marketplace || (!!props.numero && props.numero !== props.pedido))
 
 watch(() => props.open, (open) => {
   if (open) {
@@ -164,11 +171,10 @@ const diverge = computed(() => {
     <div class="bg-background border rounded-lg w-full max-w-2xl p-5 space-y-4 max-h-[90vh] overflow-y-auto">
       <div class="flex items-start">
         <div>
-          <h2 class="text-lg font-semibold">Raio-X do saldo — pedido {{ pedido }}</h2>
+          <h2 class="text-lg font-semibold">Raio-X do saldo — pedido <PlataformaSimbolo v-if="temMarketplace" :plataforma="plataforma || data?.plataforma" :tamanho="16" decorativo /> {{ numeroDoTitulo }}</h2>
           <p v-if="data" class="text-xs text-muted-foreground">
             <span class="uppercase">{{ data.plataforma || '—' }}</span>
             <template v-if="data.conta"> · {{ data.conta }}</template>
-            <template v-if="data.pedido_marketplace"> · mkt {{ data.pedido_marketplace }}</template>
             · {{ fmtDate(data.data) }}
             <template v-if="data.situacao"> · {{ data.situacao }}</template>
           </p>

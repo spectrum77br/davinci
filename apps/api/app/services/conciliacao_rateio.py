@@ -147,11 +147,12 @@ def e_do_extrato(origem: str | None) -> bool:
     return origem in ORIGENS_EXTRATO
 
 
-def motivo_nao_rateavel(m: Any, inicio: date) -> str | None:
+def motivo_nao_rateavel(m: Any, inicio: date, numero: str | None = None) -> str | None:
     """Por que a linha NÃO pode ser rateada (None = pode). A linha já rateada é tratada
-    à parte (409 `linha_rateada`)."""
+    à parte (409 `linha_rateada`). `numero`: como o pedido ligado aparece na tela
+    (17/12, M-1070: nome da plataforma + nº nela); sem ele, o nº de hoje."""
     if m.pedido_bling:
-        return f"já está vinculada ao pedido {m.pedido_bling}"
+        return f"já está vinculada ao pedido {numero or m.pedido_bling}"
     if valor_da_linha(m) <= ZERO:
         return "é crédito (ou zero), não despesa"
     dia = dia_da_linha(m)
@@ -304,8 +305,8 @@ def calcular_partes(
         if sem_base:
             raise RateioInvalido(
                 "base_zero",
-                "pedido sem total no Bling não entra no proporcional: tire o pedido ou use "
-                "partes iguais",
+                "pedido sem total não entra no proporcional: tire o pedido ou use partes "
+                "iguais",
                 pedidos=sem_base,
             )
         soma_bases = sum((a.base for a in alvos if a.base is not None), ZERO)

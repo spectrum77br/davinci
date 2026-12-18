@@ -319,7 +319,9 @@ async def test_lista_e_excel_usam_a_minima_da_conta_e_da_categoria(
     planilha = load_workbook(BytesIO(resp.content)).active
     cabecalho, *dados = list(planilha.iter_rows(values_only=True))
     por_pedido = {
-        d["Pedido Bling"]: d for d in (dict(zip(cabecalho, r, strict=True)) for r in dados)
+        # 17/12 (M-1071): o "Pedido Bling" saiu; sem nº na plataforma vale o nº do pedido
+        d["Pedido Marketplace"]: d
+        for d in (dict(zip(cabecalho, r, strict=True)) for r in dados)
     }
     assert por_pedido["312101"]["Margem Mínima"] is not None
     assert por_pedido["312101"]["Margem Mínima"] == 0

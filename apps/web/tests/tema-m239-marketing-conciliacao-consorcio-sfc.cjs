@@ -138,7 +138,7 @@ for (const rel of ['pages/conciliacao.vue', 'components/ContasConsorcio.vue', 'c
   assert.ok(!t.includes('font-normal text-slate-300'), 'texto da direita preto')
   assert.equal(conta(t, /<table class="tabela-padrao w-full border-collapse">/g), 3, 'Pedidos, comparativo e movimentos')
   // Pedidos: sem hover, sem âmbar; a vermelha e a escolhida ficam
-  const ped = t.slice(t.indexOf('<span>Pedidos — uma linha por pedido do Bling</span>'), t.indexOf('<span>Raio-X'))
+  const ped = t.slice(t.indexOf('<span>Pedidos — uma linha por pedido</span>'), t.indexOf('<span>Raio-X'))
   assert.ok(!ped.includes('hover:bg-muted/60') && !ped.includes('bg-amber-50/60'), 'sem hover próprio e sem linha âmbar')
   assert.match(ped, /'bg-red-50 dark:bg-red-950\/20'/, 'a vermelha fica')
   assert.match(ped, /:aria-selected="selecionado\?\.pedido_bling === p\.pedido_bling"/, 'a escolhida não pinta com o mouse')
@@ -249,7 +249,9 @@ assert.match(tplDe('components/ConciliacaoResumo.vue'), /:aria-selected="d\.dia 
     const tdCom = (h, cls) => conta(h, new RegExp(`<td[^>]*class="[^"]*\\b${cls}\\b[^"]*"`, 'g'))
     const bFora = await renderB(false)
     const bDentro = await renderB(true)
-    assert.deepEqual(['text-right', 'text-muted-foreground', 'font-medium', 'text-left', 'text-center'].map((c) => tdCom(bFora, c)), [12, 7, 5, 0, 1], '/margem: corpo como antes')
+    // 17/12 (M-1081): saiu a coluna "Número" (font-medium) e o "Pedido Marketplace" ficou com o
+    // font-medium dela (era cinza): uma célula cinza a menos, o resto como antes
+    assert.deepEqual(['text-right', 'text-muted-foreground', 'font-medium', 'text-left', 'text-center'].map((c) => tdCom(bFora, c)), [12, 6, 5, 0, 1], '/margem: corpo como antes (sem a coluna Número)')
     assert.deepEqual(['text-right', 'text-muted-foreground', 'font-medium'].map((c) => tdCom(bDentro, c)), [0, 0, 0], 'embutida: corpo sem direita, cinza e meio-negrito próprios')
     assert.equal(tdCom(bDentro, 'text-left'), 2, 'embutida: à esquerda só Produto e Observação')
     assert.match(bDentro, /<td class="px-2 py-1 whitespace-nowrap text-center">/, 'embutida: Data no centro (a comum poria a 1ª coluna à esquerda)')

@@ -1739,6 +1739,15 @@ async def test_painel_exporta_excel(db, make_user, auth_as, client):
     loja, _integ = await _loja(db, make_user)
     # 16/10, revisão: observação que parece fórmula e com caractere de controle
     db.add(await _pedido_conciliado(loja, observacao='=HYPERLINK("http://x")\x07 conferir'))
+    # 17/12 (M-1069): pedido sem nº na plataforma (balcão) sai com o nº que já tem
+    db.add(
+        await _pedido_conciliado(
+            loja,
+            pedido_bling="313800",
+            numeroloja=None,
+            data_pedido=datetime(2026, 9, 30, 12, tzinfo=UTC),
+        )
+    )
     await db.commit()
     auth_as(await make_user(permissions={"conciliacao": {"view": True}}))
     r = await client.post("/api/conciliacao/export.xlsx", params={"loja": "jlas2"})
@@ -1751,10 +1760,13 @@ async def test_painel_exporta_excel(db, make_user, auth_as, client):
     ws = load_workbook(BytesIO(r.content)).active
     linhas = list(ws.iter_rows(values_only=True))
     assert (
-        linhas[0][1] == "Pedido Bling"
-        and linhas[1][1] == "301102"
+        linhas[0][1] == "Pedido na plataforma"
+        and linhas[1][1] == "2000018405611066"
         and linhas[1][linhas[0].index("Liberado em")] == "10/10/2026 06:00"
     )
+    # 17/12 (M-1069): sem "Pedido Bling" e sem "Status Bling"; o balcão sai com o nº dele
+    assert "Pedido Bling" not in linhas[0] and "Status Bling" not in linhas[0]
+    assert linhas[2][1] == "313800"
     assert (
         linhas[0][linhas[0].index("Extras (cupom, parcelamento, outros)")]
         and linhas[1][linhas[0].index("Extras (cupom, parcelamento, outros)")] == 115.64
@@ -2065,6 +2077,93 @@ async def test_extrato_vincular_classificar_e_fechar_o_dia(db, make_user, auth_a
         f"/api/conciliacao/movimentos/{pend.id}", json={"classificacao": "ajuste"}
     )
     assert r.status_code == 403
+
+
+async def test_vincular_pelo_numero_da_plataforma(db, make_user, auth_as, client):
+    """17/12 (M-1069): o Vincular aceita o nº do pedido na plataforma (o nº de hoje segue
+    valendo). Pack com 2 pedidos → 409 sem gravar; nº de outra conta → 404. O Extrato
+    traz o nº na plataforma do pedido ligado e a busca por ele acha a linha."""
+    loja, _integ = await _loja(db, make_user)
+    movs = await _dia_de_exemplo(db, loja)
+    db.add_all(
+        [
+            _pedido_bling(
+                "301500", "2000018600988674", datetime(2026, 10, 2, 12, tzinfo=UTC), "48.00", 20.0
+            ),
+            _pedido_bling(
+                "301102", "2000018405611066", datetime(2026, 10, 1, 12, tzinfo=UTC), "880.98", 1.0
+            ),
+            _pedido_bling(
+                "299520", "2000018737867860", datetime(2026, 9, 28, 12, tzinfo=UTC), "459.00", 1.0
+            ),
+            # pack do ML: dois pedidos com o mesmo nº na plataforma
+            _pedido_bling(
+                "301600", "2000099999999999", datetime(2026, 10, 2, 12, tzinfo=UTC), "10.00", 1.0
+            ),
+            _pedido_bling(
+                "301601", "2000099999999999", datetime(2026, 10, 2, 12, tzinfo=UTC), "20.00", 1.0
+            ),
+            # outra conta (outra loja do Bling)
+            _pedido_bling(
+                "301700",
+                "2000077777777777",
+                datetime(2026, 10, 2, 12, tzinfo=UTC),
+                "48.00",
+                1.0,
+                loja="204000999",
+            ),
+        ]
+    )
+    # segunda linha do mesmo pedido (um item a mais): continua UM pedido
+    segundo_item = _pedido_bling(
+        "301500", "2000018600988674", datetime(2026, 10, 2, 12, tzinfo=UTC), "48.00", 20.0
+    )
+    segundo_item.item_index = 1
+    # revisão (18/12): linha de item velha, sem bling_id, também não vira "outro pedido"
+    segundo_item.bling_id = None
+    db.add(segundo_item)
+    await db.commit()
+    auth_as(await make_user(permissions={"conciliacao": {"view": True, "edit": True}}))
+    pend = movs["pendente"]
+    url = f"/api/conciliacao/movimentos/{pend.id}"
+    # pack: 409 com as opções e sem gravar
+    r = await client.patch(url, json={"pedido_bling": " 2000099999999999 "})
+    assert r.status_code == 409, r.text
+    d = r.json()["detail"]
+    assert d["code"] == "pedido_ambiguo" and d["pedido"] == "2000099999999999"
+    assert d["opcoes"] == [
+        {"pedido_bling": "301600", "numeroloja": "2000099999999999"},
+        {"pedido_bling": "301601", "numeroloja": "2000099999999999"},
+    ]
+    assert "Bling" not in d["mensagem"] and "301600, 301601" in d["mensagem"]
+    await db.refresh(pend)
+    assert pend.pedido_bling is None
+    # nº de outra conta: 404 como hoje
+    r = await client.patch(url, json={"pedido_bling": "2000077777777777"})
+    assert r.status_code == 404 and r.json()["detail"]["code"] == "pedido_bling_nao_encontrado"
+    # pelo nº na plataforma (com duas linhas de item): grava o nº de hoje
+    r = await client.patch(url, json={"pedido_bling": "2000018600988674"})
+    assert r.status_code == 200, r.text
+    assert r.json()["movimento"]["pedido_bling"] == "301500" and r.json()["status"] == "manual"
+    assert r.json()["pedido_numeroloja"] == "2000018600988674"
+    await db.refresh(pend)
+    assert pend.bling_id == 3015000  # o bling_id do pedido, não o vazio da linha velha
+    # o nº de hoje continua valendo e devolve o nº na plataforma também
+    r = await client.patch(url, json={"pedido_bling": "301500"})
+    assert r.status_code == 200 and r.json()["pedido_numeroloja"] == "2000018600988674"
+    # Extrato: o nº na plataforma do pedido ligado (a rodada já pôs o 301500 na
+    # Conciliação) e a busca por ele
+    r = await client.get(
+        "/api/conciliacao/extrato",
+        params={"loja": "jlas2", "dia": "2026-10-13", "q": "2000018600988674"},
+    )
+    assert r.status_code == 200, r.text
+    linha = next(x for x in r.json()["movimentos"] if x["id"] == str(pend.id))
+    assert linha["pedido_bling"] == "301500"
+    assert linha["pedido_numeroloja"] == "2000018600988674"
+    # desvincular: sem nº
+    r = await client.patch(url, json={"desvincular": True})
+    assert r.status_code == 200 and r.json()["pedido_numeroloja"] is None
 
 
 # --- resumo (tela de entrada) e fechamento do mês (passo 2d) -----------------
@@ -5230,6 +5329,8 @@ async def test_conferido_tira_do_onde_agir_ate_mudar_algo(db, make_user, auth_as
     assert [(e["pedido"], e["motivo"]) for e in resumo["esperando"]] == [
         ("306090", "celular voltando")
     ]
+    # 17/12 (M-1069): o nº na plataforma vai junto ("pedido" continua a chave)
+    assert resumo["esperando"][0]["numeroloja"] == "A1"
     assert resumo["cartoes"]["vencidos"] == 1
 
     # data de volta hoje (ou antes) não vale

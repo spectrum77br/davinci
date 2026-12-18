@@ -2677,8 +2677,9 @@ async def _zerar_custo(
 
 _COLUNAS_XLSX = [
     ("Data", "data_pedido"),
-    ("Pedido Bling", "pedido_bling"),
-    ("Venda ML", "numeroloja"),
+    # 17/12 (M-1069): o nº do pedido na plataforma (sem ele, o nº que o pedido já tem); o
+    # "Pedido Bling" e o "Status Bling" saíram da planilha
+    ("Pedido na plataforma", "numeroloja"),
     ("Pack", "pack_id"),
     ("Conta", "conta"),
     ("Bling total", "bling_total"),
@@ -2712,7 +2713,6 @@ _COLUNAS_XLSX = [
     ("Margem", "margem"),
     ("Situação", "situacao_label"),
     ("Motivo", "motivo"),
-    ("Status Bling", "situacao_bling"),
     ("Etapa", "etapa_label"),
     ("Etapa em", "etapa_em"),
     ("Etapa por", "etapa_por"),
@@ -2781,6 +2781,8 @@ async def exportar_xlsx(
         linha = []
         for _, campo in _COLUNAS_XLSX:
             v = out.get(campo)
+            if campo == "numeroloja":
+                v = v or out.get("pedido_bling")  # balcão: o nº que o pedido já tem
             if isinstance(v, str) and len(v) >= 19 and v[4] == "-" and "T" in v:
                 try:
                     v = datetime.fromisoformat(v).astimezone(_BRT).strftime("%d/%m/%Y %H:%M")
@@ -3431,6 +3433,9 @@ async def extrato_do_dia(
             continue
         if mostrar == "sem_pedido" and m.pedido_bling:
             continue
+        # 17/12 (M-1069): o pedido ligado entra antes da busca (o nº dele na plataforma
+        # acha a linha ligada à mão) e vai na resposta
+        ped = pedidos.get(m.pedido_bling or "")
         if q:
             termo = q.strip().lower()
             if (
@@ -3439,6 +3444,7 @@ async def extrato_do_dia(
                     str(x or "")
                     for x in (
                         m.pedido_bling,
+                        ped.numeroloja if ped else None,
                         m.pedido_marketplace,
                         m.pack_id,
                         m.pagamento_id,
@@ -3448,7 +3454,6 @@ async def extrato_do_dia(
                 ).lower()
             ):
                 continue
-        ped = pedidos.get(m.pedido_bling or "")
         linhas.append(
             {
                 **_movimento_out(m),
@@ -3464,6 +3469,7 @@ async def extrato_do_dia(
                 "pedido_situacao": ped.situacao if ped else None,
                 "pedido_situacao_label": rotulo_situacao(ped) if ped else None,
                 "pedido_etapa": ped.etapa if ped else None,
+                "pedido_numeroloja": ped.numeroloja if ped else None,
                 # reserva: True = retida (aparece sempre); False = par fechado (pode esconder)
                 "reserva_aberta": reserva_aberta.get(m.id),
                 # fatura do ML: parte do débito paga com o segurado pra dívida (19/10)
@@ -3699,6 +3705,7 @@ async def marcar_movimento(
         raise HTTPException(status.HTTP_409_CONFLICT, detail=_ERRO_LINHA_RATEADA)
     agora = datetime.now(UTC)
     quem = nome_do_usuario(user)[:120]
+    numeroloja_achado: str | None = None
     # Dia fechado não se mexe: reabre primeiro (15/10, Vinicius).
     dia_mov = m.data.astimezone(_BRT).date()
     fechado = (
@@ -3730,16 +3737,56 @@ async def marcar_movimento(
         lojas_bling = await bling_store_ids_da_loja(
             session, await session.get(Integration, m.integration_id)
         )
+        digitado = body.pedido_bling.strip()
         alvo = (
             await session.execute(
-                select(BlingOrder.numero, BlingOrder.bling_id)
+                select(BlingOrder.numero, BlingOrder.bling_id, BlingOrder.numeroloja)
                 .where(
-                    BlingOrder.numero == body.pedido_bling.strip(),
+                    BlingOrder.numero == digitado,
                     BlingOrder.loja.in_(lojas_bling or {"-"}),
                 )
                 .limit(1)
             )
         ).first()
+        if alvo is None and digitado:
+            # 17/12 (M-1069): o nº do pedido na plataforma também vincula. Uma linha por
+            # item no bling_orders: conta o nº de pedido DISTINTO (agrupa por número; um item
+            # com bling_id vazio não vira "outro pedido"); pack do ML com 2 ou mais pedidos não
+            # escolhe sozinho
+            from sqlalchemy import func
+
+            achados = (
+                await session.execute(
+                    select(
+                        BlingOrder.numero,
+                        func.max(BlingOrder.bling_id),
+                        func.max(BlingOrder.numeroloja),
+                    )
+                    .where(
+                        BlingOrder.numeroloja == digitado,
+                        BlingOrder.numero.isnot(None),
+                        BlingOrder.loja.in_(lojas_bling or {"-"}),
+                    )
+                    .group_by(BlingOrder.numero)
+                    .order_by(BlingOrder.numero)
+                )
+            ).all()
+            if len(achados) > 1:
+                raise HTTPException(
+                    status.HTTP_409_CONFLICT,
+                    detail={
+                        "code": "pedido_ambiguo",
+                        "pedido": digitado,
+                        "opcoes": [
+                            {"pedido_bling": str(a[0]), "numeroloja": a[2]} for a in achados
+                        ],
+                        "mensagem": (
+                            f"o nº {digitado} é de {len(achados)} pedidos nesta conta: "
+                            f"digite um destes: {', '.join(str(a[0]) for a in achados)}"
+                        ),
+                    },
+                )
+            alvo = achados[0] if achados else None
         if alvo is None:
             raise HTTPException(
                 status.HTTP_404_NOT_FOUND,
@@ -3750,6 +3797,7 @@ async def marcar_movimento(
                 },
             )
         m.pedido_bling, m.bling_id = str(alvo[0]), alvo[1]
+        numeroloja_achado = alvo[2]
         m.classificacao = None
         m.vinculado_por = quem
         m.vinculado_em = agora
@@ -3769,7 +3817,23 @@ async def marcar_movimento(
     await recalcular_loja(session, loja)
     await session.commit()
     await session.refresh(m)
-    return {"movimento": _movimento_out(m), "status": _status_movimento(m, None)}
+    # 17/12 (M-1069): o nº do pedido ligado na plataforma, para a tela escrever "Vinculado
+    # ao pedido <nº>" (o da Conciliação; sem ele, o do pedido achado)
+    pedido_numeroloja: str | None = None
+    if m.pedido_bling:
+        pedido_numeroloja = (
+            await session.execute(
+                select(ConciliacaoPedido.numeroloja).where(
+                    ConciliacaoPedido.integration_id == m.integration_id,
+                    ConciliacaoPedido.pedido_bling == m.pedido_bling,
+                )
+            )
+        ).scalar_one_or_none() or numeroloja_achado
+    return {
+        "movimento": _movimento_out(m),
+        "status": _status_movimento(m, None),
+        "pedido_numeroloja": pedido_numeroloja,
+    }
 
 
 @router.post("/dias/{dia}/fechar")
@@ -5015,6 +5079,8 @@ async def montar_resumo(session: AsyncSession, dia: date | None = None) -> dict[
                 {
                     "loja": loja.conta,
                     "pedido": p.pedido_bling,
+                    # 17/12 (M-1069): o nº na plataforma para a tela ("pedido" é a chave)
+                    "numeroloja": p.numeroloja,
                     "situacao_label": rotulo_situacao(p),
                     "etapa": p.etapa,
                     "dif": _num(p.dif_previsto_recebido),
@@ -7713,6 +7779,18 @@ from app.models import (  # noqa: E402
     ConciliacaoRateioParte,
 )
 from app.services import conciliacao_rateio as rat  # noqa: E402
+
+# 17/12 (M-1070): nome da plataforma nos textos ("pedido Shopee 2612162AWPSD54")
+_NOME_PLATAFORMA = {
+    "ml": "Mercado Livre",
+    "shopee": "Shopee",
+    "tiktok": "TikTok Shop",
+    "amazon": "Amazon",
+    "temu": "Temu",
+    "shein": "Shein",
+    "magalu": "Magalu",
+    "carrefour": "Carrefour",
+}
 from app.services.conciliacao_dias import reabrir_dias  # noqa: E402
 
 # Só Conciliação em editar (a tela pede useCan conciliacao edit; o _PERM_PAINEL_EDIT
@@ -7856,8 +7934,26 @@ async def _montar_rateio(
             linhas=[str(i) for i in ja_rateadas],
             rateios=sorted({str(o.rateio_id) for o in ja_rateadas.values()}),
         )
+    # 17/12 (M-1070): a linha já vinculada diz o pedido pelo nº na plataforma ("pedido
+    # Shopee 2612162AWPSD54"); sem ele, o nº de hoje sem nome. Uma consulta só.
+    numero_da_linha: dict[str, str] = {}
+    ligados = {m.pedido_bling for m in movs if m.pedido_bling}
+    if ligados:
+        nome_plat = _NOME_PLATAFORMA.get(str(loja.platform), "")
+        for num, nl in (
+            await session.execute(
+                select(ConciliacaoPedido.pedido_bling, ConciliacaoPedido.numeroloja).where(
+                    ConciliacaoPedido.integration_id == loja.integration_id,
+                    ConciliacaoPedido.pedido_bling.in_(ligados),
+                )
+            )
+        ).all():
+            if nl:
+                numero_da_linha[num] = f"{nome_plat} {nl}".strip()
     for m in movs:
-        motivo = rat.motivo_nao_rateavel(m, loja.inicio)
+        motivo = rat.motivo_nao_rateavel(
+            m, loja.inicio, numero_da_linha.get(m.pedido_bling or "")
+        )
         if motivo:
             recusadas.append(
                 {
@@ -7891,13 +7987,23 @@ async def _montar_rateio(
         p = peds_por_id.get(i)
         return p.pedido_bling if p is not None else str(i)
 
+    # 17/12 (M-1070): toda recusa com "pedidos" leva também "pedidos_plataforma" (o nº na
+    # plataforma, mesma ordem; a tela mostra este). Id desconhecido segue o str(id).
+    na_plataforma = {p.pedido_bling: p.numeroloja or p.pedido_bling for p in peds_por_id.values()}
+
+    def _plataforma(nums: Iterable[str]) -> list[str]:
+        return [na_plataforma.get(n, n) for n in nums]
+
     repetidos = sorted(
         {_numero(i) for i, n in Counter(body.pedido_ids).items() if n > 1},
         key=rat.ordem_do_numero,
     )
     if repetidos:
         raise rat.RateioInvalido(
-            "pedido_repetido", "o mesmo pedido veio duas vezes", pedidos=repetidos
+            "pedido_repetido",
+            "o mesmo pedido veio duas vezes",
+            pedidos=repetidos,
+            pedidos_plataforma=_plataforma(repetidos),
         )
     fora = [
         _numero(i)
@@ -7909,10 +8015,16 @@ async def _montar_rateio(
             "pedido_nao_encontrado",
             "pedido que não existe na Conciliação ou é de outra conta",
             pedidos=fora,
+            pedidos_plataforma=_plataforma(fora),
         )
     pedidos = [peds_por_id[i] for i in body.pedido_ids]
     sem_parte = [
-        {"pedido_bling": p.pedido_bling, "situacao": p.situacao, "motivo": motivo}
+        {
+            "pedido_bling": p.pedido_bling,
+            "numeroloja": p.numeroloja,
+            "situacao": p.situacao,
+            "motivo": motivo,
+        }
         for p in pedidos
         if (motivo := rat.motivo_do_pedido(p))
     ]
@@ -7922,6 +8034,7 @@ async def _montar_rateio(
             "pedido que deixou de ser venda (cancelado, devolvido, estornado ou bateu sem "
             "sobrar dinheiro, saiu da conta ou sem venda lida) não recebe parte",
             pedidos=[x["pedido_bling"] for x in sem_parte],
+            pedidos_plataforma=_plataforma(x["pedido_bling"] for x in sem_parte),
             detalhes=sem_parte,
         )
     pedidos.sort(key=lambda p: rat.ordem_do_numero(p.pedido_bling))
@@ -7935,9 +8048,19 @@ async def _montar_rateio(
                     "parte_repetida",
                     "o mesmo pedido veio duas vezes nas partes",
                     pedidos=[_numero(pt.pedido_id)],
+                    pedidos_plataforma=_plataforma([_numero(pt.pedido_id)]),
                 )
             digitadas[pt.pedido_id] = pt.valor
-    partes = rat.calcular_partes(total, alvos, body.criterio, digitadas)
+    try:
+        partes = rat.calcular_partes(total, alvos, body.criterio, digitadas)
+    except rat.RateioInvalido as e:
+        # base_zero, parte_zerada, parte_invalida ("pedidos") e partes_nao_batem
+        # ("faltando"): as mesmas listas pelo nº na plataforma
+        if isinstance(e.extra.get("pedidos"), list):
+            e.extra["pedidos_plataforma"] = _plataforma(e.extra["pedidos"])
+        if isinstance(e.extra.get("faltando"), list):
+            e.extra["faltando_plataforma"] = _plataforma(e.extra["faltando"])
+        raise
     return movs, pedidos, partes, total
 
 
@@ -8099,16 +8222,21 @@ async def _rateios_out(
             )
         lista_partes = []
         cancelados: list[str] = []
+        # 17/12 (M-1070): o nº na plataforma dos mesmos pedidos, na mesma ordem (a tela
+        # mostra este; "pedidos_cancelados" segue a chave do Refazer)
+        cancelados_plataforma: list[str] = []
         for pt in partes.get(r.id, []):
             ped = pedidos.get((pt.integration_id, pt.pedido_bling))
             desfeito = _pedido_desfeito(ped)
             if desfeito and pt.ativa:
                 cancelados.append(pt.pedido_bling)
+                cancelados_plataforma.append((ped.numeroloja if ped else None) or pt.pedido_bling)
             lista_partes.append(
                 {
                     "id": str(pt.id),
                     "pedido_id": str(pt.pedido_id) if pt.pedido_id else None,
                     "pedido_bling": pt.pedido_bling,
+                    "numeroloja": ped.numeroloja if ped else None,
                     "base": _num(pt.base),
                     "valor": _num(pt.valor),
                     "ativa": pt.ativa,
@@ -8147,6 +8275,7 @@ async def _rateios_out(
                 "avisos": {
                     "tem_pedido_cancelado": tem_cancelado,
                     "pedidos_cancelados": cancelados if ativo else [],
+                    "pedidos_cancelados_plataforma": cancelados_plataforma if ativo else [],
                     "orfao": orfao,
                 },
             }
@@ -8217,6 +8346,8 @@ async def _rateios_do_pedido(session: AsyncSession, p: ConciliacaoPedido) -> lis
                 ],
                 "tem_pedido_cancelado": x["tem_pedido_cancelado"],
                 "pedidos_cancelados": x["avisos"]["pedidos_cancelados"],
+                # 17/12 (M-1070): os mesmos, pelo nº na plataforma (a tela mostra este)
+                "pedidos_cancelados_plataforma": x["avisos"]["pedidos_cancelados_plataforma"],
                 # este pedido deixou de ser venda: a tela oferece "Refazer"
                 "este_cancelado": _pedido_desfeito(p),
                 "orfao": x["orfao"],
@@ -8569,6 +8700,7 @@ async def criar_rateio(
         await session.execute(
             select(
                 ConciliacaoPedido.pedido_bling,
+                ConciliacaoPedido.numeroloja,
                 ConciliacaoPedido.situacao,
                 ConciliacaoPedido.custo_regra,
                 ConciliacaoPedido.recebido,
@@ -8582,22 +8714,26 @@ async def criar_rateio(
         )
     ).all()
     if virou:
-        nums = sorted((v[0] for v in virou), key=rat.ordem_do_numero)
+        em_ordem = sorted(virou, key=lambda x: rat.ordem_do_numero(x.pedido_bling))
+        nums = [v.pedido_bling for v in em_ordem]
+        # 17/12 (M-1070): o nº na plataforma junto e "Bling" fora dos textos
         detalhes = [
             {
                 "pedido_bling": v.pedido_bling,
+                "numeroloja": v.numeroloja,
                 "situacao": v.situacao,
-                "motivo": f"{rat.motivo_do_pedido(v)} (mudou no Bling desde a última rodada)",
+                "motivo": f"{rat.motivo_do_pedido(v)} (mudou desde a última rodada)",
             }
-            for v in sorted(virou, key=lambda x: rat.ordem_do_numero(x.pedido_bling))
+            for v in em_ordem
         ]
         await session.rollback()
         raise _erro_rateio(
             rat.RateioInvalido(
                 "pedido_nao_pode_receber",
-                "pedido mudou no Bling desde a última rodada (deixou de ser venda) e não "
-                "recebe parte: tire-o da lista",
+                "pedido mudou desde a última rodada (deixou de ser venda) e não recebe "
+                "parte: tire-o da lista",
                 pedidos=nums,
+                pedidos_plataforma=[v.numeroloja or v.pedido_bling for v in em_ordem],
                 detalhes=detalhes,
             )
         )

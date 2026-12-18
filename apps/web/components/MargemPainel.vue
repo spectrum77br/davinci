@@ -608,6 +608,10 @@ watch(page, () => {
 
 // Raio-X do saldo: pedido aberto na janelinha (null = fechada).
 const raioXPedido = ref<string | null>(null)
+// 17/12 (M-1081): o nº que o título mostra (na plataforma; balcão: o nº do pedido) e a
+// plataforma do símbolo, já na hora de abrir (a rota segue pelo raioXPedido)
+const raioXNumero = ref('')
+const raioXPlataforma = ref<string | null>(null)
 
 function brl(v: number | null | undefined) {
   if (v == null) return '—'
@@ -1406,7 +1410,7 @@ const rangeEnd = computed(() => Math.min(page.value * PAGE_SIZE, total.value))
       <table class="margem-tabela text-xs border-collapse" :class="embutido && 'tabela-padrao'">
         <thead class="bg-background sticky top-0 z-20">
           <tr>
-            <th class="px-2 py-1 text-[11px] border-b" :class="!embutido && 'text-left font-semibold'" colspan="3">Identificação</th>
+            <th class="px-2 py-1 text-[11px] border-b" :class="!embutido && 'text-left font-semibold'" colspan="2">Identificação</th>
             <th class="px-2 py-1 text-[11px] border-b" :class="!embutido && 'text-left font-semibold border-l-[3px] border-gray-400 dark:border-gray-600'" colspan="5">Anúncio</th>
             <th class="px-2 py-1 text-[11px] border-b" :class="!embutido && 'text-right font-semibold border-l-[3px] border-gray-400 dark:border-gray-600'" colspan="2">Item</th>
             <th class="px-2 py-1 text-center text-[11px] border-b" :class="!embutido && 'font-semibold border-l-[3px] border-gray-400 dark:border-gray-600 bg-amber-50 dark:bg-amber-900/20'" :colspan="canSeeFreteResultado ? 4 : 3">Frete</th>
@@ -1418,7 +1422,6 @@ const rangeEnd = computed(() => Math.min(page.value * PAGE_SIZE, total.value))
           </tr>
           <tr class="border-b">
             <th class="px-2 py-1 text-[11px] whitespace-nowrap min-w-[80px]" :class="!embutido && 'text-left font-semibold text-muted-foreground'">Data</th>
-            <th class="px-2 py-1 text-[11px] whitespace-nowrap min-w-[110px]" :class="!embutido && 'text-left font-semibold text-muted-foreground'" title="O número do pedido, o mesmo da tela Pedidos">Número</th>
             <th class="px-2 py-1 text-[11px] whitespace-nowrap min-w-[140px]" :class="!embutido && 'text-left font-semibold text-muted-foreground'">Pedido Marketplace</th>
             <th class="px-2 py-1 text-[11px] whitespace-nowrap min-w-[90px]" :class="!embutido && 'text-left font-semibold text-muted-foreground border-l-[3px] border-gray-400 dark:border-gray-600'">Plataforma</th>
             <th class="px-2 py-1 text-[11px] whitespace-nowrap min-w-[130px]" :class="!embutido && 'text-left font-semibold text-muted-foreground'">Conta</th>
@@ -1451,12 +1454,12 @@ const rangeEnd = computed(() => Math.min(page.value * PAGE_SIZE, total.value))
         </thead>
         <tbody>
           <tr v-if="loading && !items.length">
-            <td :colspan="(canSeeFreteResultado ? 23 : 22) + (isAdmin ? 1 : 0) - (embutido ? 1 : 0)" class="text-center py-8 text-muted-foreground">
+            <td :colspan="(canSeeFreteResultado ? 22 : 21) + (isAdmin ? 1 : 0) - (embutido ? 1 : 0)" class="text-center py-8 text-muted-foreground">
               <Loader2 class="size-4 inline animate-spin mr-1.5" /> carregando…
             </td>
           </tr>
           <tr v-else-if="!items.length">
-            <td :colspan="(canSeeFreteResultado ? 23 : 22) + (isAdmin ? 1 : 0) - (embutido ? 1 : 0)" class="text-center py-8 text-muted-foreground">
+            <td :colspan="(canSeeFreteResultado ? 22 : 21) + (isAdmin ? 1 : 0) - (embutido ? 1 : 0)" class="text-center py-8 text-muted-foreground">
               <template v-if="tab === 'lookup' && !lookupTerm">
                 digite o numero do pedido acima para buscar
               </template>
@@ -1485,8 +1488,7 @@ const rangeEnd = computed(() => Math.min(page.value * PAGE_SIZE, total.value))
                 :title="fmtHoraTitulo(r.pedido_entrou_em)"
               >{{ fmtHora(r.pedido_entrou_em) }}</span>
             </td>
-            <td class="px-2 py-1 tabular-nums whitespace-nowrap" :class="!embutido && 'font-medium'">{{ r.pedido_bling ?? '—' }}</td>
-            <td class="px-2 py-1 tabular-nums whitespace-nowrap" :class="!embutido && 'text-muted-foreground'">{{ r.pedido_marketplace ?? '—' }}</td>
+            <td class="px-2 py-1 tabular-nums whitespace-nowrap" :class="!embutido && 'font-medium'">{{ r.pedido_marketplace || r.pedido_bling || '—' }}</td>
             <td class="px-2 py-1 whitespace-nowrap" :class="[!doCadastro(r.plataforma) && 'uppercase', !embutido && 'border-l-[3px] border-gray-400 dark:border-gray-600']">{{ r.plataforma ? plataformasDoCadastro.nome(r.plataforma, r.plataforma) : '—' }}</td>
             <td
               class="px-2 py-1 whitespace-nowrap cursor-help"
@@ -1582,7 +1584,7 @@ const rangeEnd = computed(() => Math.min(page.value * PAGE_SIZE, total.value))
                 class="px-1.5 py-0.5 text-[11px] rounded border bg-background hover:border-primary/50 disabled:opacity-40 disabled:cursor-default"
                 :disabled="!r.pedido_bling"
                 title="Ver de onde vêm o Saldo Plataforma e o Saldo Bling deste pedido"
-                @click="raioXPedido = r.pedido_bling"
+                @click="raioXNumero = r.pedido_marketplace || r.pedido_bling || ''; raioXPlataforma = r.plataforma ?? null; raioXPedido = r.pedido_bling"
               >
                 Ver saldo
               </button>
@@ -1712,6 +1714,8 @@ const rangeEnd = computed(() => Math.min(page.value * PAGE_SIZE, total.value))
     <MargemSaldoRaioXModal
       :open="raioXPedido !== null"
       :pedido="raioXPedido ?? ''"
+      :numero="raioXNumero"
+      :plataforma="raioXPlataforma"
       @close="raioXPedido = null"
     />
 

@@ -158,6 +158,8 @@ type Agir = {
 type Esperando = {
   loja: string
   pedido: string
+  // 17/12 (M-1083): o nº na plataforma (o que a tela mostra); "pedido" é a chave
+  numeroloja?: string | null
   situacao_label: string
   etapa: string
   dif: number | null
@@ -411,8 +413,10 @@ function linkDe(a: Agir): string | null {
   return null
 }
 const esperandoAberto = ref(false)
+// 17/12 (M-1083): o campo de busca mostra o nº na plataforma (q) e a aba abre o pedido
+// certo pela chave (pedido = nº de hoje)
 function linkEsperando(e: Esperando): string {
-  return router.resolve({ path: '/conciliacao', query: { visao: 'pedidos', loja: e.loja, q: e.pedido } }).href
+  return router.resolve({ path: '/conciliacao', query: { visao: 'pedidos', loja: e.loja, q: e.numeroloja || e.pedido, pedido: e.pedido } }).href
 }
 function agir(a: Agir) {
   if (a.acao === 'rateios') {
@@ -447,8 +451,8 @@ async function verOrfaos(conta: string) {
     orfaos.value = { ...orfaos.value, [conta]: { lendo: false, erro: erroDoRateio(e, 'Não consegui ler os rateios desta conta.').texto, lista: [] } }
   }
 }
-function linkPedido(conta: string, pedido: string) {
-  return router.resolve({ path: '/conciliacao', query: { visao: 'pedidos', loja: conta, q: pedido } }).href
+function linkPedido(conta: string, pedido: string, numero?: string | null) {
+  return router.resolve({ path: '/conciliacao', query: { visao: 'pedidos', loja: conta, q: numero || pedido, pedido } }).href
 }
 
 // 16/10 (Vinicius): sem movimento com extrato lido e "aguardando o repasse" da TikTok
@@ -752,7 +756,7 @@ onMounted(() => {
                 <b>{{ r.descricao || 'Despesa rateada entre pedidos' }}</b> · {{ fmtMoney(r.valor_total) }} · por {{ r.criado_por || '—' }} em {{ fmtDiaHora(r.criado_em) }}
                 <div class="text-muted-foreground">
                   a parte continua nos pedidos; desfaça ou refaça pelo Raio-X de um deles:
-                  <template v-for="(p, k) in (r.partes || []).slice(0, 5)" :key="p.pedido_bling"><template v-if="k">, </template><a :href="linkPedido(a.loja, p.pedido_bling)" target="_blank" rel="noopener" class="font-semibold text-foreground underline">{{ p.pedido_bling }}</a></template><template v-if="(r.partes || []).length > 5"> +{{ (r.partes || []).length - 5 }}</template>
+                  <template v-for="(p, k) in (r.partes || []).slice(0, 5)" :key="p.pedido_bling"><template v-if="k">, </template><a :href="linkPedido(a.loja, p.pedido_bling, p.numeroloja)" target="_blank" rel="noopener" class="font-semibold text-foreground underline">{{ p.numeroloja || p.pedido_bling }}</a></template><template v-if="(r.partes || []).length > 5"> +{{ (r.partes || []).length - 5 }}</template>
                 </div>
               </div>
             </div>
@@ -766,7 +770,7 @@ onMounted(() => {
             </button>
             <div v-if="esperandoAberto" class="mt-1.5 space-y-1">
               <a v-for="e in dados.esperando" :key="e.loja + '|' + e.pedido" :href="linkEsperando(e)" target="_blank" rel="noopener" title="abre o pedido numa aba nova" class="block rounded-md border bg-muted/40 px-2 py-1 text-[11px] hover:bg-muted">
-                <div class="font-semibold">{{ e.loja }} · {{ e.pedido }} · {{ e.situacao_label }}<span v-if="e.dif != null" class="font-normal text-muted-foreground"> ({{ fmtMoney(e.dif) }})</span></div>
+                <div class="font-semibold">{{ e.loja }} · {{ e.numeroloja || e.pedido }} · {{ e.situacao_label }}<span v-if="e.dif != null" class="font-normal text-muted-foreground"> ({{ fmtMoney(e.dif) }})</span></div>
                 <div class="text-muted-foreground">{{ e.motivo || 'sem motivo escrito' }} — volta<template v-if="e.ate"> em {{ fmtDia(e.ate + 'T12:00:00') }} ou</template> se mudar algo<template v-if="e.por"> · {{ e.por }}</template></div>
               </a>
             </div>

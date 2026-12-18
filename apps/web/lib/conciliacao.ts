@@ -177,7 +177,7 @@ export function rotuloClassificacao(m: { classificacao: string | null; classific
 export type CriterioRateio = 'proporcional' | 'iguais' | 'digitado'
 // Os 3 critérios do dono, na ordem dele; o proporcional vem marcado (decisão 1).
 export const CRITERIOS_RATEIO: Array<{ key: CriterioRateio; label: string; dica: string }> = [
-  { key: 'proporcional', label: 'Proporcional ao valor do pedido', dica: 'pedido maior leva parte maior (pelo total do pedido no Bling)' },
+  { key: 'proporcional', label: 'Proporcional ao valor do pedido', dica: 'pedido maior leva parte maior (pelo total do pedido)' },
   { key: 'iguais', label: 'Partes iguais', dica: 'o mesmo valor para cada pedido; o centavo que sobra vai para o pedido maior' },
   { key: 'digitado', label: 'Digitar o valor de cada pedido', dica: 'a soma tem de bater no centavo com o total' },
 ]
@@ -228,7 +228,8 @@ export function linhaDoMovimento(m: { id: string; origem?: string | null; tipo: 
 }
 
 // O rateio como o servidor devolve (GET /rateios, GET /rateios/{id}, POST /rateios).
-export type ParteRateio = { pedido_id?: string | null; pedido_bling: string; base?: number | null; valor: number; situacao?: string | null; situacao_label?: string | null; ativa?: boolean; cancelado?: boolean }
+// 17/12 (M-1082): numeroloja = o nº do pedido na plataforma (o que a tela mostra)
+export type ParteRateio = { pedido_id?: string | null; pedido_bling: string; numeroloja?: string | null; base?: number | null; valor: number; situacao?: string | null; situacao_label?: string | null; ativa?: boolean; cancelado?: boolean }
 // `movimento_id` é a ligação com a linha; o resto é a FOTO da linha na hora do rateio
 export type OrigemRateio = { id?: string; movimento_id?: string | null; origem?: string | null; tipo?: string | null; tipo_label?: string | null; data?: string | null; descricao?: string | null; descricao_linha?: string | null; valor: number; orfa?: boolean }
 export type Rateio = {
@@ -284,8 +285,10 @@ export type RateioRecebido = {
   origens?: OrigemRateio[]
   avisos?: { tem_pedido_cancelado?: boolean; orfao?: boolean } | null
   tem_pedido_cancelado?: boolean
-  // os nº dos pedidos do rateio que deixaram de ser venda depois
+  // os nº dos pedidos do rateio que deixaram de ser venda depois (a chave do Refazer)
   pedidos_cancelados?: string[]
+  // 17/12 (M-1083): os mesmos pelo nº na plataforma, na mesma ordem (o que a tela mostra)
+  pedidos_cancelados_plataforma?: string[]
   // ESTE pedido deixou de ser venda depois do rateio
   este_cancelado?: boolean
   orfao?: boolean
@@ -360,7 +363,7 @@ export const ERROS_RATEIO: Record<string, string> = {
   pedido_nao_pode_receber: 'Um ou mais pedidos deixaram de ser venda (cancelado, devolvido, estornado, saiu da conta ou venda não lida) e não recebem parte.',
   pedido_nao_encontrado: 'Um ou mais pedidos não existem na Conciliação ou são de outra conta.',
   pedido_repetido: 'O mesmo pedido apareceu duas vezes na lista.',
-  base_zero: 'Algum pedido não tem valor no Bling: tire o pedido ou use partes iguais.',
+  base_zero: 'Algum pedido não tem valor total: tire o pedido ou use partes iguais.',
   soma_nao_bate: 'A soma das partes não bate com o total no centavo.',
   parte_invalida: 'Toda parte tem de ser maior que zero.',
   forbidden: 'Você não tem permissão para ratear (pede Conciliação › editar).',
@@ -377,7 +380,8 @@ function detalheEmTexto(x: unknown): string {
   if (typeof x === 'string' || typeof x === 'number') return String(x)
   if (!x || typeof x !== 'object') return ''
   const o = x as Record<string, unknown>
-  const quem = [o.pedido_bling, o.numero, o.descricao, o.tipo_label, o.data ? fmtDia(String(o.data)) : null].filter((v) => v !== null && v !== undefined && v !== '').join(' ')
+  // 17/12 (M-1083): o pedido pelo nº na plataforma (sem ele, o nº de hoje)
+  const quem = [o.numeroloja || o.pedido_bling, o.numero, o.descricao, o.tipo_label, o.data ? fmtDia(String(o.data)) : null].filter((v) => v !== null && v !== undefined && v !== '').join(' ')
   const porque = o.motivo ?? o.message ?? o.mensagem ?? o.msg
   return [quem, porque].filter(Boolean).join(': ')
 }
@@ -406,8 +410,12 @@ export function erroDoRateio(e: any, reserva = 'Não consegui fazer o rateio ago
   const detalhes: string[] = []
   // "detalhes" ([{pedido_bling, motivo}]) diz mais que "pedidos" (só os nºs): vale ele
   const comDetalhes = Array.isArray(obj?.detalhes)
+  // 17/12 (M-1083): "pedidos_plataforma"/"faltando_plataforma" (o nº na plataforma), quando
+  // vierem, no lugar de "pedidos"/"faltando"
+  const naPlataforma: Record<string, string> = { pedidos: 'pedidos_plataforma', faltando: 'faltando_plataforma' }
   for (const k of ['linhas', comDetalhes ? 'detalhes' : 'pedidos', 'faltando', 'sobrando', 'motivos', 'itens']) {
-    const lista = obj?.[k]
+    const alt = naPlataforma[k]
+    const lista = alt && Array.isArray(obj?.[alt]) ? obj?.[alt] : obj?.[k]
     if (Array.isArray(lista)) detalhes.push(...lista.map((x) => (k === 'linhas' && nomeDaLinha ? linhaEmTexto(x, nomeDaLinha) : detalheEmTexto(x))).filter(Boolean))
   }
   const texto = (code && FRASE_DA_TELA.has(code) ? ERROS_RATEIO[code] : null) || doServidor?.trim() || (code && ERROS_RATEIO[code]) || reserva
