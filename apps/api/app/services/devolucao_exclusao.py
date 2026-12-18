@@ -181,8 +181,9 @@ def motivo_refund_mexido(refund: Refund, row: Devolution) -> str | None:
     """None = ninguém mexeu no prejuízo automático desde que o DaVinci o criou;
     senão, o que mudou (vai no aviso). Extraviado/Sucata nascem com reembolso 0;
     Manutenção nasce com reembolso = −custo do conserto (_sync_manutencao_to_refund).
-    Conferido = alguém da agência já olhou — fica. Protocolo, observação e
-    operação só uma pessoa preenche (na tela Reembolso) — também fica."""
+    Conferido = alguém da agência já olhou — fica. Protocolo e observação só
+    uma pessoa preenche (na tela Reembolso) — também fica. (M-1039, 17/12/2026: a
+    "Operação" do Reembolso antigo saiu do banco.)"""
     if refund.conferido:
         return "já foi conferido na tela Reembolso"
     protocolo = (refund.chamado or "").strip()
@@ -194,8 +195,8 @@ def motivo_refund_mexido(refund: Refund, row: Devolution) -> str | None:
         )
     if refund.chamado_resolvido:
         return "o chamado dele já foi marcado como resolvido na tela Reembolso"
-    if (refund.observacao or "").strip() or (refund.operacao or "").strip():
-        return "já tem observação/operação anotada na tela Reembolso"
+    if (refund.observacao or "").strip():
+        return "já tem observação anotada na tela Reembolso"
     reembolso = float(refund.reembolso or 0)
     if refund.tipo == "Manutenção":
         # Sem olhar updated_at: o sync do custo do conserto mexe nele sozinho.

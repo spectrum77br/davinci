@@ -735,14 +735,12 @@ async def test_lookup_cai_no_local_quando_o_canal_nao_responde(
 
 
 @pytest.mark.asyncio
-async def test_endpoint_lookup_e_sync_sem_vinculo(
-    client, make_user, auth_as, db: AsyncSession, monkeypatch
-):
-    """A rota devolve o anúncio agrupado; sem SKU casado, o sync recusa em vez
-    de rodar um push vazio."""
+async def test_lookup_agrupa_sem_vinculo(make_user, db: AsyncSession, monkeypatch):
+    """O anúncio vem agrupado e, sem SKU casado, a variação fica "sem_produto".
+    M-1037 (17/12/2026): as rotas /api/anuncio/lookup e /api/anuncio/sync (só da
+    tela Produtos) saíram; o serviço fica."""
     u = await make_user(role=UserRole.ADMIN)
-    auth_as(u)
-    integ = await _make_integration(db, u, IntegrationPlatform.SHOPEE, Marketplace.SHOPEE)
+    await _make_integration(db, u, IntegrationPlatform.SHOPEE, Marketplace.SHOPEE)
 
     from app.services.marketplaces import shopee as shopee_mod
 
@@ -755,27 +753,13 @@ async def test_endpoint_lookup_e_sync_sem_vinculo(
         ]),
     )
 
-    r = await client.get("/api/anuncio/lookup", params={"id": "556001"})
-    assert r.status_code == 200, r.text
-    body = r.json()
+    body = AnuncioLookupOut.model_validate(
+        await lookup_anuncio(db, u, external_id="556001")
+    ).model_dump()
     assert body["encontrado"] is True
     assert body["conta"] == "conta-teste"
     assert body["resumo"]["sem_produto"] == 1
     assert body["variacoes"][0]["estado"] == "sem_produto"
-
-    r2 = await client.post(
-        "/api/anuncio/sync",
-        json={"external_id": "556001", "integration_id": str(integ.id), "vincular": True},
-    )
-    assert r2.status_code == 400
-    assert r2.json()["detail"]["code"] == "anuncio_sem_vinculos"
-
-    r3 = await client.post(
-        "/api/anuncio/sync",
-        json={"external_id": "000000", "integration_id": str(integ.id)},
-    )
-    assert r3.status_code == 404
-    assert r3.json()["detail"]["code"] == "anuncio_nao_encontrado"
 
 
 @pytest.mark.asyncio
@@ -1181,13 +1165,13 @@ async def test_lookup_ml_resposta_igual_sem_o_item_cru(
         ("active", [{"id": "MLB9"}]),  # sincronizado com o comum
     ],
 )
-async def test_sync_do_anuncio_ml_envia_estoque_como_hoje(
-    client, make_user, auth_as, db: AsyncSession, monkeypatch, status, relacoes
+async def test_vincular_do_anuncio_ml_marca_o_vinculo(
+    make_user, db: AsyncSession, monkeypatch, status, relacoes
 ):
     """Pausado, em revisão, fechado e sincronizado: o vínculo nasce marcado e
-    entra no envio de estoque do botão como hoje (mesmos vínculos, vivo)."""
+    vivo. M-1037 (17/12/2026): a rota do botão (/api/anuncio/sync) saiu; o
+    serviço `vincular_anuncio` fica."""
     u = await make_user(role=UserRole.ADMIN)
-    auth_as(u)
     integ = await _make_integration(db, u, IntegrationPlatform.ML, Marketplace.ML)
     p = Product(user_id=u.id, sku="dg1049.pi", name="C58 PRO", stock=7, min_stock=0)
     db.add(p)
@@ -1197,32 +1181,17 @@ async def test_sync_do_anuncio_ml_envia_estoque_como_hoje(
         _corpo_ml("MLB5646800006", sku="dg1049.pi", status=status, relacoes=relacoes),
     )
 
-    from app.routers import sync as sync_router
-
-    envios: list[dict] = []
-
-    async def _fake_envio(self, product_ids, *, only_link_ids=None, **kw):  # noqa: ANN001
-        envios.append({
-            "produtos": list(product_ids),
-            "links": list(only_link_ids or []),
-            "incluir_mortos": self.incluir_mortos,
-        })
-
-    monkeypatch.setattr(sync_router.SyncOrchestrator, "run_with_retry", _fake_envio)
-
-    r = await client.post(
-        "/api/anuncio/sync",
-        json={"external_id": "MLB5646800006", "integration_id": str(integ.id),
-              "vincular": True},
+    dados = await vincular_anuncio(
+        db, u, external_id="MLB5646800006", integration_id=integ.id
     )
-    assert r.status_code == 200, r.text
-    assert r.json()["result"]["anuncio"]["vinculos_criados"] == 1
+    await db.commit()
+    assert dados["criados"] == 1
 
     link = await _link_do_anuncio(db, "MLB5646800006")
+    assert link.product_id == p.id
     assert link.catalog_listing is True
     assert link.anuncio_status == status
     assert link.morto_desde is None  # a marca não mata o vínculo
-    assert envios == [{"produtos": [p.id], "links": [link.id], "incluir_mortos": True}]
 
 
 @pytest.mark.asyncio

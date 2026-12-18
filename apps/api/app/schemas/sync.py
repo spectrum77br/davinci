@@ -8,42 +8,6 @@ class SyncProductIn(BaseModel):
     product_id: UUID
 
 
-class SyncProductBody(BaseModel):
-    integration_ids: list[UUID] | None = None
-    # On the per-product "recarregar" click we first re-read each listing's
-    # current seller_sku and re-point links whose SKU moved to another product
-    # (see services.link_reconcile). Defaults on; callers can disable to get a
-    # pure stock push with no re-pointing.
-    reconcile: bool = True
-
-
-class ReloadLinkMove(BaseModel):
-    """One re-pointed link: the anúncio's SKU changed on the marketplace and
-    the link moved to the product that now owns that SKU."""
-
-    link_id: UUID
-    platform: str
-    external_id: str
-    variation_id: str | None = None
-    from_sku: str
-    to_sku: str
-    to_product_id: UUID
-    to_product_sku: str | None = None
-    to_product_name: str | None = None
-
-
-class ReloadLinksOut(BaseModel):
-    """Result of the per-product "Recarregar Vínculo" action."""
-
-    job_id: UUID | None = None
-    checked: int
-    moved: int
-    unreadable: int
-    warnings: int
-    moves: list[ReloadLinkMove]
-    warnings_detail: list[dict] = []
-
-
 class AnuncioVariacaoOut(BaseModel):
     """Uma variação (SKU) do anúncio pesquisado por ID."""
 
@@ -88,14 +52,6 @@ class AnuncioLookupOut(BaseModel):
     origem: str | None = None
     resumo: AnuncioResumoOut = AnuncioResumoOut()
     variacoes: list[AnuncioVariacaoOut] = []
-
-
-class AnuncioSyncIn(BaseModel):
-    external_id: str
-    integration_id: UUID
-    # Cria os vínculos que faltam antes de empurrar o estoque (mesma regra do
-    # Vincular Automático, só que restrita a este anúncio).
-    vincular: bool = True
 
 
 class SyncAllIn(BaseModel):

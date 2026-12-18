@@ -136,11 +136,6 @@ EXCLUIDAS = re.compile(
     # Perfis do AdsPower que o robô já viu (0594): escrita só pela máquina; o cadastro que ela
     # cria em `cadastros` continua com o gatilho.
     r"|adspower_servidor_auto$"
-    # Produtos › Organizar (0500): a marca já é a trilha (quem ocultou e quem
-    # mostrou de novo, e quando); com o gatilho, um "Ocultar 7.208 itens"
-    # viraria 7.208 linhas aqui. A prévia guarda só ids por 30 min. A ação
-    # continua no Histórico pelo rótulo (historico/nomes.ACOES).
-    r"|organizar_(ocultos|previas)$"
     # Conciliação › rateio de despesa (0504, tarefa 14): o cabeçalho já é a trilha
     # (quem rateou, quem desfez, quando e por quê); com o gatilho, um rateio semanal do
     # Ads entre dezenas de pedidos viraria dezenas de linhas aqui. A ação continua no
@@ -504,9 +499,9 @@ def a_cobrir(nomes: list[str]) -> list[str]:
 # Só as tabelas do rateio (tarefa 14), o registro do robô da prioridade (M-356), o histórico por
 # dia da Conferência (M-433) e os bancos (M-439) perdem o gatilho sozinhos: entraram na EXCLUIDAS
 # junto com a criação.
-# Outras tabelas da EXCLUIDAS que hoje estão com o gatilho na produção
-# (organizar_ocultos/organizar_previas e mail_bridge_identities, conferido no dump de 19/11) ficam
-# como estão: tirar delas muda o Histórico de outra tela e precisa do OK do dono, item a item.
+# Outra tabela da EXCLUIDAS que hoje está com o gatilho na produção
+# (mail_bridge_identities, conferido no dump de 19/11; as do Organizar saíram na 0693) fica
+# como está: tirar dela muda o Histórico de outra tela e precisa do OK do dono, item a item.
 _TIRAR_GATILHO = re.compile(
     r"^(conciliacao_rateio(s|_origens|_partes)|prioridade_regras_registro|conferencia_dia"
     # M-955: um worker de antes, subindo com a 0664 já no banco, poria o gatilho nas duas.

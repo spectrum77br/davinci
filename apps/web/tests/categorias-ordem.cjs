@@ -122,7 +122,7 @@ function categoriasDoBloco(rel, ancora) {
 for (const [rel, ancora, esperado] of [
   ['pages/pricing/[tab].vue', 'const DEPARTMENTS_FALLBACK', ORDEM],
   ['pages/importacao.vue', 'const CATEGORIAS =', ORDEM],
-  ['pages/produtos.vue', 'const DEPARTAMENTOS:', ORDEM],
+  // M-1037 (17/12/2026): pages/produtos.vue virou só o desvio para o Estoque (sem a barra de departamentos).
 ]) assert.deepEqual(categoriasDoBloco(rel, ancora), esperado, `${rel}: ${ancora}`)
 
 // Quem recebe a lista de fora ordena pela lista única.

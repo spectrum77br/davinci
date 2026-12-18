@@ -74,8 +74,8 @@ const VENDAS = {
 // Todas as permissões e até as chaves do /me, sem ser administrador: nem assim vê Retirar.
 const TUDO = { ...VENDAS, id: 't', app_uranyx: true, mudancas: true, celulares: true, email: 'spectrum77@tuta.com', permissions: { ...VENDAS.permissions, configuracoes: v, ouvidoria: v, denuncia: v, importacao: v, conciliacao: v, financeiro_consorcio: v, nf_faturador: v } }
 
-const RETIRAR = ['App Uranyx', 'Auditoria de pedidos', 'Configurações', 'Controle de Estoque', 'Devoluções', 'Logística', 'Mudanças', 'Produtos', 'Reembolso', 'Robôs']
-const ROTAS_RETIRAR = ['/app-uranyx/catalogo', '/margem-audit', '/configuracoes', '/controle-estoque', '/devolucoes', '/logistica', '/mudancas', '/produtos', '/reembolso', '/ouvidoria/robos']
+const RETIRAR = ['App Uranyx', 'Auditoria de pedidos', 'Configurações', 'Controle de Estoque', 'Devoluções', 'Logística', 'Mudanças', 'Robôs']
+const ROTAS_RETIRAR = ['/app-uranyx/catalogo', '/margem-audit', '/configuracoes', '/controle-estoque', '/devolucoes', '/logistica', '/mudancas', '/ouvidoria/robos']
 const DONO = [
   ['Operação', ['Estoque', 'Marketing', 'Vendas', 'Pedidos', 'Atendimento', 'Chamados']],
   ['Financeiro', ['Valuation', 'Contas', 'Conciliação', 'Celulares']],
@@ -85,7 +85,7 @@ const DONO = [
 ]
 
 ;(async () => {
-  // 1) O administrador: as 5 seções do dono, nesta ordem, e Retirar por último, com os 10 itens em A–Z.
+  // 1) O administrador: as 5 seções do dono, nesta ordem, e Retirar por último, com os 8 itens em A–Z.
   {
     const m = await montar(ADMIN)
     assert.deepEqual(m.mapa(), [...DONO, ['Retirar', RETIRAR]])
@@ -115,7 +115,7 @@ const DONO = [
     assert.match(ler('middleware/owner.ts'), /u\.email !== OWNER_EMAIL\) return navigateTo\('\/403'\)/)
     assert.match(ler('pages/margem-audit.vue'), /middleware: \['owner'\]/)
     assert.match(ler('pages/mudancas.vue'), /auth\.user\?\.mudancas !== true/)
-    for (const [pagina, chave] of [['configuracoes', 'configuracoes'], ['controle-estoque', 'controle_estoque'], ['devolucoes', 'devolucoes'], ['reembolso', 'reembolso'], ['ouvidoria/robos', 'ouvidoria']]) {
+    for (const [pagina, chave] of [['configuracoes', 'configuracoes'], ['controle-estoque', 'controle_estoque'], ['devolucoes', 'devolucoes'], ['ouvidoria/robos', 'ouvidoria']]) {
       assert.match(ler(`pages/${pagina}.vue`), new RegExp(`permission: \\{ resource: '${chave}', action: 'view' \\}`), pagina)
     }
     for (const pagina of ['produtos', 'logistica']) assert.match(ler(`pages/${pagina}.vue`), /permissionAny: \[/, pagina)
@@ -180,7 +180,7 @@ const DONO = [
     await m.esperar()
     assert.equal(retirar().aberto, true, 'ir para a Logística reabre Retirar')
     assert.deepEqual(m.ativos(), ['Logística'])
-    for (const [rota, item] of [['/notas-fiscais', 'Logística'], ['/anuncios', 'Produtos'], ['/app-uranyx/fila', 'App Uranyx'], ['/erp-produtos', 'Estoque'], ['/ouvidoria/robos', 'Robôs'], ['/ouvidoria/juridico', 'Jurídico'], ['/celulares', 'Celulares']]) {
+    for (const [rota, item] of [['/notas-fiscais', 'Logística'], ['/app-uranyx/fila', 'App Uranyx'], ['/erp-produtos', 'Estoque'], ['/ouvidoria/robos', 'Robôs'], ['/ouvidoria/juridico', 'Jurídico'], ['/celulares', 'Celulares']]) {
       m.caminho.path = rota
       await m.esperar()
       assert.deepEqual(m.ativos(), [item], rota)

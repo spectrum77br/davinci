@@ -53,7 +53,6 @@ from app.models import (
     UserRole,
     UserStatus,
 )
-from app.routers.refunds import _reembolsos_ja_lancados
 
 PERM = {
     "integracoes": {"view": True, "edit": True},
@@ -114,12 +113,6 @@ async def _pedidos_logistica(client: AsyncClient) -> set[str]:
     return {i["pedido_bling"] for i in r.json()}
 
 
-async def _pedidos_reembolso(client: AsyncClient) -> set[str]:
-    r = await client.get("/api/refunds")
-    assert r.status_code == 200, r.text
-    return {i["pedido_bling"] for i in r.json()["items"]}
-
-
 def test_plataforma_canonica_das_grafias_de_cada_tabela():
     # Logística grava o rótulo; Reembolso a chave; a store_info tem as duas do ML.
     assert plataforma_canonica("Mercado Livre") == "ml"
@@ -170,79 +163,6 @@ async def test_logistica_mesmo_nome_em_outra_plataforma_nao_vaza(
     assert await _pedidos_logistica(client) == todas
     await _como(db, auth_as, None, tags=["ci", "mala"])
     assert await _pedidos_logistica(client) == todas
-
-
-@pytest.mark.asyncio
-async def test_reembolso_casa_pela_plataforma_na_frente_ou_na_coluna(
-    db: AsyncSession,
-    client: AsyncClient,
-    auth_as: Callable[[User | None], None],
-    lojas: User,
-):
-    """O Reembolso grava "Shopee Inova" (plataforma na frente, coluna vazia) ou
-    a coluna `plataforma`; o cadastro tem "inova" e "jlas2". Nenhum pedido está
-    no espelho do Bling: quem decide é só a conta."""
-    db.add_all(
-        [
-            Refund(pedido_bling="r-shp-prefixo", conta="Shopee Inova"),
-            Refund(pedido_bling="r-ml-prefixo", conta="ML Inova", plataforma="ml"),
-            Refund(pedido_bling="r-ml-separador", conta="Mercado Livre - Inova"),
-            Refund(pedido_bling="r-shp-coluna", conta="inova", plataforma="shopee"),
-            # "ML Jlas 2" no Reembolso é a loja "jlas2" do cadastro.
-            Refund(pedido_bling="r-jlas2", conta="ML Jlas 2"),
-            # Sem plataforma: "inova" é de duas equipes (ninguém adivinha);
-            # "zorvex" só existe na 101.
-            Refund(pedido_bling="r-inova-sem-plataforma", conta="inova"),
-            Refund(pedido_bling="r-zorvex-sem-plataforma", conta="zorvex"),
-        ]
-    )
-    await db.commit()
-
-    await _como(db, auth_as, [102])
-    assert await _pedidos_reembolso(client) == {"r-ml-prefixo", "r-ml-separador", "r-jlas2"}
-
-    await _como(db, auth_as, [103])
-    assert await _pedidos_reembolso(client) == {"r-shp-prefixo", "r-shp-coluna"}
-
-    await _como(db, auth_as, [101])
-    assert await _pedidos_reembolso(client) == {"r-zorvex-sem-plataforma"}
-
-    await _como(db, auth_as, None)
-    assert len(await _pedidos_reembolso(client)) == 7
-
-
-@pytest.mark.asyncio
-async def test_aviso_de_ja_lancado_segue_a_mesma_regua(
-    db: AsyncSession,
-    lojas: User,
-):
-    """O aviso de "já lançado" só detalha (valor, quem lançou) o que a pessoa
-    veria na lista; a Shopee inova não pode sair detalhada para a 102."""
-    db.add(
-        Refund(
-            pedido_bling="r-aviso",
-            conta="Shopee Inova",
-            reembolso=50.0,
-            created_by=lojas.id,
-        )
-    )
-    await db.commit()
-
-    async def _aviso(teams: list[int]):
-        u = _mk_user(UserRole.USER, teams)
-        db.add(u)
-        await db.commit()
-        out = await _reembolsos_ja_lancados(db, "r-aviso", [], bling_numero=None, user=u)
-        assert out["reembolsos_existentes"] == 1
-        return out["reembolsos_do_pedido"][0]
-
-    da_102 = await _aviso([102])
-    assert da_102.de_outra_equipe is True
-    assert da_102.conta is None and da_102.reembolso is None
-
-    da_103 = await _aviso([103])
-    assert da_103.de_outra_equipe is False
-    assert da_103.conta == "Shopee Inova" and da_103.reembolso == 50.0
 
 
 @pytest.mark.asyncio

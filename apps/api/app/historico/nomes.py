@@ -199,7 +199,7 @@ API: dict[str, str] = {
     "/api/pricing/store-info": "Cadastros › Contas",
     "/api/pricing": "Vendas",
     "/api/products": "Produtos",
-    # Botões da tela Produtos (17/11/2026): Atualizar e Organizar.
+    # Botões da tela Produtos (17/11/2026; a tela saiu na M-1037): os registros antigos.
     "/api/produtos": "Produtos",
     "/api/product-links": "Produtos",
     # M-158 (29/11/2026): vínculo manual por variação, chamado da aba Anúncios do Produtos 2.
@@ -216,7 +216,6 @@ API: dict[str, str] = {
     "/api/nf/": "Faturador",
     "/api/devolutions": "Devoluções",
     "/api/devolucoes-painel": "Devoluções",
-    "/api/refunds": "Reembolso",
     "/api/logistica": "Logística",
     "/api/conciliacao": "Conciliação",
     "/api/notas-fiscais": "Logística › Notas fiscais",
@@ -522,10 +521,7 @@ ACOES: dict[tuple[str, str], str] = {
     ("POST", "/api/jobs/sync-all"): "disparou a sincronização geral de estoque",
     ("POST", "/api/jobs/backfill-ml-stock"): "disparou o reparo de estoque do Mercado Livre",
     ("POST", "/api/jobs/refresh-bling-stock"): "mandou puxar o estoque (Sincronizações)",
-    ("POST", "/api/sync/product/{product_id}"): "sincronizou o estoque do produto nos marketplaces",
     ("POST", "/api/sync/reset-lock"): "destravou a sincronização",
-    ("POST", "/api/anuncio/sync"): "vinculou e sincronizou um anúncio",
-    ("POST", "/api/listings/import"): "disparou a importação de anúncios",
     ("POST", "/api/marketing/metricas/atualizar"): "pediu a atualização das métricas",
     ("POST", "/api/nf/upload"): "subiu XML de nota fiscal no Mercado Livre",
     ("POST", "/api/nf/upload-multiple"): "subiu XMLs de nota fiscal no Mercado Livre",
@@ -577,21 +573,6 @@ ACOES: dict[tuple[str, str], str] = {
     ): "ligou ou desligou a emergência do Threema (configuração antiga)",
     ("POST", "/api/email-padroes/{padrao_id}/enviar-teste"): "enviou e-mail de teste",
     ("POST", "/api/metrics/reset"): "zerou as métricas",
-    ("POST", "/api/product-links/remover-mortos"): "mandou remover os vínculos mortos",
-    # Botões da tela Produtos (17/11/2026). O Organizar fica fora do gatilho
-    # (a marca já é a trilha): o evento vem daqui, com o corpo (chaves/lote).
-    (
-        "POST",
-        "/api/produtos/atualizar",
-    ): "disparou o Atualizar da tela Produtos (produtos novos e anúncios)",
-    (
-        "POST",
-        "/api/produtos/organizar/aplicar",
-    ): "ocultou itens inválidos da tela Produtos (Organizar)",
-    (
-        "POST",
-        "/api/produtos/organizar/reexibir",
-    ): "mostrou de novo itens ocultos da tela Produtos (Organizar)",
     # Conciliação › rateio de despesa (19/11/2026, tarefa 14). As tabelas do rateio
     # ficam fora do gatilho (o cabeçalho é a trilha): o evento vem daqui.
     ("POST", "/api/conciliacao/rateios"): "rateou uma despesa entre pedidos (Conciliação)",

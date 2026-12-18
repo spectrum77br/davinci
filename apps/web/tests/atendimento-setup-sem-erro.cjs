@@ -11,8 +11,7 @@
 //    consertado tem de passar (sem isso, um Vue que engolisse o erro deixaria tudo verde);
 //  - AtendimentoConversa.vue e AtendimentoMetricas.vue sobem sem erro e chegam ao fim do setup;
 //  - 17/11/2026 (Novos procedimentos 3/6, o reembolso ao cliente): o painel do pedido
-//    (AtendimentoPedido.vue), o bloco e o diálogo do reembolso e a tela Reembolso
-//    (pages/reembolso.vue, com `await` no topo: o setup assíncrono, com o detector dele).
+//    (AtendimentoPedido.vue) e o bloco e o diálogo do reembolso.
 // O nome que o Nuxt importa sozinho (ref, computed, useApi…) vira, na primeira vez que falta, o do
 // Vue (se existir) ou um falso — por isso uma variável que não existe de verdade não é achada
 // aqui (é do typecheck). O que roda depois do setup (a API falsa, os timers) não é deste teste.
@@ -229,14 +228,6 @@ const extra = ref(1)
   const ok = await rodarSetupAsync(COM_DEFEITO.replace('const extra = ref(1)\n', '').replace('await Promise.resolve()', 'await Promise.resolve()\nconst extra = ref(1)'), 'ConsertadoAsync.vue')
   assert.equal(ok.ok, true, String(ok.erro))
   assert.equal(ok.ligacoes.total.value, 1)
-
-  // A tela Reembolso (Pós-venda › Reembolso): a aprovação do ADM, Motivo, Forma e o Pix do ADM.
-  const pagina = fs.readFileSync(path.resolve(__dirname, '../pages/reembolso.vue'), 'utf8')
-  const p = await rodarSetupAsync(pagina, 'reembolso.vue')
-  assert.equal(p.ok, true, `o setup da tela Reembolso quebrou: ${p.erro?.stack || p.erro}`)
-  for (const n of ['load', 'saveRow', 'setRowConferido', 'aguardaAdm', 'TITULO_AGUARDA_ADM', 'aprovarRow', 'aprovandoId', 'totalColunas', 'motivoTitulo', 'linkConversa', 'textoAprovacao']) {
-    assert.ok(n in p.ligacoes, `reembolso.vue: ${n} não chegou ao template`)
-  }
 }
 
 assincronos().then(

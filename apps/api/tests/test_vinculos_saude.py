@@ -303,15 +303,6 @@ async def test_botao_de_sincronizar_que_da_certo_revive(db: AsyncSession):
     assert link.morto_desde is None
 
 
-def test_botoes_de_sincronizar_incluem_mortos():
-    import inspect
-
-    from app.routers import sync as sync_router
-
-    fonte = inspect.getsource(sync_router)
-    assert fonte.count("incluir_mortos=True") == 3  # produto, anúncio, recarregar
-
-
 @pytest.mark.asyncio
 async def test_shopee_bloqueado_so_morre_sem_envio_certo_em_24h(db: AsyncSession):
     """Shopee "abnormal": 30 de 4.040 voltaram no mês. Um erro isolado num
@@ -407,21 +398,10 @@ async def test_tela_conta_filtra_e_remove_mortos(client, db: AsyncSession, make_
     so_sku = (await client.get("/api/products", params={"vinculos": "sku"})).json()
     assert [i["sku"] for i in so_sku["items"]] == ["zz71"]
 
-    agendados = []
+    # M-1037 (17/12/2026): o botão "Remover os N mortos" (POST /api/product-links/remover-mortos)
+    # saiu com a tela Produtos; a limpeza em lotes fica (a varredura usa).
 
-    class _Pool:
-        async def enqueue_job(self, *a, **k):
-            agendados.append(a)
-
-    async def _pool():
-        return _Pool()
-
-    with patch("app.routers.products.get_arq_pool", _pool):
-        r = await client.post("/api/product-links/remover-mortos")
-    assert r.json() == {"agendado": True, "quantidade": 1}
-    assert agendados == [("remover_vinculos_mortos_run", None, True)]
-
-    # morto de conta arquivada: a tela não mostra nem conta, o botão não apaga
+    # morto de conta arquivada: a tela não mostra nem conta, a limpeza dos visíveis não apaga
     from datetime import UTC, datetime
 
     arq_integ, arquivado = await _ml_link(db, admin, q, sku_link="zz71")
@@ -445,13 +425,6 @@ async def test_tela_conta_filtra_e_remove_mortos(client, db: AsyncSession, make_
     assert morto.id not in restantes and divergente.id in restantes and arquivado.id in restantes
     log = (await db.execute(select(SyncLog.product_link_id))).scalars().all()
     assert log == [morto.id]
-
-    # nada morto à vista: nem agenda
-    agendados.clear()
-    with patch("app.routers.products.get_arq_pool", _pool):
-        r = await client.post("/api/product-links/remover-mortos")
-    assert r.json() == {"agendado": True, "quantidade": 0}
-    assert agendados == []
 
 
 # --- 6. a varredura da madrugada roda uma vez só -------------------------------------

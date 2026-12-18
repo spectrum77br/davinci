@@ -61,10 +61,6 @@ class ProductOut(BaseModel):
     bling_product_id: int | None = None
     integration_id: UUID | None = None
     image_url: str | None = None
-    observation: str | None = None
-    observation2: str | None = None
-    observation3: str | None = None
-    last_imported_at: datetime | None = None
     created_at: datetime
     updated_at: datetime
     links: list[ProductLinkOut] = Field(default_factory=list)
@@ -87,23 +83,6 @@ class ProductPage(BaseModel):
     saude: SaudeVinculos | None = None
 
 
-class DepartamentosContagem(BaseModel):
-    """Quantidade por departamento (Organização do DaVinci, 13/11/2026)."""
-
-    celular: int = 0
-    mala: int = 0
-    eletro: int = 0
-    sem: int = 0
-
-
-class DepartamentosOut(BaseModel):
-    """GET /api/products/departamentos. Cada parte é null para quem não pode
-    ver aquela lista (produtos / anuncios)."""
-
-    produtos: DepartamentosContagem | None = None
-    anuncios: DepartamentosContagem | None = None
-
-
 class ProductCreate(BaseModel):
     sku: SkuStr
     name: str = Field(min_length=1)
@@ -114,9 +93,6 @@ class ProductCreate(BaseModel):
     min_stock: int = 0
     integration_id: UUID | None = None
     image_url: str | None = None
-    observation: str | None = None
-    observation2: str | None = None
-    observation3: str | None = None
 
     @field_validator("sku")
     @classmethod
@@ -136,58 +112,10 @@ class ProductPatch(BaseModel):
     stock: int | None = None
     min_stock: int | None = None
     image_url: str | None = None
-    observation: str | None = None
-    observation2: str | None = None
-    observation3: str | None = None
 
 
 class BulkLinkDeleteIn(BaseModel):
     link_ids: list[UUID] = Field(min_length=1, max_length=2000)
-
-
-class BulkSegmentAssignIn(BaseModel):
-    product_ids: list[UUID] = Field(min_length=1)
-    segment_id: UUID | None = None
-
-
-# ---------- Bling import ----------
-
-class BlingPreviewItem(BaseModel):
-    bling_product_id: int
-    sku: str | None
-    name: str
-    cost_price: Decimal | None = None
-    bling_cost_price: Decimal | None = None
-    price: Decimal | None = None
-    stock: int | None = None
-    min_stock: int | None = None
-    image_url: str | None = None
-    category: str | None = None
-    observation: str | None = None
-    already_imported: bool = False
-
-
-class BlingPreviewOut(BaseModel):
-    integration_id: UUID
-    page: int
-    items: list[BlingPreviewItem]
-
-
-class BlingImportIn(BaseModel):
-    integration_id: UUID
-    bling_product_ids: list[int] = Field(min_length=1)
-
-
-class BlingImportSummary(BaseModel):
-    imported: int
-    updated: int
-    skipped_no_sku: list[int]
-
-
-class CsvImportSummary(BaseModel):
-    imported: int
-    updated: int
-    errors: list[str]
 
 
 # ---------- Auto-link job ----------

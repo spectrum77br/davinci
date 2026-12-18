@@ -6,9 +6,9 @@ const { ref, computed, watch, reactive, nextTick } = require('vue')
 const ts = require('typescript')
 const { parse, compileTemplate, compileScript } = require('vue/compiler-sfc')
 
-// 13/11/2026: a tabela de anúncios (importar inclusive Carrefour) foi para
-// components/ProdutosAnunciosPainel.vue; pages/anuncios.vue só redireciona.
-const components = ['components/IntegrationFormModal.vue', 'pages/integrations.vue', 'pages/companies/[id].vue', 'pages/anuncios.vue', 'components/ProdutosAnunciosPainel.vue']
+// M-1037 (17/12/2026): a tela Produtos › Anúncios (components/ProdutosAnunciosPainel.vue) saiu; pages/anuncios.vue
+// só desvia para o Estoque.
+const components = ['components/IntegrationFormModal.vue', 'pages/integrations.vue', 'pages/companies/[id].vue', 'pages/anuncios.vue']
 let modalScript
 let integrationsScript
 for (const name of components) {

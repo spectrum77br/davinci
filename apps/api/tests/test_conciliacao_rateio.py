@@ -2247,16 +2247,16 @@ async def test_historico_tira_o_gatilho_que_um_worker_velho_pos(db):
 
 
 def test_historico_so_tira_o_gatilho_das_tabelas_do_rateio():
-    """Tirar o gatilho de outra tabela da EXCLUIDAS (Organizar, mail bridge) muda o
-    Histórico de outra tela: fica para o dono decidir. Só as 3 do rateio saem sozinhas."""
+    """Tirar o gatilho de outra tabela da EXCLUIDAS (mail bridge) muda o Histórico de outra
+    tela: fica para o dono decidir. Só as 3 do rateio saem sozinhas. (As do Organizar saíram
+    na 0693, M-1037.)"""
     from app.historico import sql as hsql
 
     com = [
         "conciliacao_rateios",
         "conciliacao_rateio_origens",
         "conciliacao_rateio_partes",
-        "organizar_ocultos",
-        "organizar_previas",
+        "mail_bridge_identities",
         "conciliacao_pedidos",
     ]
     assert hsql.a_descobrir(com) == com[:3]

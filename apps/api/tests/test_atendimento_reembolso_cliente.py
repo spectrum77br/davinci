@@ -24,14 +24,11 @@ nela).
 
 from __future__ import annotations
 
-import io
-import re
 from datetime import UTC, datetime, timedelta
 from uuid import uuid4
 
 import pytest
 from fastapi.routing import APIRoute
-from openpyxl import load_workbook
 from sqlalchemy import select, text
 
 from app.config import get_settings
@@ -622,31 +619,15 @@ async def test_pix_cifrado_e_so_adm_ve(client, db, auth_as, cenario, equipe, adm
     # Gravado cifrado: o texto não está na coluna (nem no Histórico, que copia a linha).
     assert row.dados_pagamento and PIX not in row.dados_pagamento
     assert regras.ler_dados_pagamento(row.dados_pagamento) == PIX
-    # A equipe não vê, nem na conversa nem na tela Reembolso.
+    # A equipe não vê na conversa.
     assert (await client.get(_url(cenario["conversa"]))).json()["itens"][0][
         "dados_pagamento"
     ] is None
-    lista = (await client.get("/api/refunds")).json()["items"]
-    assert lista[0]["dados_pagamento"] is None
-    assert lista[0]["forma_pagamento"] == "pix" and lista[0]["motivo"] == "defeito_avaria"
-    # O ADM vê nos dois lugares.
+    # O ADM vê.
     auth_as(adm)
     bloco = (await client.get(_url(cenario["conversa"]))).json()
     assert bloco["pode_aprovar"] is True
     assert bloco["itens"][0]["dados_pagamento"] == PIX
-    lista = (await client.get("/api/refunds")).json()["items"]
-    assert lista[0]["dados_pagamento"] == PIX
-    # O export nunca leva o Pix (nem para ADM), e tem as colunas novas.
-    r = await client.get("/api/refunds/export.xlsx")
-    assert r.status_code == 200
-    planilha = load_workbook(io.BytesIO(r.content)).active
-    linhas = [list(linha) for linha in planilha.iter_rows(values_only=True)]
-    cabecalho = linhas[0]
-    assert "Situação" in cabecalho and "Motivo" in cabecalho and "Forma de pagamento" in cabecalho
-    assert not any("pix" in str(c).lower() and "dados" in str(c).lower() for c in cabecalho)
-    texto = " ".join(str(c) for linha in linhas for c in linha if c is not None)
-    assert PIX not in texto and "11999990000" not in texto
-    assert "Defeito ou avaria" in texto and "Em aberto" in texto
 
 
 async def test_acima_do_limite_aguarda_o_adm(client, db, auth_as, cenario, equipe, adm):
@@ -658,17 +639,6 @@ async def test_acima_do_limite_aguarda_o_adm(client, db, auth_as, cenario, equip
     assert item["situacao"] == "aguardando_adm"
     (row,) = await _refunds(db)
     assert row.requer_aprovacao is True and row.aprovado_em is None
-    # Na tela Reembolso: a situação e o 409 ao Finalizar (nem o ADM finaliza antes de aprovar).
-    lista = (await client.get("/api/refunds")).json()["items"]
-    assert lista[0]["situacao"] == "aguardando_adm" and lista[0]["requer_aprovacao"] is True
-    r = await client.patch(f"/api/refunds/{item['id']}", json={"conferido": True})
-    assert r.status_code == 409 and r.json()["detail"]["code"] == "aguardando_adm"
-    auth_as(adm)
-    r = await client.patch(f"/api/refunds/{item['id']}", json={"conferido": True})
-    assert r.status_code == 409 and r.json()["detail"]["code"] == "aguardando_adm"
-    # Outra edição da linha continua livre.
-    r = await client.patch(f"/api/refunds/{item['id']}", json={"observacao": "conferindo"})
-    assert r.status_code == 200 and r.json()["situacao"] == "aguardando_adm"
     # Só o ADM aprova.
     auth_as(equipe)
     r = await client.post(f"{URL}/reembolsos/{item['id']}/aprovar")
@@ -681,15 +651,6 @@ async def test_acima_do_limite_aguarda_o_adm(client, db, auth_as, cenario, equip
     assert aprovado["aprovado_por"] == "—" and aprovado["aprovado_em"]
     r = await client.post(f"{URL}/reembolsos/{item['id']}/aprovar")
     assert r.status_code == 409 and r.json()["detail"]["code"] == "ja_aprovado"
-    # Aprovado, quem paga Finaliza na tela Reembolso — e aí a margem conta (como hoje).
-    auth_as(equipe)
-    r = await client.patch(f"/api/refunds/{item['id']}", json={"conferido": True})
-    assert r.status_code == 200, r.text
-    assert r.json()["situacao"] == "finalizado"
-    assert r.json()["aprovado_por_nome"] == "—"
-    assert await _reembolso_no_bling(db) == -60.0
-    bloco = (await client.get(_url(cenario["conversa"]))).json()
-    assert bloco["itens"][0]["situacao"] == "finalizado"
 
 
 async def test_valor_inteiro_e_acima_de_cem_aguardam(client, db, auth_as, cenario, equipe):
@@ -841,52 +802,6 @@ async def test_duplo_clique_grava_uma_vez(client, db, auth_as, cenario, equipe):
     assert len(await _refunds(db)) == 2
 
 
-async def test_tela_reembolso_continua_igual_para_as_linhas_antigas(client, db, make_user, auth_as):
-    """Os reembolsos dos outros tipos (sem as colunas novas) saem como antes, em
-    aberto/finalizado. O Cliente segue o limite do ADM desde 17/11/2026 (abaixo)."""
-    u = await make_user(permissions=REEMBOLSO_EDIT)
-    auth_as(u)
-    r = await client.post(
-        "/api/refunds",
-        json={"pedido_bling": "C-9", "conta": "Loja X", "tipo": "Manutenção", "reembolso": 12},
-    )
-    assert r.status_code == 201
-    novo = r.json()
-    assert novo["reembolso"] == 12.0
-    assert novo["situacao"] == "em_aberto" and novo["requer_aprovacao"] is False
-    assert novo["origem"] is None and novo["dados_pagamento"] is None
-    r = await client.patch(f"/api/refunds/{novo['id']}", json={"conferido": True})
-    assert r.status_code == 200 and r.json()["situacao"] == "finalizado"
-    # A busca de pedido da tela ("adicionar pedido") avisa com a situação.
-    schema = get_settings().database_schema
-    await db.execute(text(f'DROP VIEW IF EXISTS "{schema}".vw_conciliacao_margens_marketplace'))
-    await db.execute(
-        text(
-            f"""
-            CREATE VIEW "{schema}".vw_conciliacao_margens_marketplace AS
-            SELECT * FROM (VALUES
-                (now(), '1'::text, '1'::text, 'ml'::text, NULL::text, 'X'::text, 1::numeric)
-            ) AS t(data, pedido_bling, pedido_marketplace, plataforma_bling,
-                   plataforma_financeiro, loja_nome, bling_custo_produtos)
-            WHERE false
-            """  # noqa: S608
-        )
-    )
-    await db.commit()
-    r = await client.get("/api/refunds/order-lookup", params={"pedido": "C-9"})
-    assert r.status_code == 200, r.text
-    assert r.json()["reembolsos_do_pedido"][0]["situacao"] == "finalizado"
-
-
-def test_export_nunca_lista_o_pix():
-    from app.routers import refunds as refunds_router
-
-    campos = {campo for _, campo in refunds_router._EXPORT_COLUMNS}
-    assert "dados_pagamento" not in campos
-    assert "dados_pagamento" in refunds_router._FORA_DO_EXPORT
-    assert not any(re.search("pix", rotulo, re.I) for rotulo, _ in refunds_router._EXPORT_COLUMNS)
-
-
 # ─────────────── revisão de 17/11/2026 ───────────────
 
 
@@ -1006,162 +921,6 @@ async def test_pedido_cancelado_no_bling_so_adm_lanca(client, db, auth_as, cenar
     assert bloco["plataforma_reembolsou"] is True and bloco["pode_lancar"] is True
     r = await client.post(_url(conversa), json=_corpo(80.0))
     assert r.status_code == 201, r.text
-
-
-def _corpo_da_tela(valor: float | None, *, conferido: bool = False, **extra) -> dict:
-    """O corpo do `saveRow` da tela Reembolso (pages/reembolso.vue): a linha inteira."""
-    return {
-        "tipo": "Cliente",
-        "prejuizo": 0,
-        "reembolso": valor,
-        "chamado": None,
-        "operacao": None,
-        "conferido": conferido,
-        "observacao": None,
-        **extra,
-    }
-
-
-async def _aprovar(client, auth_as, adm, refund_id) -> None:
-    auth_as(adm)
-    r = await client.post(f"{URL}/reembolsos/{refund_id}/aprovar")
-    assert r.status_code == 200, r.text
-
-
-async def test_patch_da_tela_reembolso_refaz_o_limite_do_adm(
-    client, db, auth_as, cenario, equipe, adm
-):
-    """Na tela Reembolso, quem não é ADM e sobe o valor (ou troca o tipo, o pedido
-    ou a conta) de uma linha do Atendimento refaz o limite: passando dele, a
-    aprovação que havia cai e a linha volta a "Aguardando ADM"."""
-    auth_as(equipe)
-    item = (await client.post(_url(cenario["conversa"]), json=_corpo(30.0))).json()["item"]
-    url = f"/api/refunds/{item['id']}"
-    # Mexer no resto ou baixar o valor não muda nada.
-    r = await client.patch(url, json=_corpo_da_tela(-30.0, observacao="pago no Pix"))
-    assert r.status_code == 200 and r.json()["situacao"] == "em_aberto"
-    r = await client.patch(url, json=_corpo_da_tela(-20.0))
-    assert r.status_code == 200 and r.json()["situacao"] == "em_aberto"
-    # R$ 45 (22,5% de R$ 200) continua dentro do limite.
-    r = await client.patch(url, json=_corpo_da_tela(-45.0))
-    assert r.status_code == 200 and r.json()["situacao"] == "em_aberto"
-    # R$ 500 passa: Aguardando ADM, e o Finalizado é recusado (nem no mesmo corpo).
-    r = await client.patch(url, json=_corpo_da_tela(-600.0, conferido=True))
-    assert r.status_code == 409 and r.json()["detail"]["code"] == "aguardando_adm"
-    r = await client.patch(url, json=_corpo_da_tela(-500.0))
-    assert r.status_code == 200, r.text
-    assert r.json()["situacao"] == "aguardando_adm" and r.json()["requer_aprovacao"] is True
-    r = await client.patch(url, json=_corpo_da_tela(-500.0, conferido=True))
-    assert r.status_code == 409 and r.json()["detail"]["code"] == "aguardando_adm"
-    # Aprovado em R$ 500: a equipe sobe para R$ 1.500 e a aprovação cai.
-    await _aprovar(client, auth_as, adm, item["id"])
-    auth_as(equipe)
-    r = await client.patch(url, json=_corpo_da_tela(-500.0, observacao="conferido"))
-    assert r.json()["situacao"] == "em_aberto" and r.json()["aprovado_por_nome"] == "—"
-    r = await client.patch(url, json=_corpo_da_tela(-1500.0))
-    assert r.status_code == 200, r.text
-    assert r.json()["situacao"] == "aguardando_adm"
-    assert r.json()["aprovado_em"] is None and r.json()["aprovado_por"] is None
-    # Trocar a conta ou o pedido de uma linha aprovada também volta para o ADM.
-    for mudanca in ({"conta": "Shopee Outra"}, {"pedido_bling": "300099"}):
-        await _aprovar(client, auth_as, adm, item["id"])
-        auth_as(equipe)
-        r = await client.patch(url, json=mudanca)
-        assert r.status_code == 200, r.text
-        assert r.json()["situacao"] == "aguardando_adm", mudanca
-    # O ADM continua livre: sobe o valor e a aprovação dele fica.
-    await _aprovar(client, auth_as, adm, item["id"])
-    r = await client.patch(url, json=_corpo_da_tela(-1600.0))
-    assert r.status_code == 200
-    assert r.json()["situacao"] == "em_aberto" and r.json()["aprovado_em"]
-
-
-async def test_finalizado_que_passa_do_limite_so_o_adm_muda(
-    client, db, auth_as, cenario, equipe, adm
-):
-    auth_as(equipe)
-    item = (await client.post(_url(cenario["conversa"]), json=_corpo(30.0))).json()["item"]
-    url = f"/api/refunds/{item['id']}"
-    r = await client.patch(url, json={"conferido": True})
-    assert r.status_code == 200 and r.json()["situacao"] == "finalizado"
-    assert await _reembolso_no_bling(db) == -30.0
-    # Pago R$ 30: subir para R$ 500 com a linha Finalizada é recusado, e nada muda.
-    for corpo in ({"reembolso": -500.0}, _corpo_da_tela(-500.0, conferido=True)):
-        r = await client.patch(url, json=corpo)
-        assert r.status_code == 409, r.text
-        assert r.json()["detail"]["code"] == "finalizado_pede_adm"
-    (row,) = await _refunds(db)
-    assert (row.reembolso, row.conferido) == (-30.0, True)
-    assert await _reembolso_no_bling(db) == -30.0
-    # Dentro do limite (R$ 40, 20%), passa.
-    r = await client.patch(url, json={"reembolso": -40.0})
-    assert r.status_code == 200 and r.json()["situacao"] == "finalizado"
-    # Desmarcando o Finalizado no mesmo corpo, vai para o ADM.
-    r = await client.patch(url, json={"reembolso": -500.0, "conferido": False})
-    assert r.status_code == 200 and r.json()["situacao"] == "aguardando_adm"
-    # O ADM muda a linha Finalizada como quiser.
-    auth_as(adm)
-    do_adm = (await client.post(_url(cenario["conversa"]), json=_corpo(20.0))).json()["item"]
-    r = await client.patch(f"/api/refunds/{do_adm['id']}", json={"conferido": True})
-    assert r.status_code == 200
-    r = await client.patch(f"/api/refunds/{do_adm['id']}", json={"reembolso": -900.0})
-    assert r.status_code == 200 and r.json()["situacao"] == "finalizado"
-
-
-async def test_tela_antiga_cliente_segue_o_limite_do_adm(client, db, auth_as, cenario, equipe, adm):
-    """O "adicionar pedido" da tela Reembolso com tipo Cliente segue o limite do ADM
-    da conversa: o valor pago é o total do pedido no Bling (R$ 200); sem o pedido
-    no Bling, vai para o ADM. O ADM continua livre (e já aprovado)."""
-    auth_as(equipe)
-
-    async def adicionar(pedido: str, valor: float | None, tipo: str = "Cliente") -> dict:
-        r = await client.post(
-            "/api/refunds",
-            json={"pedido_bling": pedido, "conta": "Shopee ATV", "tipo": tipo, "reembolso": valor},
-        )
-        assert r.status_code == 201, r.text
-        return r.json()
-
-    abaixo = await adicionar(PEDIDO_BLING, 30)
-    assert abaixo["reembolso"] == -30.0
-    assert abaixo["situacao"] == "em_aberto" and abaixo["requer_aprovacao"] is False
-    assert abaixo["aprovado_por"] is None
-    acima = await adicionar(PEDIDO_BLING, 60)  # 30% de R$ 200
-    assert acima["situacao"] == "aguardando_adm" and acima["requer_aprovacao"] is True
-    fora = await adicionar("C-9", 12)  # sem o pedido no Bling: o ADM confere
-    assert fora["situacao"] == "aguardando_adm"
-    r = await client.patch(f"/api/refunds/{fora['id']}", json={"conferido": True})
-    assert r.status_code == 409 and r.json()["detail"]["code"] == "aguardando_adm"
-    sem_valor = await adicionar("C-9", None)  # sem valor, nada a aprovar (ainda)
-    assert sem_valor["situacao"] == "em_aberto"
-    # O "adicionar" pequeno e o PATCH grande não fogem do ADM...
-    r = await client.patch(f"/api/refunds/{abaixo['id']}", json={"reembolso": -150})
-    assert r.status_code == 200 and r.json()["situacao"] == "aguardando_adm"
-    r = await client.patch(f"/api/refunds/{sem_valor['id']}", json={"reembolso": 40})
-    assert r.status_code == 200 and r.json()["situacao"] == "aguardando_adm"
-    # ...nem a Logística que vira Cliente.
-    logistica = await adicionar(PEDIDO_BLING, 500, tipo="Logistica")
-    assert logistica["situacao"] == "em_aberto"
-    r = await client.patch(f"/api/refunds/{logistica['id']}", json={"tipo": "Cliente"})
-    assert r.status_code == 200 and r.json()["reembolso"] == -500.0
-    assert r.json()["situacao"] == "aguardando_adm"
-    # O ADM: livre e já aprovado.
-    auth_as(adm)
-    r = await client.post(
-        "/api/refunds",
-        json={
-            "pedido_bling": PEDIDO_BLING,
-            "conta": "Shopee ATV",
-            "tipo": "Cliente",
-            "reembolso": 150,
-        },
-    )
-    assert r.status_code == 201, r.text
-    assert r.json()["situacao"] == "em_aberto" and r.json()["requer_aprovacao"] is True
-    assert r.json()["aprovado_por"] == str(adm.id) and r.json()["aprovado_em"]
-    assert r.json()["aprovado_por_nome"] == "—"
-    r = await client.patch(f"/api/refunds/{r.json()['id']}", json={"conferido": True})
-    assert r.status_code == 200 and r.json()["situacao"] == "finalizado"
 
 
 def test_sentry_mascara_os_dados_do_pix(monkeypatch):

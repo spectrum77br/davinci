@@ -105,7 +105,6 @@ from app.routers import nf as nf_router
 from app.routers import nf_upload as nf_upload_router
 from app.routers import notas_fiscais as notas_fiscais_router
 from app.routers import oauth as oauth_router
-from app.routers import organizar as organizar_router
 from app.routers import prioridade_conferencia as prioridade_conferencia_router
 from app.routers import produto_cadastros as produto_cadastros_router
 from app.routers import produto_midias as produto_midias_router
@@ -133,7 +132,6 @@ from app.routers import reembolso_tipos as reembolso_tipos_router
 from app.routers import pedido_servicos as pedido_servicos_router
 from app.routers import equipes as equipes_router
 from app.routers import anuncios as anuncios_router
-from app.routers import produtos_atualizar as produtos_atualizar_router
 from app.routers import produtos_trocar_tag as produtos_trocar_tag_router
 from app.routers import produtos_copiar as produtos_copiar_router
 from app.routers import produtos_incluir as produtos_incluir_router
@@ -149,7 +147,6 @@ from app.routers import products as products_router
 from app.routers import redes_sociais as redes_sociais_router
 from app.routers import redes_sociais_cadastro as redes_sociais_cadastro_router
 from app.routers import publico_imagens as publico_imagens_router  # M-855
-from app.routers import refunds as refunds_router
 from app.routers import reprovar_margem as reprovar_margem_router
 from app.routers import segments as segments_router
 from app.routers import settings as settings_router
@@ -251,7 +248,6 @@ _OPENAPI_TAGS = [
         "name": "automacoes",
         "description": "Catálogo manual das rotinas/crons do sistema (aba Integrações).",
     },
-    {"name": "refunds", "description": "Reembolsos vinculados aos pedidos da conciliação."},
     {"name": "chamados", "description": "Chamados abertos nas plataformas (Margem/Logística/Devolução) — histórico, réplica manual/automática, status Bling."},
     {"name": "devolutions", "description": "Devoluções por pedido — controle manual de retorno de produto."},
     {
@@ -337,12 +333,8 @@ app.include_router(imagens_router.router)
 app.include_router(integrations_router.router)
 app.include_router(oauth_router.router)
 app.include_router(products_router.router)
-# Produtos › Organizar (17/11/2026): só ADM; esconde da tela, nada é apagado.
-app.include_router(organizar_router.router)
 # Vínculo manual por variação (M-158, 29/11/2026): Produtos › editar, com a cerca da equipe.
 app.include_router(vinculos_router.router)
-# Produtos › Atualizar (17/11/2026): só lê do Bling/marketplaces, grava no DaVinci.
-app.include_router(produtos_atualizar_router.router)
 # Atualizar por conta (M-160, 29/11/2026): Produtos 2 › Anúncios; uma leitura por conta.
 app.include_router(anuncios_router.router)
 # Produtos 2 › Configuração › "Tag" (M-46): troca o código no Bling (só admin).
@@ -480,7 +472,6 @@ app.include_router(logistica_track_router.router)
 app.include_router(informar_router.router)
 # Cadastros › Envios Threema (tarefa 16): /api/threema (tela, atalho e robôs do Mac).
 app.include_router(threema_envios_router.router)
-app.include_router(refunds_router.router)
 # Rotas do robô (/api/chamados/agent/*) ANTES das rotas /{chamado_id} da aba.
 app.include_router(chamados_router.agent_router)
 # 15/12/2026: o gerente de chamados procura problema e cria o chamado (/agent/achados, /agent/novo)

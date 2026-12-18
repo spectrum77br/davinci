@@ -16,7 +16,7 @@ apagar nada:
 
 O que é só da pessoa vai junto (`LEVA_JUNTO`: grupos, preferências, trava da senha, acessos ao
 Histórico, conector do Claude, rascunhos e pastas do e-mail, Threema, alertas, aprovador de
-mudanças, prévias do Organizar, lojas do Atendimento e, desde a M-991 de 17/12/2026, as marcas de
+mudanças, lojas do Atendimento e, desde a M-991 de 17/12/2026, as marcas de
 conferido que não contam na Conferência: as da tela antiga Controle de Estoque nas seções Pedidos e
 Envios e as desmarcadas). A marca de Conferido da seção Estoque (aba Operação › Estoque ›
 Movimentação e a tela antiga), que a Conferência por armazém e o Financeiro contam, continua
@@ -64,7 +64,6 @@ LEVA_JUNTO: frozenset[str] = frozenset(
         "historico_acesso",
         "mail_drafts",
         "mail_leitor_pastas",
-        "organizar_previas",
         "senha_travas",
         "sistema_mudanca_aprovador",
         # Não está no texto do Harry: é a regra de auto-aprovação pedida pela pessoa (dela).

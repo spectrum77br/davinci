@@ -257,27 +257,6 @@ async def auto_link_run(
             )
 
 
-async def atualizar_run(ctx: dict, job_id: str, integration_ids: list[str]) -> None:
-    """Botão Atualizar de Produtos (17/11/2026, services/produtos_botoes): lê os
-    produtos novos do Bling e as listas de anúncios das contas montadas no
-    servidor e roda o Vincular nelas (o do ML/Shopee antes da lista, com a trava do Flex). Só
-    lê dos marketplaces e do Bling. Idempotente (rodada repetida pelo arq com o
-    job terminado não faz nada). Lista vazia = nenhuma conta → FAILED."""
-    from app.services.produtos_botoes import run_atualizar
-
-    jid = UUID(job_id)
-    if not integration_ids:
-        async with session_scope() as s:
-            job = await s.get(BackgroundJob, jid)
-            if job is not None and job.finished_at is None:
-                job.status = BackgroundJobStatus.FAILED
-                job.error = "sem_contas"
-                job.finished_at = datetime.now(UTC)
-        logger.warning("atualizar_run_sem_contas", job_id=job_id)
-        return
-    await run_atualizar(jid, [UUID(i) for i in integration_ids])
-
-
 async def atualizar_contas_run(ctx: dict, job_id: str, integration_ids: list[str]) -> None:
     """Atualizar por conta (M-160, services/atualizar_contas): UMA leitura por
     conta escolhida (o adaptador do Vincular; no Carrefour, a lista) e o
@@ -6195,32 +6174,6 @@ async def conferencia_automatica_eletro(ctx: dict) -> None:
     await _conferencia_automatica("eletro")
 
 
-async def remover_vinculos_mortos_run(
-    ctx: dict,
-    integration_ids: list[str] | None = None,
-    somente_visiveis: bool = False,
-    departamento: str | None = None,
-    pular_ocultos: bool = False,
-) -> None:
-    """Botão "Remover mortos" da tela Produtos: apaga já, em lotes, em
-    segundo plano (o botão só conta e agenda). Com `departamento`, só os
-    mortos dos produtos daquele departamento (o que a tela mostrava).
-    `pular_ocultos` (17/11/2026, endpoint só de ADM): não apaga o que o
-    Organizar escondeu."""
-    from app.services import vinculo_saude
-
-    ids = [UUID(i) for i in integration_ids] if integration_ids is not None else None
-    removidos = await vinculo_saude.apagar_mortos_em_lotes(
-        integration_ids=ids,
-        somente_visiveis=somente_visiveis,
-        departamento=departamento,
-        pular_ocultos=pular_ocultos,
-    )
-    logger.info(
-        "vinculos_mortos_removidos_botao", quantidade=removidos, departamento=departamento
-    )
-
-
 async def auto_import_link(ctx: dict) -> None:
     """Fase 8: scan listings whose product_id is null and a non-blank SKU
     matches a product; attach product_id and promote into product_links.
@@ -6674,7 +6627,6 @@ class WorkerSettings:
         auth_codes_cleanup,
         auto_link_run,
         varredura_vinculos,
-        remover_vinculos_mortos_run,
         chamado_devolucao_disparar,
         devolucao_mensagem_comprador_enviar,
         bling_situacoes_sync,
@@ -7936,10 +7888,6 @@ class WorkerSettingsSync:
         # Botão Vincular: 34+ contas lidas ao vivo (4 por vez) passam dos 30
         # min do teto da classe nos dias de Amazon lenta.
         func(auto_link_run, timeout=3600),
-        # Botão Atualizar: Bling + listas (4 contas por vez) + o Vincular das
-        # contas lidas no fim (o mesmo motor do auto_link_run, que sozinho já
-        # tem 1h) + até 10 min esperando a rodada do Flex — 1h30 de teto.
-        func(atualizar_run, timeout=5400),
         # Atualizar por conta (M-160): teto da tarefa 80 min (a Shopee grande
         # tem 50 min por conta) + a espera do Flex; o arq corta em 1h30.
         func(atualizar_contas_run, timeout=5400),
@@ -8063,7 +8011,6 @@ __all__ = [
     "auth_codes_cleanup",
     "auto_import_link",
     "atualizar_contas_run",
-    "atualizar_run",
     "auto_link_run",
     "alerts_cleanup",
     "margem_reavaliar_reprovados",

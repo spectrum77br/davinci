@@ -1,8 +1,7 @@
 // node tests/erp-pedidos-reembolsos-m752.cjs — M-749 e M-752 (11/12/2026, Prévia 142, Partes D e G): o lado do
 // DaVinci da subaba Pedidos › Reembolsos (a tela é do ERP: apps/api/erp_local_tests/pedidos2-reembolsos-m748.cjs).
 //  · components/ErpTelas.vue: /erp-pedidos?subaba=reembolsos chega ao quadro da Pedidos (a mensagem com o quadro
-//    carregado, ou o quadro nasce com o ?subaba=), depois do aviso de "entrou na Pedidos" (M-693), e sai do endereço;
-//  · pages/reembolso.vue: depois da migração (a API diz `so_leitura`), a tela antiga só mostra, com o aviso.
+//    carregado, ou o quadro nasce com o ?subaba=), depois do aviso de "entrou na Pedidos" (M-693), e sai do endereço.
 const assert = require('node:assert/strict')
 const fs = require('node:fs')
 const path = require('node:path')
@@ -92,41 +91,18 @@ async function principal() {
   assert.match(erp, /e\.data\?\.tipo!=='erp-abrir-subaba'/)
   assert.match(erp, /URLSearchParams\(location\.search\)\.get\('subaba'\)/)
 
-  // ------------------------------------------------ pages/reembolso.vue: só de leitura depois da migração
-  const pagina = web('pages/reembolso.vue')
-  assert.match(pagina, /const podeEditar = useCan\('reembolso', 'edit'\)/)
-  assert.match(pagina, /const canEdit = computed\(\(\) => podeEditar\.value && !soLeitura\.value\)/, 'tudo o que dependia de editar desliga junto')
-  assert.match(pagina, /soLeitura\.value = res\.so_leitura === true/)
-  const aviso = /<p\s+v-if="soLeitura"[\s\S]*?<\/p>/.exec(pagina)
-  assert.ok(aviso, 'o aviso')
-  assert.match(aviso[0], /Esta tela ficou só de leitura/)
-  assert.match(aviso[0], /<NuxtLink v-if="temReembolsosNovos" to="\/erp-pedidos\?subaba=reembolsos"/)
-  // 11/12/2026: o link também para as equipes de venda (o Pedidos dos grupos; o Reembolso "ver" é o que abre a tela).
-  assert.match(pagina, /const veOPedidosDosGrupos = useCan\('erp_pedidos', 'view'\)/)
-  assert.match(pagina, /_auth\.user\?\.erp === true \|\| \(_auth\.user\?\.erp_pedidos === true && veOPedidosDosGrupos\.value\)/)
-  // A API manda o `so_leitura` na lista e recusa incluir, editar e excluir.
-  const rotas = fs.readFileSync(path.resolve(__dirname, '../../api/app/routers/refunds.py'), 'utf8')
-  assert.match(rotas, /so_leitura=await reembolsos\.virada\(session\) is not None/)
-  assert.equal((rotas.match(/await _so_leitura_depois_da_virada\(session\)/g) || []).length, 3)
-
-  // ------------------------------------------------ M-752: fora do menu; o endereço antigo leva à subaba
+  // ------------------------------------------------ M-1036 (17/12/2026): a tela Reembolso antiga e o /api/refunds saíram
   const menu = web('components/AppSidebar.vue')
-  // M-960 (16/12/2026): "Reembolso" só existe em Retirar, que é só do administrador (tests/menu-ordem-m960.cjs).
-  assert.equal(menu.split("to: '/reembolso'").length, 2)
-  assert.ok(menu.indexOf("to: '/reembolso'") > menu.indexOf("label: 'Retirar'"))
+  assert.ok(!menu.includes("to: '/reembolso'"), 'Reembolso saiu do menu (Retirar)')
   assert.ok(menu.includes("to: '/chamados'"), 'Chamados fica (15/12/2026: Devoluções e Logística saíram)')
-  // A página continua (os dados antigos ficam), com a permissão de sempre; quem tem a subaba nova (o Pedidos inteiro
-  // e as equipes de venda) é levado para Pedidos › Reembolsos; os outros ficam nela.
+  // O endereço antigo (favoritos e links) só leva para Pedidos › Reembolsos; quem decide o resto é a tela Pedidos.
+  const pagina = web('pages/reembolso.vue')
   const meta = /definePageMeta\(\{([\s\S]*?)\n\}\)/.exec(pagina)[1]
-  assert.match(meta, /permission: \{ resource: 'reembolso', action: 'view' \}/)
-  assert.match(meta, /middleware: \[\s*'permission',/, 'a permissão antes do desvio')
-  const desvio = /\(\) => \{([\s\S]*?)\n    \},/.exec(meta)[1]
-  const ir = (user) => new Function('useAuthStore', 'navigateTo', desvio)(() => ({ user }), (...a) => a)
-  assert.deepEqual(ir(ADMIN_ERP), [{ path: '/erp-pedidos', query: { subaba: 'reembolsos' } }, { replace: true }])
-  assert.deepEqual(ir(EQUIPE), [{ path: '/erp-pedidos', query: { subaba: 'reembolsos' } }, { replace: true }])
-  assert.equal(ir(SO_PEDIDOS), undefined, 'quem só consulta a Pedidos não tem a subaba: fica na tela antiga')
-  assert.equal(ir({ status: 'active', role: 'user', permissions: { reembolso: { view: true, edit: true } } }), undefined)
-  assert.equal(ir(null), undefined)
+  assert.match(meta, /path: '\/reembolso'/)
+  assert.match(meta, /redirect: \{ path: '\/erp-pedidos', query: \{ subaba: 'reembolsos' \} \}/)
+  assert.ok(!pagina.includes('/api/refunds'), 'a página não chama mais o /api/refunds')
+  assert.ok(!fs.existsSync(path.resolve(__dirname, '../../api/app/routers/refunds.py')), 'routers/refunds.py saiu')
+  assert.ok(!fs.existsSync(path.resolve(__dirname, '../../api/app/schemas/refunds.py')), 'schemas/refunds.py saiu')
 
   console.log('ok: erp-pedidos-reembolsos-m752')
 }

@@ -961,44 +961,6 @@ async def test_o_estornar_da_janela_apaga_so_o_novo_sem_conta(client, db, harry,
     assert "313501" not in soma["pedidos"]
 
 
-# ─────────────────────── Parte D (M-749): a tela antiga só de leitura depois da virada
-
-
-@pytest.mark.asyncio
-async def test_depois_da_virada_a_tela_antiga_so_mostra(client, db, harry, base):
-    velho = _antigo(tipo="Cliente", prejuizo=15.0)
-    db.add(velho)
-    await db.commit()
-    corpo = {"conta": "marquezini", "tipo": "Cliente", "prejuizo": 10.0}
-
-    # Antes da virada: a lista diz que grava, e grava.
-    antes = (await client.get("/api/refunds")).json()
-    assert antes["so_leitura"] is False and antes["total"] == 1
-    criado = await client.post("/api/refunds", json=corpo)
-    assert criado.status_code == 201, criado.text
-
-    db.add(ReembolsoVirada(id=1, por="teste"))
-    await db.commit()
-
-    # Depois: a lista continua (os dados antigos ficam) e diz `so_leitura`; incluir, editar,
-    # finalizar e excluir recusam com o motivo.
-    depois = (await client.get("/api/refunds")).json()
-    assert depois["so_leitura"] is True and depois["total"] == 2
-    aviso = {
-        "code": "so_leitura",
-        "message": "A tela Reembolso ficou só de leitura: use Pedidos › Reembolsos.",
-    }
-    for metodo, rota, json in (
-        ("POST", "/api/refunds", corpo),
-        ("PATCH", f"/api/refunds/{velho.id}", {"observacao": "x"}),
-        ("PATCH", f"/api/refunds/{velho.id}", {"conferido": True}),
-        ("DELETE", f"/api/refunds/{velho.id}", None),
-    ):
-        r = await client.request(metodo, rota, json=json)
-        assert (r.status_code, r.json()["detail"]) == (409, aviso), (metodo, r.text)
-    assert (await client.get("/api/refunds")).json()["total"] == 2
-
-
 # ─────────────────────── o script da migração (scripts/reembolsos_migrar.py)
 
 

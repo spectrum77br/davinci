@@ -41,7 +41,6 @@ BLOQUEADAS: dict[str, str] = {
     "PATCH /api/gerentes-openbot/{gerente_id}": "acesso",
     "PATCH /api/mail/mailboxes/{mailbox_id}/settings": "acesso",
     "PATCH /api/marketing/accounts/{account_id}/schedule": "dinheiro",
-    "PATCH /api/refunds/{refund_id}": "dinheiro",
     "PATCH /api/users/{user_id}": "acesso",
     "PATCH /api/users/{user_id}/permissions": "acesso",
     "POST /api/acesso/grupos": "acesso",
@@ -83,7 +82,6 @@ BLOQUEADAS: dict[str, str] = {
     "POST /api/pricing/mega/login": "senha",
     "POST /api/redes-sociais/{rede_id}/conectar": "senha",
     "POST /api/redes-sociais/{rede_id}/shopee/iniciar": "senha",
-    "POST /api/refunds": "dinheiro",
     "POST /api/sistema-mudancas/{mudanca_id}/aprovar": "acesso",
     "POST /api/users": "senha",
     "POST /api/users/desabilitar-varios": "acesso",
@@ -255,10 +253,6 @@ CUIDADOS: dict[str, tuple[str, str]] = {
     "DELETE /api/listing-requests/{request_id}": (
         "apaga",
         "Apaga o pedido de anúncio de vez: se for só para encerrar, mude o status.",
-    ),
-    "DELETE /api/listings/{listing_id}": (
-        "apaga",
-        "Apaga o anúncio só do DaVinci, não da loja, e ele só volta em nova importação: não use achando que tira da loja.",
     ),
     "DELETE /api/logistica/anexos/{anexo_id}": (
         "apaga",
@@ -442,10 +436,6 @@ CUIDADOS: dict[str, tuple[str, str]] = {
         "apaga",
         "Apaga a conta da rede com a senha e a conexão dela; para voltar, só o Eduardo reconectando.",
     ),
-    "DELETE /api/refunds/{refund_id}": (
-        "apaga",
-        "Apaga o reembolso para sempre e muda o lucro do pedido; hoje o caminho certo é Pedidos > Reembolsos.",
-    ),
     "DELETE /api/segments/{segment_id}": (
         "apaga",
         "O segmento some de vez; confira se há produtos e contas nele.",
@@ -618,10 +608,6 @@ CUIDADOS: dict[str, tuple[str, str]] = {
         "loja",
         "Modo férias e envio de estoque e preço da loja mudam na hora; mande só o campo que quer mudar.",
     ),
-    "PATCH /api/listings/{listing_id}": (
-        "loja",
-        "Ligar o anúncio ao produto errado faz o sistema mandar o estoque errado para a loja: confira o SKU antes.",
-    ),
     "PATCH /api/logistica/status/{status_id}": (
         "fora",
         "Muda uma regra que age sozinha em muitos pedidos; anote como estava antes.",
@@ -777,10 +763,6 @@ CUIDADOS: dict[str, tuple[str, str]] = {
     "POST /api/alerts/read-all": (
         "massa",
         "Some com todos os avisos novos do sino de uma vez e não dá para voltar; leia os avisos antes.",
-    ),
-    "POST /api/anuncio/sync": (
-        "loja",
-        "Liga o anúncio ao produto e manda o estoque: produto errado deixa a loja vendendo a coisa errada.",
     ),
     "POST /api/anuncios-lixeira/excluir-varios": (
         "massa",
@@ -1514,10 +1496,6 @@ CUIDADOS: dict[str, tuple[str, str]] = {
         "massa",
         "Grava como publicação oficial do Diário tudo o que você mandar; só use com o que veio do Diário e confira o número do processo.",
     ),
-    "POST /api/listings/import": (
-        "massa",
-        "Relê todos os anúncios da conta e cria vínculos sozinho, gastando o limite da loja: rode uma conta por vez.",
-    ),
     "POST /api/logistica": (
         "loja",
         "O robô passa a seguir este caso e em até 5 minutos pode mudar o pedido no Bling, abrir chamado e mandar Threema. Veja antes se o pedido já não está lá.",
@@ -2148,10 +2126,6 @@ CUIDADOS: dict[str, tuple[str, str]] = {
         "apaga",
         "Desliga até 2.000 anúncios do estoque de uma vez, sem volta; só se o pedido disser isso com clareza.",
     ),
-    "POST /api/product-links/remover-mortos": (
-        "apaga",
-        "Apaga em segundo plano todos os vínculos dados como mortos; se a loja estiver fora do ar, pode apagar vínculo bom.",
-    ),
     "POST /api/product-links/{link_id}/estoque-virtual": (
         "loja",
         "Muda na hora o estoque publicado no anúncio; número maior que o real pode vender o que não existe.",
@@ -2163,18 +2137,6 @@ CUIDADOS: dict[str, tuple[str, str]] = {
     "POST /api/products/bulk-delete": (
         "apaga",
         "Apaga até 1.000 produtos de uma vez sem volta; rode antes com so_conferir e confira a lista, nome por nome, com o pedido.",
-    ),
-    "POST /api/products/bulk-segment": (
-        "massa",
-        "Troca o segmento de vários produtos de uma vez; guarde a lista de como estava.",
-    ),
-    "POST /api/products/import/bling": (
-        "estoque",
-        "Sobrescreve estoque, nome e custo de muitos produtos com o que está no Bling; veja a prévia e confira com o pedido.",
-    ),
-    "POST /api/products/import/csv": (
-        "estoque",
-        "Sobrescreve o estoque pela planilha e campo vazio vira zero; confira o arquivo linha a linha antes.",
     ),
     "POST /api/produto-cadastros": (
         "massa",
@@ -2203,18 +2165,6 @@ CUIDADOS: dict[str, tuple[str, str]] = {
     "POST /api/produtos-incluir": (
         "estoque",
         "Cria o produto no Estoque e, se for celular, os kits dele junto. Confira código, custo, NCM e DUIMP; se repetir, use a mesma Idempotency-Key.",
-    ),
-    "POST /api/produtos/atualizar": (
-        "massa",
-        "Relê todas as contas e mexe em muitos produtos e vínculos de uma vez: não repita sem precisar.",
-    ),
-    "POST /api/produtos/organizar/aplicar": (
-        "massa",
-        "Esconde muitos produtos e anúncios da tela de todo mundo: confira a prévia e guarde o lote_id para mostrar de novo.",
-    ),
-    "POST /api/produtos/organizar/reexibir": (
-        "massa",
-        "Volta a mostrar para todos tudo o que foi escondido no lote ou na chave: informe o filtro mais estreito possível.",
     ),
     "POST /api/produtos/trocar-tag": (
         "loja",
@@ -2259,14 +2209,6 @@ CUIDADOS: dict[str, tuple[str, str]] = {
     "POST /api/stores/{store_id}/unlink-integration": (
         "loja",
         "Sem a ligação, os pedidos dessa loja podem ficar sem saldo e sem conferência de envio; anote antes qual integração estava ligada.",
-    ),
-    "POST /api/sync/product/{product_id}": (
-        "loja",
-        "Pode zerar o anúncio na loja: confira o saldo do produto antes.",
-    ),
-    "POST /api/sync/product/{product_id}/reload-links": (
-        "loja",
-        "Refaz os vínculos do produto e manda estoque para as lojas.",
     ),
     "POST /api/sync/reset-lock": (
         "massa",
@@ -2535,10 +2477,6 @@ CONFERIDAS: frozenset[str] = frozenset(
         # Só leitura, e o Gerentão não vê o Histórico (não está na lista nem em grupo): 404 para ele.
         "GET /api/historico/excel",
         "GET /api/ouvidoria/robos/{chave}",
-        "GET /api/refunds",
-        "GET /api/refunds/export.xlsx",
-        "GET /api/refunds/order-cost",
-        "GET /api/refunds/order-lookup",
         "GET /api/threema/envios/{chave}",
         "GET /api/threema/envios/{chave}/quem-recebe",
         "GET /api/threema/envios/{chave}/quem-recebe/regras",

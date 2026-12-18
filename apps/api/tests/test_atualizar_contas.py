@@ -490,8 +490,9 @@ async def test_409_diz_em_portugues_o_que_esta_rodando(
 async def test_atualizar_por_conta_rodando_trava_os_outros_botoes(
     client: AsyncClient, db: AsyncSession, auth_as: Callable
 ):
-    """É massa como as outras: o Atualizar de Produtos recebe 409 dizendo
-    'o Atualizar por conta'."""
+    """É massa como as outras: o Sincronizar todos recebe 409 dizendo
+    'o Atualizar por conta'. (M-1037, 17/12/2026: o Atualizar da tela Produtos,
+    que era o exemplo daqui, saiu.)"""
     dono = await _dono(db)
     auth_as(dono)
     await _conta(db, dono, P.ML, "atlas")
@@ -505,8 +506,8 @@ async def test_atualizar_por_conta_rodando_trava_os_outros_botoes(
         )
     )
     await db.commit()
-    with patch("app.routers.produtos_atualizar.get_arq_sync_pool", return_value=_pool_falso()):
-        r = await client.post("/api/produtos/atualizar", json={})
+    with patch("app.routers.sync.get_arq_sync_pool", return_value=_pool_falso()):
+        r = await client.post("/api/jobs/sync-all", json={})
     assert r.status_code == 409
     assert r.json()["detail"]["rotulo"] == "o Atualizar por conta"
 

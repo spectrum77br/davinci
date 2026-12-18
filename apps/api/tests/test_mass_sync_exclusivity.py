@@ -191,26 +191,6 @@ async def test_sync_all_encaminha_force_pro_worker(
     assert args[6] is True
 
 
-@pytest.mark.asyncio
-async def test_sync_active_endpoint_reflete_massa(
-    client: AsyncClient,
-    db: AsyncSession,
-    make_user: Callable,
-    auth_as: Callable[[User | None], None],
-):
-    admin = await make_user(role=UserRole.ADMIN)
-    auth_as(admin)
-
-    r = await client.get("/api/sync/active")
-    assert r.status_code == 200
-    assert r.json()["active"] is False
-
-    await _running_mass_job(db, admin, BackgroundJobType.SYNC_ALL)
-    r = await client.get("/api/sync/active")
-    assert r.json()["active"] is True
-    assert r.json()["type"] == "sync_all"
-
-
 # ───────────── 17/11/2026: trava GLOBAL (Atualizar / Vincular / Sincronizar) ─────
 
 
@@ -426,37 +406,6 @@ async def test_pending_so_trava_enquanto_e_recente(
     with patch("app.routers.sync.get_arq_sync_pool", return_value=_pool_falso()):
         r = await client.post("/api/jobs/sync-all", json={})
     assert r.status_code == 201
-
-
-@pytest.mark.asyncio
-async def test_sync_active_e_global_com_rotulo(
-    client: AsyncClient,
-    db: AsyncSession,
-    make_user: Callable,
-    auth_as: Callable[[User | None], None],
-):
-    """/api/sync/active mostra a massa de QUALQUER pessoa: a tela de quem não
-    disparou também desabilita os botões e diz quem e desde quando."""
-    dono = await _dono(db, make_user)
-    outro = await _pessoa_com_edicao(db, make_user)
-    auth_as(outro)
-
-    r = await client.get("/api/sync/active")
-    assert r.status_code == 200
-    assert r.json()["active"] is False
-    assert r.json()["job_id"] is None
-
-    job = await _job_massa(db, dono, BackgroundJobType.SYNC_ALL, gatilho="daily_sync")
-    r = await client.get("/api/sync/active")
-    corpo = r.json()
-    assert corpo["active"] is True
-    assert corpo["job_id"] == str(job.id)
-    assert corpo["type"] == "sync_all"
-    assert corpo["status"] == "running"
-    assert corpo["gatilho"] == "daily_sync"
-    assert corpo["quem"] == "Eduardo"
-    assert corpo["desde"]
-    assert corpo["rotulo"] == "a sincronização automática da noite"
 
 
 @pytest.mark.asyncio

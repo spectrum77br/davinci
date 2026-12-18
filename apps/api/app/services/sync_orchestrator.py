@@ -398,8 +398,6 @@ class SyncOrchestrator:
             product.min_stock = int(parsed["min_stock"])
         if parsed.get("category"):
             product.category = parsed["category"]
-        if parsed.get("observation"):
-            product.observation = parsed["observation"]
         if parsed.get("bling_cost_price") is not None:
             product.bling_cost_price = parsed["bling_cost_price"]
             # 11/12/2026: o custo da Compras (import_products.custo_bling) não é mais regravado

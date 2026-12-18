@@ -1,5 +1,5 @@
-"""product_links router: batch delete (Item 4) + end-to-end reload reconcile
-(Item 2) through POST /api/sync/product/{id}."""
+"""product_links router: batch delete (Item 4). M-1037 (17/12/2026): o POST /api/sync/product/{id}
+(o recarregar da tela Produtos, Item 2) saiu com a tela; o `link_reconcile` tem os testes dele."""
 
 from __future__ import annotations
 
@@ -26,8 +26,6 @@ from app.models import (
     UserStatus,
 )
 from app.security.cipher import encrypt_json
-from app.services.marketplaces.base import SyncResult, SyncStatus
-from app.services.marketplaces.bling import BlingClient
 
 
 @pytest_asyncio.fixture
@@ -113,140 +111,3 @@ async def test_bulk_delete_empty_list_rejected(
     auth_as(admin)
     r = await client.post("/api/product-links/bulk-delete", json={"link_ids": []})
     assert r.status_code == 422  # min_length=1
-
-
-# ------------------------------------------------- Item 2: reconcile via endpoint
-
-
-class _FakeBling(BlingClient):
-    def __init__(self):
-        super().__init__(
-            {"client_id": "x", "client_secret": "y", "access_token": "t",
-             "refresh_token": "r", "expires_at": 9999999999}
-        )
-
-    async def get_product_stock_smart(self, bling_product_id: int, sku=None) -> dict:
-        return {"stock": 5, "raw": {}, "found_via": "id"}
-
-
-class _FakeShopee:
-    async def get_listing_snapshot(self, link) -> dict:
-        return {"sku": "dg053.ci", "title": "titulo novo"}
-
-    async def update_stock(self, link, qty, *, bling_store_id=None, force=False) -> SyncResult:
-        return SyncResult(status=SyncStatus.OK, qty_before=link.stock, qty_after=qty)
-
-
-def _fake_client_for(platform, creds, on_token_refresh=None, integration_id=None):
-    if platform == IntegrationPlatform.BLING:
-        return _FakeBling()
-    return _FakeShopee()
-
-
-@pytest.mark.asyncio
-async def test_sync_product_reload_reconciles_moved_sku(
-    db: AsyncSession, admin: User, client: AsyncClient, auth_as, monkeypatch
-):
-    """Reload on the OLD product (dg053.sp) when the listing's seller_sku now
-    reads dg053.ci: the shopee link must move onto the new product and the
-    response must report the move."""
-    auth_as(admin)
-    bling = await _integration(db, admin, IntegrationPlatform.BLING, Marketplace.ML)
-    shopee = await _integration(
-        db, admin, IntegrationPlatform.SHOPEE, Marketplace.SHOPEE
-    )
-
-    old = Product(
-        user_id=admin.id, sku="dg053.sp", name="old", stock=0, min_stock=0, bling_product_id=1001
-    )
-    new = Product(
-        user_id=admin.id, sku="dg053.ci", name="new", stock=0, min_stock=0, bling_product_id=1002
-    )
-    db.add_all([old, new])
-    await db.flush()
-
-    # bling self-links + the shopee link on the OLD product
-    db.add_all([
-        ProductLink(
-            user_id=admin.id, product_id=old.id, integration_id=bling.id,
-            store_id=bling.store_id, platform=IntegrationPlatform.BLING,
-            external_id="1001", external_sku="dg053.sp", last_sync_status=LinkSyncStatus.OK,
-        ),
-        ProductLink(
-            user_id=admin.id, product_id=new.id, integration_id=bling.id,
-            store_id=bling.store_id, platform=IntegrationPlatform.BLING,
-            external_id="1002", external_sku="dg053.ci", last_sync_status=LinkSyncStatus.OK,
-        ),
-    ])
-    shopee_link = ProductLink(
-        user_id=admin.id, product_id=old.id, integration_id=shopee.id,
-        store_id=shopee.store_id, platform=IntegrationPlatform.SHOPEE,
-        external_id="111", variation_id="222", external_sku="dg053.sp",
-        listing_title="titulo antigo", stock=0, last_sync_status=LinkSyncStatus.OK,
-    )
-    db.add(shopee_link)
-    await db.commit()
-    await db.refresh(shopee_link)
-
-    monkeypatch.setattr("app.services.link_reconcile.client_for", _fake_client_for)
-    monkeypatch.setattr("app.services.sync_orchestrator.client_for", _fake_client_for)
-
-    r = await client.post(f"/api/sync/product/{old.id}", json={})
-    assert r.status_code == 200, r.text
-    body = r.json()
-
-    moves = [d for d in body["details"] if d.get("kind") == "reconcile_move"]
-    assert len(moves) == 1
-    assert moves[0]["from_sku"] == "dg053.sp"
-    assert moves[0]["to_sku"] == "dg053.ci"
-    assert body["result"]["reconcile"]["moved"] == 1
-
-    await db.refresh(shopee_link)
-    assert shopee_link.product_id == new.id
-    assert shopee_link.external_sku == "dg053.ci"
-    assert shopee_link.listing_title == "titulo novo"
-
-
-@pytest.mark.asyncio
-async def test_sync_product_reconcile_disabled_leaves_link(
-    db: AsyncSession, admin: User, client: AsyncClient, auth_as, monkeypatch
-):
-    """reconcile=false → pure stock push, no re-pointing."""
-    auth_as(admin)
-    bling = await _integration(db, admin, IntegrationPlatform.BLING, Marketplace.ML)
-    shopee = await _integration(
-        db, admin, IntegrationPlatform.SHOPEE, Marketplace.SHOPEE
-    )
-
-    old = Product(
-        user_id=admin.id, sku="dg053.sp", name="old", stock=0, min_stock=0, bling_product_id=1001
-    )
-    new = Product(
-        user_id=admin.id, sku="dg053.ci", name="new", stock=0, min_stock=0, bling_product_id=1002
-    )
-    db.add_all([old, new])
-    await db.flush()
-    db.add(ProductLink(
-        user_id=admin.id, product_id=old.id, integration_id=bling.id,
-        store_id=bling.store_id, platform=IntegrationPlatform.BLING,
-        external_id="1001", external_sku="dg053.sp", last_sync_status=LinkSyncStatus.OK,
-    ))
-    shopee_link = ProductLink(
-        user_id=admin.id, product_id=old.id, integration_id=shopee.id,
-        store_id=shopee.store_id, platform=IntegrationPlatform.SHOPEE,
-        external_id="111", variation_id="222", external_sku="dg053.sp",
-        stock=0, last_sync_status=LinkSyncStatus.OK,
-    )
-    db.add(shopee_link)
-    await db.commit()
-    await db.refresh(shopee_link)
-
-    monkeypatch.setattr("app.services.link_reconcile.client_for", _fake_client_for)
-    monkeypatch.setattr("app.services.sync_orchestrator.client_for", _fake_client_for)
-
-    r = await client.post(f"/api/sync/product/{old.id}", json={"reconcile": False})
-    assert r.status_code == 200, r.text
-    assert [d for d in r.json()["details"] if d.get("kind") == "reconcile_move"] == []
-
-    await db.refresh(shopee_link)
-    assert shopee_link.product_id == old.id  # unchanged

@@ -1067,26 +1067,6 @@ async def test_botao_testar_grava_validade_do_token(client, db, make_user, auth_
     assert integ.token_expires_at is not None and integ.token_expires_at.year == 2030
 
 
-async def test_importar_anuncios_pelo_botao_aceita_temu(
-    client, db, make_user, auth_as, monkeypatch
-):
-    from app.routers import listings as lst
-
-    class _Pool:
-        async def enqueue_job(self, *a, **k):
-            return SimpleNamespace(job_id="j1")
-
-    async def _fake_pool():
-        return _Pool()
-
-    monkeypatch.setattr(lst, "get_arq_pool", _fake_pool)
-    admin = await make_user(role=UserRole.ADMIN)
-    auth_as(admin)
-    integ = await _conta_temu(db, admin, ligada=False)
-    r = await client.post("/api/listings/import", json={"integration_id": str(integ.id)})
-    assert r.status_code == 201, r.text
-
-
 # ---------------------------------------------------------------- correções dos revisores
 
 

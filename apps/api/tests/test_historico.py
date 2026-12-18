@@ -563,7 +563,7 @@ async def test_pedido_da_logistica_e_do_reembolso_tem_nome(db, make_user):
     """Logística e Reembolso só têm pedido_bling como nome: tem de aparecer o
     número, não um código."""
     eu = await make_user(role=UserRole.ADMIN)
-    ator = Ator(metodo="POST", caminho="/api/refunds", grava=True, escrita=True, user_id=eu.id)
+    ator = Ator(metodo="POST", caminho="/api/pedidos-venda/reembolsos", grava=True, escrita=True, user_id=eu.id)
     token = abrir(ator)
     try:
         from app.db import SessionLocal

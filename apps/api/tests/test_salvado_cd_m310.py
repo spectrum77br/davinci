@@ -268,9 +268,6 @@ async def test_lista_filtro_e_contagem_de_produtos(client, auth_as, db, make_use
         esperado.setdefault(dep, set()).add(sku)
     for dep in ("celular", "mala", "eletro", "sem"):
         assert await skus(dep) == esperado.get(dep, set()), dep
-    r = await client.get("/api/products/departamentos")
-    assert r.status_code == 200, r.text
-    assert r.json()["produtos"] == {d: len(esperado.get(d, set())) for d in dep_svc.DEPARTAMENTOS}
 
 
 # ── Tag do Controle de Estoque (sku_tags.py não muda: o fim vence) ───────────
