@@ -207,7 +207,9 @@ PAGINAS: dict[str, str] = {
 # --- plano B: pelo endereço da API (Claude conectado, pedido sem Referer) ---
 API: dict[str, str] = {
     "/api/celulares": "Celulares",
-    "/api/bancos": "Cadastros › Banco",
+    # M-1118 (19/12/2026): /api/bancos é a Conta financeira (desde a M-1067); "Banco" fica para o
+    # cadastro novo, abaixo. Os eventos antigos ficam com "Cadastros › Banco".
+    "/api/bancos": "Cadastros › Financeiro › Conta financeira",
     "/api/pricing/store-info": "Cadastros › Contas",
     "/api/pricing": "Vendas",
     "/api/products": "Produtos",
@@ -333,6 +335,13 @@ API: dict[str, str] = {
     "/api/financeiro/parceiro-modelos": "Cadastros › Financeiro › Parceiro modelo",
     # M-1105 (18/12/2026): Cadastros › Financeiro › Regra de lançamento.
     "/api/financeiro/juncoes": "Cadastros › Financeiro › Regra de lançamento",
+    # M-1118 (19/12/2026): os cadastros Banco e Categoria da conta financeira.
+    "/api/financeiro/contas-financeiras/bancos": (
+        "Cadastros › Financeiro › Conta financeira › Banco"
+    ),
+    "/api/financeiro/contas-financeiras/categorias": (
+        "Cadastros › Financeiro › Conta financeira › Categoria"
+    ),
     "/api/historico": "Cadastros › Usuários › Histórico",
 }
 
@@ -816,12 +825,14 @@ ACOES: dict[tuple[str, str], str] = {
     ("POST", "/api/origens-fiscais"): "cadastrou uma origem fiscal",
     ("PATCH", "/api/origens-fiscais/{codigo}"): "alterou uma origem fiscal",
     ("DELETE", "/api/origens-fiscais/{codigo}"): "excluiu uma origem fiscal",
-    ("POST", "/api/bancos"): "cadastrou um banco",
-    ("PATCH", "/api/bancos/{banco_id}"): "alterou um banco",
-    ("DELETE", "/api/bancos/{banco_id}"): "excluiu um banco",
+    # M-1118 (19/12/2026): /api/bancos é a conta financeira; "banco" fica para o cadastro novo (os
+    # eventos antigos ficam com a frase de antes).
+    ("POST", "/api/bancos"): "cadastrou uma conta financeira",
+    ("PATCH", "/api/bancos/{banco_id}"): "alterou uma conta financeira",
+    ("DELETE", "/api/bancos/{banco_id}"): "excluiu uma conta financeira",
     # M-554 (07/12/2026): a lixeira de vários de uma vez. Como a tabela fica fora do gatilho, a rota
     # diz quais saíram ("Itaú de alfa · …"); o "só conferir" e o lote todo recusado não ficam.
-    ("POST", "/api/bancos/excluir-varios"): "excluiu bancos (vários de uma vez)",
+    ("POST", "/api/bancos/excluir-varios"): "excluiu contas financeiras (várias de uma vez)",
 }
 
 # Só a frase (o evento fica se o banco mudou): GET que carimba e retorno de
@@ -861,6 +872,37 @@ FRASES: dict[tuple[str, str], str] = {
         "POST",
         "/api/financeiro/categorias/excluir-varios",
     ): "excluiu categorias financeiras (várias de uma vez)",
+    # M-1118 (19/12/2026): os cadastros Banco e Categoria da conta financeira. Só a frase: o antes e
+    # o depois vêm do gatilho (migration 0712); o "só conferir" e o lote todo recusado não ficam.
+    ("POST", "/api/financeiro/contas-financeiras/bancos"): "cadastrou um banco de conta financeira",
+    (
+        "PATCH",
+        "/api/financeiro/contas-financeiras/bancos/{banco_id}",
+    ): "alterou um banco de conta financeira",
+    (
+        "DELETE",
+        "/api/financeiro/contas-financeiras/bancos/{banco_id}",
+    ): "excluiu um banco de conta financeira",
+    (
+        "POST",
+        "/api/financeiro/contas-financeiras/bancos/excluir-varios",
+    ): "excluiu bancos de conta financeira (vários de uma vez)",
+    (
+        "POST",
+        "/api/financeiro/contas-financeiras/categorias",
+    ): "cadastrou uma categoria de conta financeira",
+    (
+        "PATCH",
+        "/api/financeiro/contas-financeiras/categorias/{categoria_id}",
+    ): "alterou uma categoria de conta financeira",
+    (
+        "DELETE",
+        "/api/financeiro/contas-financeiras/categorias/{categoria_id}",
+    ): "excluiu uma categoria de conta financeira",
+    (
+        "POST",
+        "/api/financeiro/contas-financeiras/categorias/excluir-varios",
+    ): "excluiu categorias de conta financeira (várias de uma vez)",
     # M-1105 (18/12/2026): a Regra de lançamento. Só a frase: o antes e o depois vêm do gatilho
     # (migration 0703, linhas de `financeiro_juncoes`); o PATCH que não muda nada não fica.
     (
@@ -1112,6 +1154,9 @@ TABELAS: dict[str, str] = {
     "financeiro_categorias": "Categoria financeira (Cadastros › Financeiro)",
     # M-1105 (migration 0703): Cadastros › Financeiro › Regra de lançamento.
     "financeiro_juncoes": "Regra de lançamento (Cadastros › Financeiro)",
+    # M-1118 (migration 0712): os cadastros da conta financeira.
+    "conta_financeira_categorias": "Categoria da conta financeira (Cadastros › Financeiro)",
+    "conta_financeira_bancos": "Banco da conta financeira (Cadastros › Financeiro)",
     # M-746: Cadastros › Pedidos › Reembolso (os tipos de reembolso).
     "reembolso_tipos": "Tipo de reembolso (Cadastros › Pedidos)",
     # M-748: os reembolsos da tabela nova (Pedidos › Reembolsos) e a marca da virada.
@@ -1452,6 +1497,9 @@ CAMPOS_TABELA: dict[tuple[str, str], str] = {
     ("financeiro_juncoes", "categoria_receber_id"): "Categoria (receber)",
     ("financeiro_juncoes", "parceiro_id"): "Parceiro",
     ("financeiro_juncoes", "atualizado_por"): "Atualizado por",
+    # M-1118 (19/12/2026, migration 0712): os cadastros da conta financeira (a FK mostra o nome).
+    ("conta_financeira_categorias", "funciona_como"): "O que a conta pede",
+    ("conta_financeira_bancos", "categoria_id"): "Categoria",
     ("equipes", "company_id"): "Empresa pagadora",
     ("produto_tag_fornecedores", "company_id"): "Empresa pagadora",
     ("import_lotes", "company_id"): "Empresa compradora",

@@ -21,6 +21,11 @@ BLOQUEADAS: dict[str, str] = {
     # M-1093 (17/12/2026): a IA do Gerente não exclui nem altera categoria financeira (Cadastros ›
     # Financeiro › Categoria); ler e incluir (com aviso, em CUIDADOS) pode.
     "DELETE /api/financeiro/categorias/{categoria_id}": "dinheiro",
+    # M-1118 (19/12/2026): a IA do Gerente não cadastra, não altera nem exclui banco nem categoria
+    # da conta financeira (Cadastros › Financeiro › Conta financeira › Banco e Categoria), como a
+    # conta financeira (/api/bancos); ler pode.
+    "DELETE /api/financeiro/contas-financeiras/bancos/{banco_id}": "dinheiro",
+    "DELETE /api/financeiro/contas-financeiras/categorias/{categoria_id}": "dinheiro",
     "DELETE /api/financeiro/contas/pagar/{id_}/pago": "dinheiro",
     "DELETE /api/gerentes-openbot/{gerente_id}": "acesso",
     "DELETE /api/redes-sociais/{rede_id}/conectar": "senha",
@@ -44,6 +49,8 @@ BLOQUEADAS: dict[str, str] = {
     "PATCH /api/celulares/{celular_id}": "senha",
     "PATCH /api/companies/{company_id}/certificates/{cert_id}": "senha",
     "PATCH /api/financeiro/categorias/{categoria_id}": "dinheiro",
+    "PATCH /api/financeiro/contas-financeiras/bancos/{banco_id}": "dinheiro",
+    "PATCH /api/financeiro/contas-financeiras/categorias/{categoria_id}": "dinheiro",
     "PATCH /api/gerentes-openbot/{gerente_id}": "acesso",
     "PATCH /api/mail/mailboxes/{mailbox_id}/settings": "acesso",
     "PATCH /api/marketing/accounts/{account_id}/schedule": "dinheiro",
@@ -72,6 +79,10 @@ BLOQUEADAS: dict[str, str] = {
     "POST /api/conciliacao/amazon/upload/chave": "senha",
     "POST /api/equipes/excluir-varios": "acesso",
     "POST /api/financeiro/categorias/excluir-varios": "dinheiro",
+    "POST /api/financeiro/contas-financeiras/bancos": "dinheiro",
+    "POST /api/financeiro/contas-financeiras/bancos/excluir-varios": "dinheiro",
+    "POST /api/financeiro/contas-financeiras/categorias": "dinheiro",
+    "POST /api/financeiro/contas-financeiras/categorias/excluir-varios": "dinheiro",
     "POST /api/financeiro/contas/pagar/{id_}/pago": "dinheiro",
     "POST /api/financeiro/valuation/unlock": "senha",
     "POST /api/gerentes-openbot": "acesso",

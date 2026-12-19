@@ -49,6 +49,7 @@ from app.routers import comissao as comissao_router
 from app.routers import companies as companies_router
 from app.routers import company_certificates as company_certificates_router
 from app.routers import company_proxy as company_proxy_router
+from app.routers import contas_financeiras_cadastros as contas_financeiras_cadastros_router
 from app.routers import dashboard as dashboard_router
 from app.routers import dev as dev_router
 from app.routers import devolucoes_painel as devolucoes_painel_router
@@ -469,6 +470,9 @@ app.include_router(financeiro_agente_modelos_router.router)
 app.include_router(financeiro_agente_modelos_router.router_parceiro)
 # M-1093 (Financeiro fase 2, 17/12/2026): Cadastros › Financeiro › Categoria.
 app.include_router(financeiro_categorias_router.router)
+# M-1118 (19/12/2026): Cadastros › Financeiro › Conta financeira › Banco e Categoria.
+app.include_router(contas_financeiras_cadastros_router.router_categorias)
+app.include_router(contas_financeiras_cadastros_router.router_bancos)
 app.include_router(financeiro_contas_router.router)
 # M-1105 (18/12/2026): Cadastros › Financeiro › Regra de lançamento (as 7 junções).
 app.include_router(financeiro_juncoes_router.router)
