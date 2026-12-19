@@ -266,9 +266,9 @@ function fileiras(h) {
     // M-1068: Financeiro › Conta financeira também (bancos-sfc.cjs, a página que era a aba Banco).
     // M-1094: Financeiro › Categoria também (cadastro-financeiro-categoria-m1094.cjs); pelo caminho, porque
     // Estoque › Categoria e Venda › Categoria ficam.
-    // M-1106: Financeiro › Regra de lançamento também (cadastro-financeiro-regra-lancamento-m1106.cjs).
+    // M-1106: Financeiro › Regra de lançamento também (M-1121: saiu).
     const doPedido = nav.TABS_CADASTROS_GRUPO.flatMap((g) => g.abas)
-      .filter((t) => !['Marcas x sites', 'Marcas x redes sociais', 'Redes sociais', 'Origem fiscal', 'Situação', 'Serviços', 'Parceiro', 'Parceiro modelo', 'Conta financeira', 'Regra de lançamento', 'Insumos', 'Tipos', 'Equipe'].includes(t.label) && !t.to.startsWith('/cadastros/atendimento-') && t.to !== '/email-padroes' && t.to !== '/cadastros/financeiro-categoria').map((t) => t.to)
+      .filter((t) => !['Marcas x sites', 'Marcas x redes sociais', 'Redes sociais', 'Origem fiscal', 'Situação', 'Serviços', 'Parceiro', 'Parceiro modelo', 'Conta financeira', 'Insumos', 'Tipos', 'Equipe'].includes(t.label) && !t.to.startsWith('/cadastros/atendimento-') && t.to !== '/email-padroes' && t.to !== '/cadastros/financeiro-categoria').map((t) => t.to)
     assert.equal(subabas.length, 9, '9 sub-abas (M-755: Celular, E-mail e Servidor subiram para a aba Contas)')
     assert.deepEqual([...subabas].sort(), [...doPedido].sort(), 'as 14 menos Marcas e Redes sociais')
   }

@@ -5,9 +5,10 @@
 //  1. as regras soltas (lib/importacaoLote.ts): o texto do topo, o rótulo "Parceiro *", a frase
 //     "Escolha o parceiro.", o Nº do documento (X; X/1, X/2; X/1, X/2…), a linha só de ler e o
 //     aviso de sucesso;
-//  2. a janela: lê a prévia (GET …/di-pagamento) ao abrir; o parceiro sugerido já vem; o resumo só
-//     de ler (Empresa, Categoria, Nº do documento, Centro de custo, Origem; vazios = "—"); sem
-//     parceiro, "Escolha o parceiro." e nada vai; com ele, o corpo leva `parceiro_id`; a prévia que
+//  2. a janela: lê a prévia (GET …/di-pagamento) ao abrir; o Parceiro vem VAZIO (M-1121: a Regra de
+//     lançamento saiu e não sugere mais); o resumo só de ler (Empresa, Nº do documento, Centro de
+//     custo, Origem; vazios = "—"; SEM a linha da Categoria desde a M-1121); sem parceiro, "Escolha
+//     o parceiro." e nada vai; com ele, o corpo leva `parceiro_id`; a prévia que
 //     falha não impede de lançar; o "+" só do administrador (o nome em minúsculas, POST
 //     /api/financeiro/parceiros, o novo fica escolhido; a recusa do servidor na janelinha; nome
 //     vazio); Esc fecha primeiro a janelinha do "+", depois a janela; `ja_lancado` = "Já lançado";
@@ -98,8 +99,7 @@ function componenteDe(rel) {
   const chamadas = []
   const servidor = { previa: null, falharPrevia: false, falhar: {}, novo: { id: 'p-novo', nome: 'parceiro novo' } }
   const PREVIA = () => ({
-    parceiro_id: 'p-sugerido', parceiro: 'parceiro sugerido', empresa: 'empresa um', categoria: 'Compras › IMPORTADO',
-    centro_custo: 'Mala', numero_documento: 'mala04', origem: 'DUIMP · mala04', lancado: false,
+    empresa: 'empresa um', centro_custo: 'Mala', numero_documento: 'mala04', origem: 'DUIMP · mala04', lancado: false,
   })
   const apiFalsa = async (url, opts = {}) => {
     const metodo = opts.method || 'GET'
@@ -169,7 +169,7 @@ function componenteDe(rel) {
   const tecla = (k) => document.dispatchEvent(new window.KeyboardEvent('keydown', { key: k, bubbles: true }))
   const posts = (n) => chamadas.slice(n).filter((c) => c.metodo === 'POST')
 
-  // ── abre: a prévia, o sugerido e o resumo só de ler ──
+  // ── abre: a prévia, o Parceiro vazio e o resumo só de ler (M-1121: sem Categoria) ──
   {
     let n = chamadas.length
     const j = await abrir()
@@ -180,11 +180,12 @@ function componenteDe(rel) {
     assert.equal(texto(campo.querySelector('span')), 'Parceiro *')
     assert.ok(campo.compareDocumentPosition(j.querySelector('[data-campo="valor_total"]')) & window.Node.DOCUMENT_POSITION_FOLLOWING, 'o Parceiro vem no topo')
     const lista = j.querySelector('[data-fornecedor-lista]')
-    assert.equal(texto(lista), 'parceiro sugerido')
-    assert.equal(lista.getAttribute('data-valor'), 'p-sugerido')
+    assert.equal(texto(lista), 'Escolher', 'M-1121: nada sugerido')
+    assert.equal(lista.getAttribute('data-valor'), '')
     assert.equal(lista.getAttribute('data-rotulo'), 'Parceiro')
     assert.equal(texto(j.querySelector('[data-resumo="empresa"]')), 'empresa um')
-    assert.equal(texto(j.querySelector('[data-resumo="categoria"]')), 'Compras › IMPORTADO')
+    assert.equal(j.querySelector('[data-resumo="categoria"]'), null, 'M-1121: sem a linha da Categoria')
+    assert.doesNotMatch(texto(j), /Categoria/)
     assert.equal(texto(j.querySelector('[data-resumo="linha"]')), 'Nº do documento: mala04 · Centro de custo: Mala · Origem: DUIMP · mala04')
     // 3 parcelas: o Nº do documento acompanha.
     const parcelas = j.querySelector('[data-campo="parcelas"]')
@@ -192,7 +193,8 @@ function componenteDe(rel) {
     parcelas.dispatchEvent(new window.Event('input', { bubbles: true }))
     await tick()
     assert.equal(texto(j.querySelector('[data-resumo="linha"]')), 'Nº do documento: mala04/1, mala04/2… · Centro de custo: Mala · Origem: DUIMP · mala04')
-    // Lança no nome do sugerido.
+    // Lança no nome do escolhido na lista.
+    clicar(lista)
     digitar(j.querySelector('[data-campo="valor_total"]'), '30.000,00')
     await tick()
     n = chamadas.length
@@ -201,19 +203,18 @@ function componenteDe(rel) {
     await tick()
     assert.deepEqual(posts(n).map((c) => [c.url, c.corpo]), [[
       '/api/importacao/lotes/l-mala04/di-pagamento',
-      { parceiro_id: 'p-sugerido', valor_total: 30000, parcelas: 3, periodo: 'mensal', primeiro_vencimento: HOJE },
+      { parceiro_id: 'p-outro', valor_total: 30000, parcelas: 3, periodo: 'mensal', primeiro_vencimento: HOJE },
     ]])
-    assert.deepEqual(avisos, [['success', 'Pagamento lançado', '3x (mensal) em nome de parceiro sugerido.']])
+    assert.deepEqual(avisos, [['success', 'Pagamento lançado', '3x (mensal) em nome de parceiro outro.']])
     assert.equal(registro.atualizados.length, 1)
     assert.equal(registro.fechou, 1)
   }
 
   // ── sem parceiro: a frase e nada vai; escolhido outro na lista, vai o dele (semanal) ──
   {
-    const j = await abrir({ previa: { ...PREVIA(), parceiro_id: null, parceiro: null, empresa: null, categoria: null, centro_custo: null } })
+    const j = await abrir({ previa: { ...PREVIA(), empresa: null, centro_custo: null } })
     assert.equal(texto(j.querySelector('[data-fornecedor-lista]')), 'Escolher')
     assert.equal(texto(j.querySelector('[data-resumo="empresa"]')), '—')
-    assert.equal(texto(j.querySelector('[data-resumo="categoria"]')), '—')
     assert.match(texto(j.querySelector('[data-resumo="linha"]')), /Centro de custo: — ·/)
     digitar(j.querySelector('[data-campo="valor_total"]'), '200')
     const periodo = j.querySelector('[data-campo="periodo"]')
@@ -238,7 +239,7 @@ function componenteDe(rel) {
     assert.deepEqual(avisos, [['success', 'Pagamento lançado', '1x (semanal) em nome de parceiro outro.']])
   }
 
-  // ── a prévia que falha: a janela abre e lança igual (só não sugere) ──
+  // ── a prévia que falha: a janela abre e lança igual ──
   {
     const j = await abrir({ falharPrevia: true })
     assert.ok(j)
@@ -256,6 +257,7 @@ function componenteDe(rel) {
   // ── as recusas do servidor: o parceiro que saiu (no campo, a janela fica) e o já lançado ──
   {
     const j = await abrir()
+    clicar(j.querySelector('[data-fornecedor-lista]'))
     digitar(j.querySelector('[data-campo="valor_total"]'), '10')
     await tick()
     const rota = 'POST /api/importacao/lotes/l-mala04/di-pagamento'
@@ -275,6 +277,7 @@ function componenteDe(rel) {
     }
     servidor.falhar[rota] = { code: 'outro', message: 'A frase do servidor.' }
     await abrir()
+    clicar(document.querySelector('[data-fornecedor-lista]'))
     digitar(document.querySelector('[data-campo="valor_total"]'), '10')
     await tick()
     avisos = []
@@ -349,10 +352,15 @@ function componenteDe(rel) {
   {
     const fonte = semComentario(ler('../components/ImportacaoLotePagamento.vue'))
     assert.doesNotMatch(fonte, /Bling|Sem integração|bling_sem_integracao|di_pagamento_parcial|Lançamento parcial|onRecarregar/)
+    // M-1121: a janela não lê mais parceiro nem categoria da prévia (a Regra de lançamento saiu).
+    assert.doesNotMatch(fonte, /parceiro_id\b(?!:)|\.categoria\b|data-resumo="categoria"|mexeu/)
+    const tipos = ler('../lib/importacaoLote.ts')
+    assert.match(tipos, /export type PreviaDuimp = \{\s*empresa: string \| null\s*centro_custo: string \| null/)
+    assert.doesNotMatch(tipos.split('export type PreviaDuimp')[1].split('}')[0], /parceiro|categoria/)
   }
 
   if (app) app.unmount()
-  console.log('importacao-duimp-m1109: regras, prévia, sugerido, resumo só de ler, sem parceiro, prévia fora, recusas, "+" do administrador, Esc e nada de fora ok')
+  console.log('importacao-duimp-m1109: regras, prévia, Parceiro vazio e sem Categoria (M-1121), resumo só de ler, sem parceiro, prévia fora, recusas, "+" do administrador, Esc e nada de fora ok')
 })().catch((e) => {
   console.error(e)
   process.exit(1)

@@ -175,7 +175,6 @@ async function montar({ admin = true, estado = { modelos: MODELOS() } } = {}) {
     ['Conta financeira', '/cadastros/financeiro-conta-financeira', undefined, undefined], // M-1068; M-1119: com as subabas
     ['Contas', '/cadastros/financeiro-categoria', undefined, undefined], // M-1094, M-1116
     ['Parceiro', '/cadastros/financeiro-parceiro', undefined, undefined], // M-1117: com as subabas
-    ['Regra de lançamento', '/cadastros/financeiro-regra-lancamento', true, undefined], // M-1106
   ], 'A–Z')
   const parceiro = g.abas.find((t) => t.label === 'Parceiro')
   assert.deepEqual(parceiro.abas.map((t) => [t.label, t.to, t.adminOnly, t.resource, t.entrada]), [
@@ -211,7 +210,7 @@ async function montar({ admin = true, estado = { modelos: MODELOS() } } = {}) {
   assert.ok(hnomes.includes('("financeiro_agente_modelos", "categoria_id"): "Categoria de contas sugerida"'))
   assert.ok(hnomes.includes('("financeiro_agentes", "modelo_id"): "Categoria"'))
   // O grupo de acesso (Usuários › Grupos): a linha Financeiro com as subabas do Parceiro.
-  assert.match(ler('lib/acessoGrupos.ts'), /inclui: 'Conta financeira › Banco, Conta financeira › Categoria, Conta financeira › Conta financeira, Contas › Categoria, Contas › Grupo, Contas › Tipo, Parceiro › Categoria, Parceiro › Parceiro, Regra de lançamento'/)
+  assert.match(ler('lib/acessoGrupos.ts'), /inclui: 'Conta financeira › Banco, Conta financeira › Categoria, Conta financeira › Conta financeira, Contas › Categoria, Contas › Grupo, Contas › Tipo, Parceiro › Categoria, Parceiro › Parceiro'/)
   // As recusas do servidor dizem "categoria de parceiro" (M-1117; só as frases mudam, os códigos ficam).
   const regras = ler('../api/app/services/financeiro_agentes.py')
   assert.ok(regras.includes('MSG_MODELO_NAO_ENCONTRADO = "Categoria de parceiro não encontrada."'))
@@ -255,7 +254,7 @@ async function montar({ admin = true, estado = { modelos: MODELOS() } } = {}) {
     const f = fileiras(h)
     assert.equal(f.length, 4, 'quatro fileiras')
     assert.ok(f[1].includes('*Financeiro'), f[1].join())
-    assert.deepEqual(f[2], ['Conta financeira', 'Contas', '*Parceiro', 'Regra de lançamento'])
+    assert.deepEqual(f[2], ['Conta financeira', 'Contas', '*Parceiro'])
     assert.deepEqual(f[3], ['*Categoria', 'Parceiro'])
     assert.ok(descriptor.template.content.includes('lg:max-h-[max(240px,calc(100vh-390px))]'), 'moldura de quatro fileiras')
     const barra = h.slice(h.indexOf('data-cadastros-barra'), h.indexOf('<table'))

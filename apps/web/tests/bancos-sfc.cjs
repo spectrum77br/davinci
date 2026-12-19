@@ -197,7 +197,7 @@ const celulaDe = (h, id, c) => tabela(h).split(`data-linha="${id}"`)[1].split('<
   // ─────────────── 1. a aba, o endereço antigo e a permissão
   {
     const fin = nav.TABS_CADASTROS_GRUPO.find((t) => t.label === 'Financeiro')
-    assert.deepEqual(fin.abas.map((t) => t.label), ['Conta financeira', 'Contas', 'Parceiro', 'Regra de lançamento'], 'A–Z (M-1094: com a Categoria; M-1103: Parceiro e Parceiro modelo; M-1106: Regra de lançamento; M-1116: a Categoria virou Contas; M-1117: o Parceiro modelo virou a subaba Parceiro › Categoria)')
+    assert.deepEqual(fin.abas.map((t) => t.label), ['Conta financeira', 'Contas', 'Parceiro'], 'A–Z (M-1094: com a Categoria; M-1103: Parceiro e Parceiro modelo; M-1106: Regra de lançamento; M-1116: a Categoria virou Contas; M-1117: o Parceiro modelo virou a subaba Parceiro › Categoria; M-1121: a Regra de lançamento saiu)')
     // M-1119: a aba Conta financeira tem as subabas Banco | Categoria | Conta financeira (A–Z), todas só
     // administrador; o clique abre na Conta financeira (o endereço de antes).
     const conta = fin.abas.find((t) => t.label === 'Conta financeira')
@@ -233,7 +233,7 @@ const celulaDe = (h, id, c) => tabela(h).split(`data-linha="${id}"`)[1].split('<
     assert.equal(f.length, 4, 'M-1119: as quatro fileiras: Cadastros, os grupos, as abas do Financeiro e as subabas da Conta financeira')
     assert.ok(!f[0].includes('Banco') && f[0].includes('*Cadastros'), 'sem a Banco; a aba Cadastros acesa')
     assert.ok(f[1].includes('*Financeiro'))
-    assert.deepEqual(f[2], ['*Conta financeira', 'Contas', 'Parceiro', 'Regra de lançamento'])
+    assert.deepEqual(f[2], ['*Conta financeira', 'Contas', 'Parceiro'])
     assert.deepEqual(f[3], ['Banco', 'Categoria', '*Conta financeira'])
     assert.match(h, /<a href="\/cadastros\/financeiro-conta-financeira" class="[^"]*aba-ativa/)
     assert.deepEqual([...h.matchAll(/data-(?:acao|campo)="(busca|layout|atualizar|incluir|selecionar-todos|excluir-selecionados)"/g)].map((m) => m[1]), ['busca', 'layout', 'atualizar', 'incluir', 'selecionar-todos', 'excluir-selecionados'])

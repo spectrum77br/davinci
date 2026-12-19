@@ -199,7 +199,7 @@ const menuItens = (h, campo) => [...h.split(`data-menu="${campo}"`)[1].split('</
       assert.equal(f.length, 4, rota)
       assert.ok(f[0].includes('*Cadastros'), rota)
       assert.ok(f[1].includes('*Financeiro'), rota)
-      assert.deepEqual(f[2], ['*Conta financeira', 'Contas', 'Parceiro', 'Regra de lançamento'], rota)
+      assert.deepEqual(f[2], ['*Conta financeira', 'Contas', 'Parceiro'], rota)
       assert.deepEqual(f[3], quarta, rota)
     }
     // Quem não é administrador não vê o Financeiro (nem com todas as permissões dos Cadastros).

@@ -2,7 +2,7 @@
 // M-1116 (Prévia 201, 19/12/2026, aprovada pelo dono: "Troque o nome categoria por contas. Crie 3 cadastros em
 // subaba no contas. Categoria, grupo e tipo."): Cadastros › Financeiro › Contas. O que este teste trava (o texto
 // do pedido):
-//   1. a terceira fileira do Financeiro em A–Z (Conta financeira | Contas | Parceiro | Regra de lançamento; o
+//   1. a terceira fileira do Financeiro em A–Z (Conta financeira | Contas | Parceiro; a Regra de lançamento saiu na M-1121; o
 //      Parceiro modelo virou a subaba Parceiro › Categoria na M-1117) e a QUARTA, no mesmo desenho, com as subabas da aba aberta (Contas: Categoria | Grupo | Tipo,
 //      abre na Categoria); nas outras telas nada muda (três fileiras); só administrador;
 //   2. o Grupo (/cadastros/financeiro-categoria-grupo): Grupo (à esquerda, digitado) | Ativo; busca, Layout,
@@ -10,7 +10,7 @@
 //   3. o Tipo (/cadastros/financeiro-categoria-tipo): Tipo | Aparece em (Pagar, Pagar e Receber, Receber) | Efeito
 //      no lucro (Aumenta, Diminui, Não entra) | Ativo; no Incluir, Tipo *, Aparece em * e Efeito no lucro *;
 //   4. excluir grupo ou tipo em uso: o motivo e a oferta de desativar, como a Categoria;
-//   5. a lista fixa de tipos saiu da tela (Contas › Pagar/Receber e a Regra de lançamento usam o "Aparece em");
+//   5. a lista fixa de tipos saiu da tela (Contas › Pagar/Receber usam o "Aparece em"; a Regra de lançamento saiu na M-1121);
 //   6. o caminho "Cadastros › Financeiro › Contas › Categoria" (e Grupo, Tipo) no Histórico, na Ajuda e no grupo de
 //      acesso; a moldura de quatro fileiras (390px).
 // A página de verdade (script e template), por SSR, com a API de mentira e o topo de Cadastros de verdade. Só dados
@@ -176,7 +176,7 @@ async function topo(rota, user = ADMIN) {
   // ─────────────── 1. as fileiras: a terceira em A–Z e a quarta (só a da aba com abas dentro)
   {
     const fin = nav.TABS_CADASTROS_GRUPO.find((t) => t.label === 'Financeiro')
-    assert.deepEqual(fin.abas.map((t) => t.label), ['Conta financeira', 'Contas', 'Parceiro', 'Regra de lançamento'])
+    assert.deepEqual(fin.abas.map((t) => t.label), ['Conta financeira', 'Contas', 'Parceiro'])
     const contas = fin.abas.find((t) => t.label === 'Contas')
     assert.deepEqual(contas.abas, [
       { to: '/cadastros/financeiro-categoria', label: 'Categoria', adminOnly: true },
@@ -207,13 +207,13 @@ async function topo(rota, user = ADMIN) {
       assert.equal(f.length, 4, rota)
       assert.ok(f[0].includes('*Cadastros'), rota)
       assert.ok(f[1].includes('*Financeiro'), rota)
-      assert.deepEqual(f[2], ['Conta financeira', '*Contas', 'Parceiro', 'Regra de lançamento'], rota)
+      assert.deepEqual(f[2], ['Conta financeira', '*Contas', 'Parceiro'], rota)
       assert.deepEqual(f[3], quarta, rota)
     }
     // Nas outras telas nada muda: três fileiras (as do Parceiro têm a quarta desde a M-1117:
     // cadastro-financeiro-m726.cjs e cadastro-financeiro-modelo-m972.cjs; as da Conta financeira, desde a M-1119:
     // cadastro-conta-financeira-m1119.cjs).
-    for (const rota of ['/cadastros/financeiro-regra-lancamento', '/cadastros/produtos-cor', '/cadastros/centro-custo']) {
+    for (const rota of ['/cadastros/produtos-cor', '/cadastros/centro-custo']) {
       assert.equal((await topo(rota)).length, 3, rota)
     }
     // A quarta fileira no componente: o mesmo RouteTabs (mesmo desenho), só com a aba que tem abas dentro.
@@ -448,11 +448,12 @@ async function topo(rota, user = ADMIN) {
     assert.equal(fc.ABAS.pagar.tiposCategoria, undefined)
     assert.equal(fc.ABAS.receber.tiposCategoria, undefined)
     assert.deepEqual(['pagar', 'receber', 'ambos', '', null].map((a) => [fc.apareceNa(a, 'pagar'), fc.apareceNa(a, 'receber')]), [[true, false], [false, true], [true, true], [false, false], [false, false]])
-    for (const arq of ['lib/financeiroContas.ts', 'components/ContasTabela.vue', 'pages/cadastro-financeiro-regra-lancamento.vue', 'pages/cadastro-financeiro-categoria.vue', ARQUIVO]) {
+    for (const arq of ['lib/financeiroContas.ts', 'components/ContasTabela.vue', 'pages/cadastro-financeiro-categoria.vue', ARQUIVO]) {
       assert.doesNotMatch(ler(arq), /'fora_resultado'|TIPOS_PAGAR|TIPOS_RECEBER|tiposCategoria\b(?!.*M-1116)/, arq)
     }
     assert.match(ler('components/ContasTabela.vue'), /categorias\.value = \(v\.categorias \?\? \[\]\)\.filter\(\(x\) => apareceNa\(x\.aparece_em, tipo\)\)/)
-    assert.match(ler('pages/cadastro-financeiro-regra-lancamento.vue'), /\.filter\(\(c\) => c\.ativa && apareceNa\(c\.aparece_em, lado\)\)/)
+    // M-1121: a página da Regra de lançamento (que também filtrava pelo "Aparece em") saiu.
+    assert.ok(!require('node:fs').existsSync(require('node:path').resolve(__dirname, '..', 'pages/cadastro-financeiro-regra-lancamento.vue')))
   }
 
   // ─────────────── 6. o caminho no Histórico, na Ajuda e no grupo de acesso
@@ -468,7 +469,6 @@ async function topo(rota, user = ADMIN) {
     ]) assert.ok(hnomes.includes(`"${pag}": "${nome}"`), pag)
     assert.ok(hnomes.includes('"Cadastros › Financeiro › Categoria": "Cadastros › Financeiro › Contas › Categoria"'), 'o nome de antes sai com o de hoje')
     assert.match(ler('../api/app/historico/locais.py'), /"Cadastros › Financeiro": \{"Contas": \(\)\}/)
-    assert.match(ler('pages/cadastro-financeiro-regra-lancamento.vue'), /texto: 'de Cadastros › Financeiro › Contas › Categoria\./)
     assert.match(ler('pages/cadastro-financeiro-modelo.vue'), /Cadastros › Financeiro › Contas › Categoria que a conta/)
     assert.match(ler('lib/acessoGrupos.ts'), /inclui: 'Conta financeira › Banco, Conta financeira › Categoria, Conta financeira › Conta financeira, Contas › Categoria, Contas › Grupo, Contas › Tipo, /)
   }

@@ -227,7 +227,8 @@ const tick = async () => { for (let i = 0; i < 6; i++) { await Promise.resolve()
   const chamadas = []
   const buscas = []
   // M-1109: a prévia da janela do pagamento (dados falsos).
-  const PREVIA_DUIMP = () => ({ parceiro_id: 'p-duimp', parceiro: 'parceiro da duimp', empresa: 'empresa um', categoria: 'Compras › IMPORTADO', centro_custo: 'Celular', lancado: false })
+  // M-1121: a prévia não traz mais parceiro nem categoria (a Regra de lançamento saiu).
+  const PREVIA_DUIMP = () => ({ empresa: 'empresa um', centro_custo: 'Celular', lancado: false })
   const servidor = { lotes: {}, segurar: {}, falhar: {}, pdf: {}, previaDuimp: PREVIA_DUIMP() }
   const segura = () => {
     let soltar
@@ -936,15 +937,16 @@ const tick = async () => { for (let i = 0; i < 6; i++) { await Promise.resolve()
     assert.equal(texto(j.querySelector('[data-titulo-janela]')), 'Pagamento da DUIMP — AG299')
     semBlingNemDi('janela do pagamento', j)
     assert.equal(texto(acao('lancar', j)), 'Lançar pagamento')
-    // M-1109: o texto do topo, o Parceiro sugerido (a linha DUIMP) e o resumo só para ler.
+    // M-1109: o texto do topo, o Parceiro (vazio desde a M-1121) e o resumo só para ler (sem Categoria).
     assert.equal(texto(j.querySelector('[data-texto-topo]')), 'Lança as contas a pagar em Contas › Pagar, no nome do parceiro escolhido, dividindo o valor total nas parcelas escolhidas.')
     assert.equal(texto(j.querySelector('[data-campo="parceiro"] span')), 'Parceiro *')
-    assert.equal(texto(j.querySelector('[data-fornecedor-lista]')), 'parceiro da duimp')
+    assert.equal(texto(j.querySelector('[data-fornecedor-lista]')), 'Escolher fornecedor')
     assert.equal(texto(j.querySelector('[data-resumo="empresa"]')), 'empresa um')
-    assert.equal(texto(j.querySelector('[data-resumo="categoria"]')), 'Compras › IMPORTADO')
+    assert.equal(j.querySelector('[data-resumo="categoria"]'), null)
     assert.equal(texto(j.querySelector('[data-resumo="linha"]')), 'Nº do documento: ag299 · Centro de custo: Celular · Origem: DUIMP · ag299')
     assert.ok(j.querySelector('[data-acao="incluir-parceiro"]'), 'administrador: o "+" do Parceiro')
-    // O valor como se digita e a conferência.
+    // O valor como se digita e a conferência (o parceiro escolhido na lista).
+    clicar(j.querySelector('[data-fornecedor-lista]'))
     const valor = j.querySelector('[data-campo="valor_total"]')
     digitar(valor, '208.500')
     await tick()
@@ -960,8 +962,8 @@ const tick = async () => { for (let i = 0; i < 6; i++) { await Promise.resolve()
     avisos = []
     clicar(acao('lancar', j))
     await tick()
-    assert.deepEqual(chamadas.slice(n).map((c) => [c.metodo, c.url, c.corpo]), [['POST', '/api/importacao/lotes/ag299/di-pagamento', { parceiro_id: 'p-duimp', valor_total: 208500, parcelas: 3, periodo: 'mensal', primeiro_vencimento: HOJE }]])
-    assert.deepEqual(avisos, [['success', 'Pagamento lançado', '3x (mensal) em nome de parceiro da duimp.']])
+    assert.deepEqual(chamadas.slice(n).map((c) => [c.metodo, c.url, c.corpo]), [['POST', '/api/importacao/lotes/ag299/di-pagamento', { parceiro_id: 'p-outro', valor_total: 208500, parcelas: 3, periodo: 'mensal', primeiro_vencimento: HOJE }]])
+    assert.deepEqual(avisos, [['success', 'Pagamento lançado', '3x (mensal) em nome de parceiro outro.']])
     assert.equal(janela(), null, 'fecha')
     assert.equal(texto(linha('pagamento').querySelector('.painel-valor')), 'lançado')
     assert.equal(registro.atualizados.at(-1).di_pagamento.status, 'ok')
@@ -977,6 +979,7 @@ const tick = async () => { for (let i = 0; i < 6; i++) { await Promise.resolve()
       await tick()
       clicar(acao('lancar-pagamento'))
       await tick()
+      clicar(janela().querySelector('[data-fornecedor-lista]'))
       digitar(janela().querySelector('[data-campo="valor_total"]'), '10,00')
       servidor.falhar['POST /api/importacao/lotes/ag299/di-pagamento'] = codigo
       avisos = []
@@ -988,8 +991,7 @@ const tick = async () => { for (let i = 0; i < 6; i++) { await Promise.resolve()
       delete servidor.falhar['POST /api/importacao/lotes/ag299/di-pagamento']
     }
     assert.equal(janela(), null)
-    // M-1109: sem parceiro sugerido, "Escolha o parceiro." e nada vai; escolhido outro, vai o dele.
-    servidor.previaDuimp = { ...servidor.previaDuimp, parceiro_id: null, parceiro: null }
+    // M-1109: sem parceiro escolhido, "Escolha o parceiro." e nada vai; escolhido, vai o dele.
     servidor.lotes.ag299.di_pagamento = null
     estado.lotes[0] = { ...estado.lotes[0], di_pagamento: null }
     await tick()
