@@ -20,15 +20,21 @@
 // redirecionam, middleware financeiro-parceiro.global.ts), pelas rotas /api/financeiro/parceiro-modelos
 // (M-1100: sem papel, nome único na tabela, com a Categoria sugerida). Colunas: Nome | Categoria
 // sugerida ("Compras › IMPORTADO"; "—" sem). Janela: Nome * e Categoria sugerida (as categorias ATIVAS
-// de Cadastros › Financeiro › Categoria, A–Z, opcional; a já gravada e depois desativada segue no
+// de Cadastros › Financeiro › Contas › Categoria, A–Z, opcional; a já gravada e depois desativada segue no
 // campo). Excel: Nome | Categoria sugerida | Em uso, arquivo parceiro-modelo-AAAA-MM-DD.csv.
+// M-1117 (Prévia 201, 19/12/2026, "o sistema terá categoria de contas e categoria de parceiros"): o Parceiro
+// modelo virou a subaba Categoria de Cadastros › Financeiro › Parceiro (a quarta fileira: Categoria |
+// Parceiro), no mesmo endereço. Só os nomes: a coluna "Nome" vira "Categoria" e "Categoria sugerida" vira
+// "Categoria de contas sugerida" (também na janela, no Excel e na Ajuda); o contador "1 categoria · 0
+// selecionadas"; o Excel categoria-de-parceiro-AAAA-MM-DD.csv; os avisos dizem "categoria de parceiro" onde
+// diziam "modelo". Rota, tabela, chaves e permissão ficam; moldura de quatro fileiras (390px).
 import { computed, ref } from 'vue'
 import { AlertCircle, ChevronDown, Download, Loader2, Plus, RefreshCw, X } from 'lucide-vue-next'
 import { PopoverContent, PopoverPortal, PopoverRoot, PopoverTrigger } from 'reka-ui'
 import { numeroLote, rotaDeLote, useSelecaoLote } from '~/composables/useSelecaoLote'
 import { isoToday } from '~/lib/date'
 import {
-  AVISO_LIXEIRA_MODELO, NOME_MODELO_MAX, PALAVRAS_MODELO, PARCEIRO, VAZIO, arquivoExcelModelo, csvModelos, msgErroModelo,
+  AVISO_LIXEIRA_MODELO, NOME_MODELO_MAX, PALAVRAS_MODELO, PARCEIRO, ROTULO_SUGERIDA, VAZIO, arquivoExcelModelo, csvModelos, msgErroModelo,
   opcoesDeCategoria, ordenarModelos, textoUsos,
   type Categoria, type Modelo,
 } from '~/lib/financeiroAgentes'
@@ -51,19 +57,19 @@ useAjuda({
     {
       titulo: 'Como ler a tabela',
       itens: [
-        { termo: palavras.titulo, texto: `os modelos que cada ${quem.singular} de Cadastros › Financeiro › ${quem.titulo} pode ter, em A–Z.` },
-        { termo: 'Categoria sugerida', texto: 'a categoria de Cadastros › Financeiro › Categoria que a conta do parceiro deste modelo já traz preenchida. Opcional ("—" = sem).' },
-        { termo: 'Editar', texto: `clique na linha. Muda o nome e a categoria do modelo em todos os ${quem.plural} dele.` },
+        { termo: palavras.titulo, texto: `as categorias de parceiro que cada ${quem.singular} de Cadastros › Financeiro › Parceiro › ${quem.titulo} pode ter, em A–Z.` },
+        { termo: ROTULO_SUGERIDA, texto: 'a categoria de Cadastros › Financeiro › Contas › Categoria que a conta do parceiro desta categoria já traz preenchida. Opcional ("—" = sem).' },
+        { termo: 'Editar', texto: `clique na linha. Muda o nome e a ${ROTULO_SUGERIDA} da categoria de parceiro em todos os ${quem.plural} dela.` },
       ],
     },
     {
       titulo: 'Barra de botões',
       itens: [
-        { termo: 'Layout', texto: 'filtra as linhas pelo Nome (Marcar todas · Limpar). Com filtro ligado, o botão fica cheio.' },
-        { termo: 'Excel', texto: `baixa todos os modelos, com a Categoria sugerida e quantos ${quem.plural} usam cada um.` },
+        { termo: 'Layout', texto: 'filtra as linhas pela Categoria (Marcar todas · Limpar). Com filtro ligado, o botão fica cheio.' },
+        { termo: 'Excel', texto: `baixa todas as categorias de parceiro, com a ${ROTULO_SUGERIDA} e quantos ${quem.plural} usam cada uma.` },
         { termo: 'Atualizar', texto: 'busca a lista de novo (e limpa a seleção).' },
-        { termo: '+ Incluir', texto: 'modelo novo, pelo nome (não pode repetir) e, se quiser, a Categoria sugerida.' },
-        { termo: 'Lixeira', texto: `exclui de vez. Modelo usado por algum ${quem.singular} não sai: a janela diz quantos usam.` },
+        { termo: '+ Incluir', texto: `categoria de parceiro nova, pelo nome (não pode repetir) e, se quiser, a ${ROTULO_SUGERIDA}.` },
+        { termo: 'Lixeira', texto: `exclui de vez. Categoria usada por algum ${quem.singular} não sai: a janela diz quantos usam.` },
       ],
     },
   ],
@@ -78,7 +84,7 @@ const lido = ref(false)
 const carregando = ref(false)
 const erro = ref<string | null>(null)
 
-// M-1103: as categorias da lista da janela (Cadastros › Financeiro › Categoria). Se a leitura falhar,
+// M-1103: as categorias da lista da janela (Cadastros › Financeiro › Contas › Categoria). Se a leitura falhar,
 // a lista fica só com "—" e a categoria que o modelo aberto já tem: a tabela continua.
 const categorias = ref<Categoria[]>([])
 async function carregarCategorias() {
@@ -120,8 +126,8 @@ const filtroLigado = computed(() => opcoesNome.value.some((n) => !marcado(n)))
 const visiveis = computed(() => modelos.value.filter((m) => marcado(m.nome)))
 const textoVazio = computed(() => {
   if (carregando.value) return 'Carregando...'
-  if (lido.value && modelos.value.length) return `Nenhum ${palavras.singular} com este filtro.`
-  return `Nenhum ${palavras.singular}.`
+  if (lido.value && modelos.value.length) return `Nenhuma ${palavras.singular} com este filtro.`
+  return `Nenhuma ${palavras.singular}.`
 })
 
 // ── Seleção e lixeira (a peça da M-550) ───────────────────────────────
@@ -129,8 +135,8 @@ const textoVazio = computed(() => {
 // o usado, "em uso em 3 parceiros" — e o Excluir o recusa, com o motivo.
 const rotaLote = rotaDeLote<Modelo>({ api, url: `${ROTA}/excluir-varios`, idDe: (m) => m.id })
 function fraseLote(itens: Modelo[]): string {
-  if (itens.length === 1) return `Excluir o ${palavras.singular} “${itens[0].nome}”?`
-  return `Excluir os ${numeroLote(itens.length)} ${palavras.plural} marcados?`
+  if (itens.length === 1) return `Excluir a ${palavras.singular} “${itens[0].nome}”?`
+  return `Excluir as ${numeroLote(itens.length)} ${palavras.plural} marcadas?`
 }
 const selecao = useSelecaoLote<Modelo>({
   itens: visiveis,
@@ -138,7 +144,7 @@ const selecao = useSelecaoLote<Modelo>({
   nomeDe: (m) => m.nome,
   singular: palavras.singular,
   plural: palavras.plural,
-  genero: 'o',
+  genero: 'a',
   limparAo: [() => desmarcadas.value.join('\n')],
   excluir: {
     pode: isAdmin,
@@ -200,7 +206,7 @@ async function salvarCadastro() {
   if (cadSalvando.value) return
   const nome = cadNome.value.trim()
   if (!nome) {
-    cadErro.value = 'Digite o nome do modelo.'
+    cadErro.value = 'Digite a Categoria.'
     return
   }
   cadSalvando.value = true
@@ -231,11 +237,11 @@ await Promise.all([carregar(), carregarCategorias()])
 
 <template>
   <div class="space-y-4 lg:-mb-[3px]">
-    <!-- O topo de Cadastros: o título, as três fileiras (Cadastros › Financeiro › Parceiro modelo) e a barra. -->
+    <!-- O topo de Cadastros: o título, as quatro fileiras (Cadastros › Financeiro › Parceiro › Categoria) e a barra. -->
     <CadastrosTopo>
       <CadastrosSubAbas />
       <!-- Layout | Excel | Atualizar | + Incluir, da esquerda, como a Tipos. À direita, a peça da M-550
-           (Selecionar todos | lixeira | "3 parceiros modelo · 0 selecionados" ×), terminando na borda
+           (Selecionar todos | lixeira | "3 categorias · 0 selecionadas" ×), terminando na borda
            da tabela (48rem). -->
       <template #barra>
         <PopoverRoot>
@@ -244,7 +250,7 @@ await Promise.all([carregar(), carregarCategorias()])
               type="button"
               class="btn btn-sm h-7 py-0"
               :class="{ 'border-primary bg-primary text-primary-foreground hover:bg-primary/90 hover:text-primary-foreground': filtroLigado }"
-              :title="filtroLigado ? 'Filtrar as linhas pelo Nome (há filtro ligado)' : 'Filtrar as linhas pelo Nome'"
+              :title="filtroLigado ? 'Filtrar as linhas pela Categoria (há filtro ligado)' : 'Filtrar as linhas pela Categoria'"
               data-acao="layout"
             >
               Layout
@@ -261,7 +267,7 @@ await Promise.all([carregar(), carregarCategorias()])
               class="z-[70] max-w-[calc(100vw-16px)] max-h-[var(--reka-popover-content-available-height)] overflow-y-auto rounded-md border bg-background p-2 shadow-lg"
             >
               <div class="w-64 min-w-0" data-filtro="nome">
-                <div class="px-1 pb-1 text-[11px] font-semibold">Nome</div>
+                <div class="px-1 pb-1 text-[11px] font-semibold">Categoria</div>
                 <div class="flex items-center gap-2 px-1 pb-1 text-[11px]">
                   <button type="button" class="text-primary hover:underline" data-acao="nome-marcar-todas" @click="marcarNomes(true)">Marcar todas</button>
                   <span class="text-muted-foreground">·</span>
@@ -330,8 +336,9 @@ await Promise.all([carregar(), carregarCategorias()])
 
     <!-- Tabela no padrão do tema (.tabela-padrao), uma moldura só, de 48rem. A partir de 1024px rola por
          dentro, com o cabeçalho preso. Na frente, a caixinha de seleção (32px, cabeçalho vazio); depois
-         o Nome, à esquerda, em A–Z. Clicar na linha (Tab até ela e Enter) abre a janela de editar. -->
-    <div class="rounded border-[0.75px] overflow-x-auto lg:overflow-auto lg:max-h-[max(240px,calc(100vh-340px))] max-w-3xl" data-tabela-modelos="parceiro">
+         a Categoria, à esquerda, em A–Z. Clicar na linha (Tab até ela e Enter) abre a janela de editar.
+         M-1117: quatro fileiras no topo, a moldura desconta 390px. -->
+    <div class="rounded border-[0.75px] overflow-x-auto lg:overflow-auto lg:max-h-[max(240px,calc(100vh-390px))] max-w-3xl" data-tabela-modelos="parceiro">
       <table class="tabela-padrao w-full border-collapse">
         <colgroup>
           <col class="w-8" data-coluna="selecao" />
@@ -341,8 +348,8 @@ await Promise.all([carregar(), carregarCategorias()])
         <thead class="sticky top-0 z-10">
           <tr>
             <th class="h-[34px] w-8 px-2 py-[5px]" aria-label="Seleção" data-coluna="selecao"></th>
-            <th class="h-[34px] whitespace-nowrap px-2 py-[5px] text-left" data-coluna="nome">Nome</th>
-            <th class="h-[34px] whitespace-nowrap px-2 py-[5px] text-left" data-coluna="categoria">Categoria sugerida</th>
+            <th class="h-[34px] whitespace-nowrap px-2 py-[5px] text-left" data-coluna="nome">{{ palavras.titulo }}</th>
+            <th class="h-[34px] whitespace-nowrap px-2 py-[5px] text-left" data-coluna="categoria">{{ ROTULO_SUGERIDA }}</th>
           </tr>
         </thead>
         <tbody>
@@ -371,7 +378,7 @@ await Promise.all([carregar(), carregarCategorias()])
       </table>
     </div>
 
-    <!-- + Incluir e editar: o Nome (até 60 letras) e a Categoria sugerida (opcional). -->
+    <!-- + Incluir e editar: a Categoria (o nome, até 60 letras) e a Categoria de contas sugerida (opcional). -->
     <div
       v-if="cadAberto"
       class="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4"
@@ -387,7 +394,7 @@ await Promise.all([carregar(), carregarCategorias()])
           <AlertCircle class="h-3.5 w-3.5 shrink-0" /> {{ cadErro }}
         </div>
         <label class="block text-xs text-muted-foreground">
-          Nome *
+          {{ palavras.titulo }} *
           <input
             v-model="cadNome"
             type="text"
@@ -398,14 +405,14 @@ await Promise.all([carregar(), carregarCategorias()])
           />
         </label>
         <label class="block text-xs text-muted-foreground">
-          Categoria sugerida
+          {{ ROTULO_SUGERIDA }}
           <select v-model="cadCategoria" class="mt-1 w-full text-sm border rounded px-2 py-1 bg-background text-foreground" data-campo="cadastro-categoria">
             <option value="">{{ VAZIO }}</option>
             <option v-for="c in opcoesCategoria" :key="c.id" :value="c.id">{{ c.nome }}</option>
           </select>
         </label>
         <p v-if="cadEditando && cadEditando.usos" class="text-xs text-muted-foreground" data-aviso="uso">
-          {{ textoUsos(cadEditando.usos) }} {{ cadEditando.usos === 1 ? 'usa' : 'usam' }} este modelo: o nome novo aparece neles.
+          {{ textoUsos(cadEditando.usos) }} {{ cadEditando.usos === 1 ? 'usa' : 'usam' }} esta categoria: o nome novo aparece neles.
         </p>
         <div class="flex justify-end gap-2">
           <Button size="sm" variant="ghost" :disabled="cadSalvando" @click="fecharCadastro">Cancelar</Button>

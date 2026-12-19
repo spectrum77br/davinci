@@ -177,8 +177,9 @@ async def criar_conta(
     - `emissao`: a de quem chama (vazia = hoje, em Brasília). `competencia` (o Mês de referência):
       vazia = o mês da emissão; sempre o dia 1.
     - Confere (sem exigir ativo): o parceiro existe, o centro, a empresa e a categoria do tipo
-      (pagar = despesa ou fora do resultado; receber = receita ou fora do resultado). Empresa,
-      categoria e centro vazios são gravados vazios, sem recusa.
+      (desde a M-1115, pelo "Aparece em" do tipo da categoria: a pagar, tipo que aparece em
+      Pagar; a receber, em Receber). Empresa, categoria e centro vazios são gravados vazios, sem
+      recusa.
     - Não duplica (só com `origem_id`): o 2º lançamento do mesmo origem + origem_id é recusado (as
       parcelas de um lançamento contam como um); o índice único parcial do banco (migration 0704)
       é a última trava.

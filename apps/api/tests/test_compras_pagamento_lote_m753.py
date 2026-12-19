@@ -46,6 +46,7 @@ from app.models.financeiro_juncoes import FinanceiroJuncao
 from app.models.produto_cadastro import CHAVE_TAG_ENVIO
 from app.services import financeiro_lancar, importacao_estoque, importacao_fechar
 from app.services import importacao_pagamento as svc
+from tests import financeiro_categoria_apoio as cat_apoio
 
 pytestmark = pytest.mark.asyncio
 
@@ -723,7 +724,9 @@ async def test_m1107_pela_porta_e_cada_parcela_sai_sozinha(client, auth_as, cena
     parcela sai sozinha; com uma ainda lá, o lote segue lançado (o Fornecedor não muda); sem
     nenhuma, o Fornecedor volta a mudar. O 2º lançamento do mesmo lote é recusado pela porta."""
     empresa = Company(razao_social="EMPRESA FALSA M1107 LTDA", apelido="m1107-compras")
-    categoria = FinanceiroCategoria(nome="m1107 compras", tipo="despesa")
+    categoria = FinanceiroCategoria(
+        nome="m1107 compras", tipo_id=await cat_apoio.tipo_id(db, "despesa")
+    )
     db.add_all([empresa, categoria])
     await db.flush()
     emp, cat = empresa.id, categoria.id

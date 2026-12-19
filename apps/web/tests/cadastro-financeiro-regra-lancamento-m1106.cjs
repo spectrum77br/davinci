@@ -67,16 +67,19 @@ function componente(arq) {
 const recusa = (status, detail) => Object.assign(new Error(`[API] ${status}`), { data: { detail } })
 // Empresas: o apelido (inventado). Fora de ordem de propósito.
 const EMPRESAS = [{ id: 'c-z', apelido: 'zinco-inventada' }, { id: 'c-a', apelido: 'alfa-inventada' }]
-// O plano de contas (os nomes do pedido; não são de cliente). Uma inativa e as de cada tipo.
-const cat = (id, nome, tipo, parent_id = null, ativa = true) => ({ id, nome, parent_id, tipo, ativa })
+// O plano de contas (os nomes do pedido; não são de cliente). Uma inativa e as de cada tipo. M-1116: como o
+// servidor da M-1115 manda: o nome do grupo (`grupo`) e o "Aparece em" do tipo (`aparece_em`: Despesa = pagar,
+// Receita = receber, Fora do resultado = ambos); a tela não tem mais a lista fixa de tipos.
+const APARECE = { despesa: 'pagar', receita: 'receber', fora_resultado: 'ambos' }
+const cat = (id, nome, tipo, grupo = null, ativa = true) => ({ id, nome, grupo, aparece_em: APARECE[tipo], ativa })
 const CATEGORIAS = [
   cat('k-fol', 'Folha', 'despesa'),
-  cat('k-pgto', 'PGTO', 'despesa', 'k-fol'),
-  cat('k-env', 'ENVIOS', 'despesa', 'k-fol'),
+  cat('k-pgto', 'PGTO', 'despesa', 'Folha'),
+  cat('k-env', 'ENVIOS', 'despesa', 'Folha'),
   cat('k-bon', 'Bonificação', 'despesa'),
   cat('k-con', 'Conserto', 'despesa'),
   cat('k-com', 'Compras', 'fora_resultado'),
-  cat('k-imp', 'IMPORTADO', 'fora_resultado', 'k-com'),
+  cat('k-imp', 'IMPORTADO', 'fora_resultado', 'Compras'),
   cat('k-rc', 'Reembolso Cliente', 'despesa'),
   cat('k-vm', 'Vendas em marketplace', 'receita'),
   cat('k-old', 'Antiga', 'despesa', null, false),
@@ -86,8 +89,7 @@ const PARCEIROS = [{ id: 'p-2', nome: 'Parceiro Dois' }, { id: 'p-1', nome: 'Par
 const nomeCat = (id) => {
   const c = CATEGORIAS.find((x) => x.id === id)
   if (!c) return null
-  const pai = CATEGORIAS.find((x) => x.id === c.parent_id)
-  return pai ? `${pai.nome} › ${c.nome}` : c.nome
+  return c.grupo ? `${c.grupo} › ${c.nome}` : c.nome
 }
 const linha = (chave, nome, regra, empresa_origem, o = {}) => ({
   chave, nome, regra, empresa_origem, empresa_padrao_id: null, empresa_padrao: null,
@@ -207,7 +209,7 @@ const COLUNAS = ['Junção', 'Tela', 'Valor', 'Empresa', 'Categoria', 'Centro de
     const pessoa = { role: 'user', status: 'active', permissions: { cadastro_produtos: { view: true, edit: true, delete: true }, financeiro: { view: true, edit: true } } }
     assert.ok(!nav.allowedTabs(fin.abas, pessoa).some((a) => a.label === 'Regra de lançamento'), 'quem não é administrador não vê a aba')
     // O grupo de acesso (Cadastros de grupos) diz que o Financeiro inclui a aba (sem permissão nova).
-    assert.match(ler('lib/acessoGrupos.ts'), /inclui: 'Categoria, Conta financeira, Parceiro, Parceiro modelo, Regra de lançamento'/)
+    assert.match(ler('lib/acessoGrupos.ts'), /inclui: 'Conta financeira, Contas › Categoria, Contas › Grupo, Contas › Tipo, Parceiro › Categoria, Parceiro › Parceiro, Regra de lançamento'/)
     const tpl = parse(fonte).descriptor.template.content
     assert.doesNotMatch(tpl, /#[0-9a-fA-F]{3,6}\b|rgb\(|text-white|Bling/, 'cores só pelo tema; sem Bling')
     assert.doesNotMatch(tpl, /Incluir|Trash2|Excluir|lixeira/, 'sem Incluir nem lixeira')

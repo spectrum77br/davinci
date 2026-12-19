@@ -50,6 +50,7 @@ from app.security.jwt import issue_session_token
 from app.services import erp_acesso, financeiro_lancar, financeiro_regras
 from app.services import manutencao_financeiro as svc
 from app.services.pricing import linhas_do_cadastro_leitura as leitura
+from tests import financeiro_categoria_apoio as cat_apoio
 
 REGRAS = "/api/financeiro/regras"
 LISTA = "/api/pedidos-venda/manutencao"
@@ -432,7 +433,9 @@ async def test_m1107_pela_porta_com_a_empresa_e_a_categoria_da_regra(client, adm
     centro o das peças (não o da regra), a emissão de hoje e o Mês de referência dela; sem
     origem_id (segue pela devolutions)."""
     empresa = Company(razao_social="EMPRESA FALSA M1107 LTDA", apelido="m1107-manut")
-    categoria = FinanceiroCategoria(nome="m1107 manutenção", tipo="despesa")
+    categoria = FinanceiroCategoria(
+        nome="m1107 manutenção", tipo_id=await cat_apoio.tipo_id(db, "despesa")
+    )
     outro = CentroCusto(nome="Centro M1107 da regra")
     db.add_all([empresa, categoria, outro])
     await db.flush()

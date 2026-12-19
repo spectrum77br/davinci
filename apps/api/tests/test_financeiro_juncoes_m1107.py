@@ -42,6 +42,7 @@ from app.models.centro_custo import CentroCusto
 from app.models.financeiro_contas import FinanceiroAgente, FinanceiroCategoria, FinanceiroConta
 from app.models.financeiro_juncoes import FinanceiroJuncao
 from app.services import financeiro_juncoes, financeiro_lancar, tag_fornecedor
+from tests import financeiro_categoria_apoio as cat_apoio
 
 pytestmark = pytest.mark.asyncio
 
@@ -63,7 +64,7 @@ async def _limpar(db: AsyncSession) -> None:
     await db.execute(delete(FinanceiroConta))
     teste = FinanceiroCategoria.nome.startswith(PREFIXO)
     await db.execute(
-        delete(FinanceiroCategoria).where(teste, FinanceiroCategoria.parent_id.is_not(None))
+        delete(FinanceiroCategoria).where(teste, FinanceiroCategoria.grupo_id.is_not(None))
     )
     await db.execute(delete(FinanceiroCategoria).where(teste))
     await db.commit()
@@ -82,9 +83,12 @@ async def _limpa(db: AsyncSession, monkeypatch):
 async def cena(db: AsyncSession) -> dict:
     """Uma empresa, categorias (despesa, receita, inativa), um centro e parceiros (um inativo)."""
     empresa = Company(razao_social="EMPRESA FALSA M1107 LTDA", apelido=f"m1107-{uuid4().hex[:4]}")
-    despesa = FinanceiroCategoria(nome=f"{PREFIXO}Despesa", tipo="despesa")
-    receita = FinanceiroCategoria(nome=f"{PREFIXO}Receita", tipo="receita")
-    inativa = FinanceiroCategoria(nome=f"{PREFIXO}Antiga", tipo="despesa", ativa=False)
+    t_despesa = await cat_apoio.tipo_id(db, "despesa")
+    despesa = FinanceiroCategoria(nome=f"{PREFIXO}Despesa", tipo_id=t_despesa)
+    receita = FinanceiroCategoria(
+        nome=f"{PREFIXO}Receita", tipo_id=await cat_apoio.tipo_id(db, "receita")
+    )
+    inativa = FinanceiroCategoria(nome=f"{PREFIXO}Antiga", tipo_id=t_despesa, ativa=False)
     centro = CentroCusto(nome=f"Centro M1107 {uuid4().hex[:4]}")
     alfa = FinanceiroAgente(nome="parceiro alfa")
     gama = FinanceiroAgente(nome="parceiro gama", ativo=False)

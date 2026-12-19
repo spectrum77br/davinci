@@ -3,19 +3,24 @@
 // aprovada pelo dono: "Pode enviar"). A categoria financeira (o plano de contas), do cadastro da
 // M-1093 (/api/financeiro/categorias). Molde: a aba Conta financeira (M-1068). A mesma permissão das
 // outras abas do Financeiro: só administrador (a aba, a página e o servidor).
-//   - Colunas: Nome (à esquerda) | Grupo | Tipo | Ativa (centralizadas). Grupo = o nome da categoria
-//     pai ("—" sem); Tipo: "Despesa", "Receita" ou "Fora do resultado"; Ativa: "Sim" / "Não".
-//   - Linhas agrupadas pela linha de grupo do padrão: "DESPESA · N CATEGORIAS", "FORA DO RESULTADO ·
-//     N CATEGORIAS" e "RECEITA · N CATEGORIA(S)" (grupo sem linha à vista some). Em cada uma, A–Z; a
-//     categoria que tem categorias dentro e, logo abaixo dela, as de dentro em A–Z (Contas Consumo,
-//     depois ÁGUA, ENERGIA, INTERNET, TELEFONE). A de dentro cujo grupo é de outro tipo fica no lugar
-//     dela na A–Z (com o grupo na coluna Grupo).
-//   - Barra: buscar (nome, grupo) | Layout | Atualizar | + Incluir; à direita, a peça da M-550:
-//     Selecionar todos | lixeira | "N categorias · N selecionadas". Excluir o que não pode (hoje, o
-//     grupo com categorias dentro) mostra o motivo e oferece desativar.
-//   - Incluir: a linha do alto, como nas outras abas: Nome *, Grupo (as categorias sem grupo e
-//     ativas, opcional), Tipo *, Ativa (marcada), Salvar e Cancelar. Editar clicando na célula (Nome
-//     digitado; Grupo, Tipo e Ativa pelo menu).
+// M-1116 (Prévia 201, 19/12/2026, "Troque o nome categoria por contas. Crie 3 cadastros em subaba no
+// contas. Categoria, grupo e tipo."): esta tela é a subaba Categoria de Cadastros › Financeiro › Contas (a
+// quarta fileira: Categoria | Grupo | Tipo), no mesmo endereço. O Grupo e o Tipo vêm dos cadastros da M-1115
+// (/api/financeiro/categoria-grupos e /categoria-tipos; as outras duas subabas, pages/cadastro-financeiro-
+// grupo-tipo.vue), não mais de outra categoria nem de uma lista fixa.
+//   - Colunas: Categoria (à esquerda; a chave guardada continua 'nome') | Grupo | Tipo | Ativa
+//     (centralizadas). Grupo = o nome do grupo ("—" sem); Tipo = o nome do tipo; Ativa: "Sim" / "Não".
+//   - Linhas agrupadas pela linha de grupo do padrão, uma por tipo do cadastro, em A–Z: "DESPESA · N
+//     CATEGORIAS", "FORA DO RESULTADO · N CATEGORIAS"… (grupo sem linha à vista some). Em cada uma, A–Z
+//     pelo grupo e, no mesmo grupo, pela categoria; a sem grupo entra pelo nome dela (a "Contas Consumo"
+//     sem grupo e, logo abaixo, ÁGUA, ENERGIA… do grupo Contas Consumo, como antes).
+//   - Barra: buscar (categoria, grupo) | Layout | Atualizar | + Incluir; à direita, a peça da M-550:
+//     Selecionar todos | lixeira | "N categorias · N selecionadas". Excluir o que não pode (a categoria em
+//     uso) mostra o motivo e oferece desativar.
+//   - Incluir: a linha do alto, como nas outras abas: Categoria *, Grupo (os grupos ativos, opcional),
+//     Tipo * (os tipos ativos), Ativa (marcada), Salvar e Cancelar. Editar clicando na célula (Categoria
+//     digitada; Grupo, Tipo e Ativa pelo menu). Nos menus, só os ativos, em A–Z; o inativo só continua no
+//     menu de quem já está nele, marcado.
 import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { AlertCircle, ChevronDown, Plus, RefreshCw, Search } from 'lucide-vue-next'
 import { PopoverContent, PopoverPortal, PopoverRoot, PopoverTrigger } from 'reka-ui'
@@ -31,37 +36,38 @@ definePageMeta({
 const { api } = useApi()
 const isAdmin = useIsAdmin()
 
-// ── O que vem do servidor (M-1093) ────────────────────────────────────
+// ── O que vem do servidor (M-1093; M-1115: o Grupo e o Tipo dos cadastros) ──
 const ROTA = '/api/financeiro/categorias'
-type Tipo = 'despesa' | 'fora_resultado' | 'receita'
+const ROTA_GRUPOS = '/api/financeiro/categoria-grupos'
+const ROTA_TIPOS = '/api/financeiro/categoria-tipos'
 type Categoria = {
   id: string
   nome: string
-  parent_id: string | null
-  tipo: Tipo | ''
+  grupo_id: string | null
+  grupo: string | null
+  tipo_id: string
+  tipo_nome: string
   ativa: boolean
 }
-// Na ordem das linhas de grupo (a A–Z dos nomes).
-const TIPOS: { valor: Tipo, rotulo: string }[] = [
-  { valor: 'despesa', rotulo: 'Despesa' },
-  { valor: 'fora_resultado', rotulo: 'Fora do resultado' },
-  { valor: 'receita', rotulo: 'Receita' },
-]
-const rotuloTipo = (t: string) => TIPOS.find((x) => x.valor === t)?.rotulo ?? t
-// Na ordem de fábrica (a do "Ordem original").
+// Os cadastros dos menus (M-1115): todos, ativos e inativos, em A–Z.
+type Grupo = { id: string, nome: string, ativo: boolean }
+type Tipo = { id: string, nome: string, ativo: boolean }
+// Na ordem de fábrica (a do "Ordem original"). A chave da Categoria continua 'nome' (o Layout guardado).
 const COLUNAS = [
-  { chave: 'nome', rotulo: 'Nome' },
+  { chave: 'nome', rotulo: 'Categoria' },
   { chave: 'grupo', rotulo: 'Grupo' },
   { chave: 'tipo', rotulo: 'Tipo' },
   { chave: 'ativa', rotulo: 'Ativa' },
 ] as const
 type Campo = (typeof COLUNAS)[number]['chave']
-// À esquerda só o Nome; o resto no centro.
+// À esquerda só a Categoria; o resto no centro.
 const ESQUERDA: Campo[] = ['nome']
 
 const VAZIO = '—'
 // Como está no servidor; `lido` = a última leitura deu certo.
 const gravados = ref<Categoria[]>([])
+const listaGrupos = ref<Grupo[]>([])
+const listaTipos = ref<Tipo[]>([])
 const lido = ref(false)
 const carregando = ref(false)
 const erro = ref<string | null>(null)
@@ -86,11 +92,15 @@ function naVez<T>(tarefa: () => Promise<T>): Promise<T> {
   return vez
 }
 
+// As categorias e, para os menus, os grupos e os tipos (o Atualizar relê os três).
 async function carregar() {
   carregando.value = true
   lido.value = false
   try {
-    gravados.value = await api<Categoria[]>(ROTA)
+    const [c, g, t] = await Promise.all([api<Categoria[]>(ROTA), api<Grupo[]>(ROTA_GRUPOS), api<Tipo[]>(ROTA_TIPOS)])
+    gravados.value = Array.isArray(c) ? c : []
+    listaGrupos.value = Array.isArray(g) ? g : []
+    listaTipos.value = Array.isArray(t) ? t : []
     lido.value = true
     aplicarFiltros()
   } finally {
@@ -103,24 +113,17 @@ async function carregar() {
 const emEspera = ref<{ id: string, naTela: Partial<Categoria> }[]>([])
 const categorias = computed(() => gravados.value.map((row): Categoria =>
   Object.assign({}, row, ...emEspera.value.filter((m) => m.id === row.id).map((m) => m.naTela))))
-// O nome de cada uma (a coluna Grupo) e quantas há dentro de cada uma, pelo que a tela mostra.
-const nomePorId = computed(() => new Map(categorias.value.map((c) => [c.id, c.nome])))
-const filhasPorId = computed(() => {
-  const m = new Map<string, number>()
-  for (const c of categorias.value) if (c.parent_id) m.set(c.parent_id, (m.get(c.parent_id) ?? 0) + 1)
-  return m
-})
-const nomeDoGrupo = (row: Categoria) => (row.parent_id ? nomePorId.value.get(row.parent_id) ?? '' : '')
-const temFilhas = (row: Categoria) => (filhasPorId.value.get(row.id) ?? 0) > 0
 
-function gravar(id: string, mudou: Partial<Categoria>) {
-  emEspera.value.push({ id, naTela: mudou })
+// Vai ao servidor só `mudou` (grupo_id, tipo_id…); `naTela` (o nome do grupo ou do tipo) só aparece
+// enquanto ele não responde. A resposta traz a categoria inteira, com os nomes.
+function gravar(id: string, mudou: Partial<Categoria>, naTela: Partial<Categoria> = {}) {
+  emEspera.value.push({ id, naTela: { ...mudou, ...naTela } })
   return naFila(async () => {
     try {
       const row = gravados.value.find((c) => c.id === id)
       if (!row) return
       const volta = await api<Categoria>(`${ROTA}/${id}`, { method: 'PATCH', body: mudou })
-      Object.assign(row, volta && typeof volta === 'object' && 'id' in volta ? volta : mudou)
+      Object.assign(row, volta && typeof volta === 'object' && 'id' in volta ? volta : { ...mudou, ...naTela })
     } finally {
       emEspera.value.shift() // uma por vez, na ordem: a primeira é esta
     }
@@ -130,14 +133,14 @@ function gravar(id: string, mudou: Partial<Categoria>) {
 // O que a célula mostra (e o que a busca e o Filtrar do Layout leem); vazio = "—" na tela.
 function textoDe(row: Categoria, campo: Campo): string {
   switch (campo) {
-    case 'grupo': return nomeDoGrupo(row)
-    case 'tipo': return row.tipo ? rotuloTipo(row.tipo) : ''
+    case 'grupo': return row.grupo ?? ''
+    case 'tipo': return row.tipo_nome ?? ''
     case 'ativa': return row.ativa ? 'Sim' : 'Não'
     default: return row.nome ?? ''
   }
 }
 
-// O Nome: o campo fica por cima do texto da célula e só aparece no foco, já com o valor dela. Esse
+// A Categoria: o campo fica por cima do texto da célula e só aparece no foco, já com o valor dela. Esse
 // valor fica guardado no campo (defaultValue): sair sem digitar não grava.
 function preencher(row: Categoria, e: Event) {
   const entrada = e.target as HTMLInputElement
@@ -151,7 +154,7 @@ function aoSair(row: Categoria, e: Event) {
   const valor = entrada.value.trim()
   if (valor === entrada.defaultValue.trim()) return
   if (!valor) {
-    erro.value = 'O Nome é obrigatório.'
+    erro.value = 'A Categoria é obrigatória.'
     return
   }
   void gravar(row.id, { nome: valor })
@@ -166,21 +169,25 @@ function abrirMenu(campo: string, row: Categoria, abrir: boolean) {
   buscaGrupo.value = ''
 }
 const menuDe = (campo: string, row: Categoria) => menuAberto.value === `${campo}:${row.id}`
-// O grupo só pode ser uma categoria sem grupo (um nível só), nunca ela mesma; em A–Z. A inativa
-// não é oferecida (desativar é o que se faz com o grupo que não pode sair); só continua no menu de
-// quem já está nela, marcada.
-const azNome = (a: Categoria, b: Categoria) => a.nome.localeCompare(b.nome, 'pt-BR', { sensitivity: 'base' })
-function gruposPara(row: Categoria): Categoria[] {
-  return categorias.value.filter((c) => !c.parent_id && c.id !== row.id && (c.ativa || c.id === row.parent_id)).sort(azNome)
+const az = (a: string, b: string) => a.localeCompare(b, 'pt-BR', { sensitivity: 'base' })
+const azNome = (a: { nome: string }, b: { nome: string }) => az(a.nome, b.nome)
+// Os grupos e os tipos dos cadastros (M-1115), em A–Z. O inativo não é oferecido (desativar é o que se faz
+// com o que não pode sair); só continua no menu de quem já está nele, marcado.
+function gruposPara(row: Categoria): Grupo[] {
+  return listaGrupos.value.filter((g) => g.ativo || g.id === row.grupo_id).sort(azNome)
 }
-function escolherGrupo(row: Categoria, grupoId: string | null) {
-  if (!row.id) row.parent_id = grupoId
-  else if (grupoId !== row.parent_id) void gravar(row.id, { parent_id: grupoId })
+function tiposPara(row: Categoria): Tipo[] {
+  return listaTipos.value.filter((t) => t.ativo || t.id === row.tipo_id).sort(azNome)
+}
+function escolherGrupo(row: Categoria, grupo: Grupo | null) {
+  const grupoId = grupo?.id ?? null
+  if (!row.id) Object.assign(row, { grupo_id: grupoId, grupo: grupo?.nome ?? null })
+  else if (grupoId !== row.grupo_id) void gravar(row.id, { grupo_id: grupoId }, { grupo: grupo?.nome ?? null })
   menuAberto.value = null
 }
 function escolherTipo(row: Categoria, tipo: Tipo) {
-  if (!row.id) row.tipo = tipo
-  else if (tipo !== row.tipo) void gravar(row.id, { tipo })
+  if (!row.id) Object.assign(row, { tipo_id: tipo.id, tipo_nome: tipo.nome })
+  else if (tipo.id !== row.tipo_id) void gravar(row.id, { tipo_id: tipo.id }, { tipo_nome: tipo.nome })
   menuAberto.value = null
 }
 function escolherAtiva(row: Categoria, ativa: boolean) {
@@ -194,7 +201,7 @@ const novo = ref<Categoria | null>(null)
 const salvando = ref(false)
 const moldura = ref<HTMLElement | null>(null)
 function abrirNovo() {
-  novo.value = { id: '', nome: '', parent_id: null, tipo: '', ativa: true }
+  novo.value = { id: '', nome: '', grupo_id: null, grupo: null, tipo_id: '', tipo_nome: '', ativa: true }
   moldura.value?.scrollTo(0, 0)
 }
 function cancelarNovo() {
@@ -204,11 +211,11 @@ function cancelarNovo() {
 function salvarNovo() {
   const n = novo.value
   if (!n || salvando.value) return
-  if (!n.nome.trim() || !n.tipo) {
-    erro.value = 'Preencha o Nome e o Tipo.'
+  if (!n.nome.trim() || !n.tipo_id) {
+    erro.value = 'Preencha a Categoria e o Tipo.'
     return
   }
-  const corpo = { nome: n.nome.trim(), parent_id: n.parent_id, tipo: n.tipo, ativa: n.ativa }
+  const corpo = { nome: n.nome.trim(), grupo_id: n.grupo_id, tipo_id: n.tipo_id, ativa: n.ativa }
   salvando.value = true
   return naFila(async () => {
     const criado = await api<Categoria>(ROTA, { method: 'POST', body: corpo })
@@ -270,11 +277,11 @@ function filtroLigado(campo: Campo): boolean {
 const layoutLigado = computed(() => COLUNAS.some((c) => filtroLigado(c.chave)))
 
 // Quem aparece é decidido quando a busca ou um filtro muda (ou ao atualizar): editar uma célula
-// não faz a linha sumir da tela. A busca olha o nome e o grupo.
+// não faz a linha sumir da tela. A busca olha a categoria e o grupo.
 const idsVisiveis = ref(new Set<string>())
 function aplicarFiltros() {
   idsVisiveis.value = new Set(categorias.value
-    .filter((row) => passaBusca([row.nome, nomeDoGrupo(row)], busca.value)
+    .filter((row) => passaBusca([row.nome, row.grupo ?? ''], busca.value)
       && COLUNAS.every((c) => passaCaixas(chaveNome(textoDe(row, c.chave)), filtros[c.chave], opcoes.value[c.chave])))
     .map((row) => row.id))
 }
@@ -283,24 +290,23 @@ const visiveis = computed(() => categorias.value.filter((row) => idsVisiveis.val
 function nCategorias(n: number): string {
   return `${n} categoria${n === 1 ? '' : 's'}`
 }
-// Os grupos: Despesa, Fora do resultado e Receita (nessa ordem); sem linha, sai. Em cada um, A–Z
-// e, logo abaixo da categoria que tem categorias dentro, as dela (do mesmo tipo) em A–Z.
-function emArvore(linhas: Categoria[]): Categoria[] {
-  const ids = new Set(linhas.map((c) => c.id))
-  const deDentro = (c: Categoria) => !!c.parent_id && ids.has(c.parent_id)
-  const saida: Categoria[] = []
-  for (const c of linhas.filter((x) => !deDentro(x)).sort(azNome)) {
-    saida.push(c)
-    saida.push(...linhas.filter((f) => f.parent_id === c.id).sort(azNome))
-  }
-  return saida
+// As linhas de grupo do padrão: uma por tipo, em A–Z pelo nome do tipo (Despesa, Fora do resultado,
+// Receita…); sem linha à vista, sai. Em cada uma, A–Z pelo grupo e, no mesmo grupo, pela categoria; a
+// sem grupo entra pelo nome dela (logo acima das do grupo de mesmo nome, como antes).
+function naOrdem(a: Categoria, b: Categoria): number {
+  return az(a.grupo || a.nome, b.grupo || b.nome) || Number(!!a.grupo) - Number(!!b.grupo) || az(a.nome, b.nome)
 }
-const grupos = computed(() => TIPOS
-  .map((t) => {
-    const linhas = emArvore(visiveis.value.filter((row) => row.tipo === t.valor))
-    return { tipo: t.valor, titulo: `${t.rotulo} · ${nCategorias(linhas.length)}`.toLocaleUpperCase('pt-BR'), linhas }
-  })
-  .filter((g) => g.linhas.length))
+const secoes = computed(() => {
+  const porTipo = new Map<string, { tipo: string, nome: string, linhas: Categoria[] }>()
+  for (const row of visiveis.value) {
+    const s = porTipo.get(row.tipo_id) ?? { tipo: row.tipo_id, nome: row.tipo_nome ?? '', linhas: [] }
+    s.linhas.push(row)
+    porTipo.set(row.tipo_id, s)
+  }
+  return [...porTipo.values()]
+    .sort((a, b) => az(a.nome, b.nome) || a.tipo.localeCompare(b.tipo))
+    .map((s) => ({ tipo: s.tipo, titulo: `${s.nome} · ${nCategorias(s.linhas.length)}`.toLocaleUpperCase('pt-BR'), linhas: s.linhas.sort(naOrdem) }))
+})
 const nenhumaLinha = computed(() => !novo.value && !visiveis.value.length)
 // Coluna da caixinha + as à vista (a linha de grupo ocupa todas).
 const totalColunas = computed(() => colunasVisiveis.value.length + 1)
@@ -309,7 +315,7 @@ const totalColunas = computed(() => colunasVisiveis.value.length + 1)
 const nomeCategoria = (c: Categoria) => c.nome
 const rotaLote = rotaDeLote<Categoria>({ api, url: `${ROTA}/excluir-varios`, idDe: (c) => c.id })
 const selecao = useSelecaoLote<Categoria>({
-  itens: () => grupos.value.flatMap((g) => g.linhas),
+  itens: () => secoes.value.flatMap((g) => g.linhas),
   idDe: (c) => c.id,
   nomeDe: nomeCategoria,
   singular: 'categoria',
@@ -322,7 +328,7 @@ const selecao = useSelecaoLote<Categoria>({
     dica: 'Só administrador',
     detalhe: rotaLote.detalhe,
     lote: (ids, ctx) => naVez(() => rotaLote.lote(ids, ctx)),
-    lista: false, // a lista da janela é a da tela: "Folha (grupo de 3 categorias)"
+    lista: false, // a lista da janela é a da tela: "Frete (em 3 contas a pagar/receber)"
   },
   aoTerminar: () => naFila(carregar),
 })
@@ -381,7 +387,7 @@ await naFila(carregar)
             v-model="busca"
             type="text"
             autocomplete="off"
-            placeholder="buscar nome, grupo..."
+            placeholder="buscar categoria, grupo..."
             aria-label="Buscar categoria"
             class="h-7 w-full rounded border border-input bg-background pl-7 pr-2 py-0 text-sm"
             data-campo="busca"
@@ -508,7 +514,7 @@ await naFila(carregar)
                 {{ nomeCategoria(c) }}<span v-if="detalheTextoLote(detalhes?.[c.id])" class="text-muted-foreground" data-detalhe> ({{ detalheTextoLote(detalhes?.[c.id]) }})</span>
               </li>
             </ul>
-            <p class="text-xs text-muted-foreground" data-aviso="em-uso">A categoria que é grupo de outras só sai junto com elas. A que não pode sair continua na lista e pode ser desativada.</p>
+            <p class="text-xs text-muted-foreground" data-aviso="em-uso">A categoria em uso não sai: continua na lista e pode ser desativada.</p>
           </template>
         </SelecaoLoteBarra>
       </template>
@@ -530,9 +536,9 @@ await naFila(carregar)
       </button>
     </div>
 
-    <!-- Tabela no padrão do tema (.tabela-padrao), uma moldura só. Três fileiras no topo (Cadastros ›
-         Cadastros › Financeiro): a partir de 1024px rola por dentro, com o cabeçalho preso. -->
-    <div ref="moldura" class="rounded border-[0.75px] overflow-x-auto scroll-pt-10 lg:overflow-auto lg:max-h-[max(240px,calc(100vh-340px))]">
+    <!-- Tabela no padrão do tema (.tabela-padrao), uma moldura só. Quatro fileiras no topo (Cadastros ›
+         Cadastros › Financeiro › Contas, M-1116): a partir de 1024px rola por dentro, com o cabeçalho preso. -->
+    <div ref="moldura" class="rounded border-[0.75px] overflow-x-auto scroll-pt-10 lg:overflow-auto lg:max-h-[max(240px,calc(100vh-390px))]">
       <table class="tabela-padrao w-full border-collapse" data-tabela-categorias-financeiras>
         <thead class="sticky top-0 z-10">
           <tr>
@@ -572,8 +578,8 @@ await naFila(carregar)
                 maxlength="100"
                 autocomplete="off"
                 :readonly="salvando"
-                placeholder="Nome *"
-                aria-label="Nome *"
+                placeholder="Categoria *"
+                aria-label="Categoria *"
                 class="h-6 w-full min-w-0 rounded border bg-background px-1 text-left text-xs"
                 data-novo-campo="nome"
                 @keydown.enter="salvarNovo"
@@ -581,22 +587,22 @@ await naFila(carregar)
               <PopoverRoot v-else-if="c.chave === 'grupo'" :open="menuDe('grupo', novo)" @update:open="abrirMenu('grupo', novo, $event)">
                 <PopoverTrigger
                   class="h-6 w-full rounded border bg-background px-1"
-                  :class="{ 'text-muted-foreground': !novo.parent_id }"
+                  :class="{ 'text-muted-foreground': !novo.grupo_id }"
                   :disabled="salvando"
                   data-novo-grupo
                 >
-                  {{ nomeDoGrupo(novo) || 'Grupo' }}
+                  {{ novo.grupo || 'Grupo' }}
                 </PopoverTrigger>
                 <PopoverPortal>
                   <PopoverContent side="bottom" align="start" :side-offset="4" :collision-padding="8" data-menu-grupo class="z-[70] w-64 max-w-[calc(100vw-16px)] rounded-md border bg-background p-2 text-xs shadow-lg">
                     <input v-model="buscaGrupo" type="text" autocomplete="off" placeholder="buscar grupo..." aria-label="Buscar grupo" class="mb-1 h-7 w-full rounded border bg-background px-1.5 text-xs" />
                     <div class="max-h-[240px] overflow-y-auto">
                       <label class="flex h-6 cursor-pointer items-center gap-2 rounded px-1 hover:bg-muted/50">
-                        <input type="checkbox" class="size-4 shrink-0 accent-primary" :checked="!novo.parent_id" @change="escolherGrupo(novo, null)" />
+                        <input type="checkbox" class="size-4 shrink-0 accent-primary" :checked="!novo.grupo_id" @change="escolherGrupo(novo, null)" />
                         <span class="text-muted-foreground">Sem grupo</span>
                       </label>
                       <label v-for="g in gruposPara(novo)" v-show="passaBusca([g.nome], buscaGrupo)" :key="g.id" class="flex h-6 cursor-pointer items-center gap-2 rounded px-1 hover:bg-muted/50" :title="g.nome">
-                        <input type="checkbox" class="size-4 shrink-0 accent-primary" :checked="g.id === novo.parent_id" @change="escolherGrupo(novo, ($event.target as HTMLInputElement).checked ? g.id : null)" />
+                        <input type="checkbox" class="size-4 shrink-0 accent-primary" :checked="g.id === novo.grupo_id" @change="escolherGrupo(novo, ($event.target as HTMLInputElement).checked ? g : null)" />
                         <span class="truncate">{{ g.nome }}</span>
                       </label>
                     </div>
@@ -606,17 +612,17 @@ await naFila(carregar)
               <PopoverRoot v-else-if="c.chave === 'tipo'" :open="menuDe('tipo', novo)" @update:open="abrirMenu('tipo', novo, $event)">
                 <PopoverTrigger
                   class="h-6 w-full rounded border bg-background px-1"
-                  :class="{ 'text-muted-foreground': !novo.tipo }"
+                  :class="{ 'text-muted-foreground': !novo.tipo_id }"
                   :disabled="salvando"
                   data-novo-tipo
                 >
-                  {{ novo.tipo ? `${rotuloTipo(novo.tipo)} *` : 'Tipo *' }}
+                  {{ novo.tipo_id ? `${novo.tipo_nome} *` : 'Tipo *' }}
                 </PopoverTrigger>
                 <PopoverPortal>
-                  <PopoverContent side="bottom" align="start" :side-offset="4" :collision-padding="8" data-menu-tipo class="z-[70] w-44 rounded-md border bg-background p-2 text-xs shadow-lg">
-                    <label v-for="t in TIPOS" :key="t.valor" class="flex h-6 cursor-pointer items-center gap-2 rounded px-1 hover:bg-muted/50">
-                      <input type="checkbox" class="size-4 shrink-0 accent-primary" :checked="t.valor === novo.tipo" @change="escolherTipo(novo, t.valor)" />
-                      <span>{{ t.rotulo }}</span>
+                  <PopoverContent side="bottom" align="start" :side-offset="4" :collision-padding="8" data-menu-tipo class="z-[70] max-h-[var(--reka-popover-content-available-height)] w-44 max-w-[calc(100vw-16px)] overflow-y-auto rounded-md border bg-background p-2 text-xs shadow-lg">
+                    <label v-for="t in tiposPara(novo)" :key="t.id" class="flex h-6 cursor-pointer items-center gap-2 rounded px-1 hover:bg-muted/50" :title="t.nome">
+                      <input type="checkbox" class="size-4 shrink-0 accent-primary" :checked="t.id === novo.tipo_id" @change="escolherTipo(novo, t)" />
+                      <span class="truncate">{{ t.nome }}</span>
                     </label>
                   </PopoverContent>
                 </PopoverPortal>
@@ -629,7 +635,7 @@ await naFila(carregar)
               </div>
             </td>
           </tr>
-          <template v-for="g in grupos" :key="g.tipo">
+          <template v-for="g in secoes" :key="g.tipo">
             <!-- A linha de grupo do padrão (uma célula só, sem caixinha). -->
             <tr :data-grupo="g.tipo">
               <td :colspan="totalColunas" class="px-3 py-1.5 text-left text-[11px] font-bold tracking-[0.55px] text-muted-foreground border-b border-border">{{ g.titulo }}</td>
@@ -646,7 +652,7 @@ await naFila(carregar)
                 :class="ESQUERDA.includes(c.chave) ? 'text-left' : 'text-center'"
                 :data-celula="c.chave"
               >
-                <!-- O Nome: a célula com o campo por cima, que só aparece no foco. -->
+                <!-- A Categoria: a célula com o campo por cima, que só aparece no foco. -->
                 <template v-if="c.chave === 'nome'">
                   {{ row.nome || VAZIO }}
                   <label class="absolute inset-0 flex cursor-text items-center px-0.5">
@@ -654,7 +660,7 @@ await naFila(carregar)
                       type="text"
                       maxlength="100"
                       autocomplete="off"
-                      aria-label="Nome"
+                      aria-label="Categoria"
                       class="h-6 w-full rounded border border-ring bg-background px-1 text-left text-xs opacity-0 outline-none focus:opacity-100"
                       @focus="preencher(row, $event)"
                       @blur="aoSair(row, $event)"
@@ -663,8 +669,6 @@ await naFila(carregar)
                     />
                   </label>
                 </template>
-                <!-- Grupo: a categoria com categorias dentro não entra em grupo (um nível só). -->
-                <span v-else-if="c.chave === 'grupo' && temFilhas(row)" :title="`É grupo de ${nCategorias(filhasPorId.get(row.id) ?? 0)}`">{{ VAZIO }}</span>
                 <PopoverRoot v-else-if="c.chave === 'grupo'" :open="menuDe('grupo', row)" @update:open="abrirMenu('grupo', row, $event)">
                   <PopoverTrigger class="h-[33px] w-full">{{ textoDe(row, 'grupo') || VAZIO }}</PopoverTrigger>
                   <PopoverPortal>
@@ -672,11 +676,11 @@ await naFila(carregar)
                       <input v-model="buscaGrupo" type="text" autocomplete="off" placeholder="buscar grupo..." aria-label="Buscar grupo" class="mb-1 h-7 w-full rounded border bg-background px-1.5 text-xs" />
                       <div class="max-h-[240px] overflow-y-auto">
                         <label class="flex h-6 cursor-pointer items-center gap-2 rounded px-1 hover:bg-muted/50">
-                          <input type="checkbox" class="size-4 shrink-0 accent-primary" :checked="!row.parent_id" @change="escolherGrupo(row, null)" />
+                          <input type="checkbox" class="size-4 shrink-0 accent-primary" :checked="!row.grupo_id" @change="escolherGrupo(row, null)" />
                           <span class="text-muted-foreground">Sem grupo</span>
                         </label>
                         <label v-for="gr in gruposPara(row)" v-show="passaBusca([gr.nome], buscaGrupo)" :key="gr.id" class="flex h-6 cursor-pointer items-center gap-2 rounded px-1 hover:bg-muted/50" :title="gr.nome">
-                          <input type="checkbox" class="size-4 shrink-0 accent-primary" :checked="gr.id === row.parent_id" @change="escolherGrupo(row, ($event.target as HTMLInputElement).checked ? gr.id : null)" />
+                          <input type="checkbox" class="size-4 shrink-0 accent-primary" :checked="gr.id === row.grupo_id" @change="escolherGrupo(row, ($event.target as HTMLInputElement).checked ? gr : null)" />
                           <span class="truncate">{{ gr.nome }}</span>
                         </label>
                       </div>
@@ -686,10 +690,10 @@ await naFila(carregar)
                 <PopoverRoot v-else-if="c.chave === 'tipo'" :open="menuDe('tipo', row)" @update:open="abrirMenu('tipo', row, $event)">
                   <PopoverTrigger class="h-[33px] w-full">{{ textoDe(row, 'tipo') || VAZIO }}</PopoverTrigger>
                   <PopoverPortal>
-                    <PopoverContent side="bottom" align="center" :side-offset="4" :collision-padding="8" data-menu-tipo class="z-[70] w-44 rounded-md border bg-background p-2 text-xs shadow-lg">
-                      <label v-for="t in TIPOS" :key="t.valor" class="flex h-6 cursor-pointer items-center gap-2 rounded px-1 hover:bg-muted/50">
-                        <input type="checkbox" class="size-4 shrink-0 accent-primary" :checked="t.valor === row.tipo" @change="escolherTipo(row, t.valor)" />
-                        <span>{{ t.rotulo }}</span>
+                    <PopoverContent side="bottom" align="center" :side-offset="4" :collision-padding="8" data-menu-tipo class="z-[70] max-h-[var(--reka-popover-content-available-height)] w-44 max-w-[calc(100vw-16px)] overflow-y-auto rounded-md border bg-background p-2 text-xs shadow-lg">
+                      <label v-for="t in tiposPara(row)" :key="t.id" class="flex h-6 cursor-pointer items-center gap-2 rounded px-1 hover:bg-muted/50" :title="t.nome">
+                        <input type="checkbox" class="size-4 shrink-0 accent-primary" :checked="t.id === row.tipo_id" @change="escolherTipo(row, t)" />
+                        <span class="truncate">{{ t.nome }}</span>
                       </label>
                     </PopoverContent>
                   </PopoverPortal>

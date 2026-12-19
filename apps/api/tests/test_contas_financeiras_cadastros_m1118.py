@@ -120,7 +120,7 @@ def test_0712_na_corrente_e_nao_apaga():
     mod = _carregar(_M0712)
     assert (mod.revision, mod.down_revision) == (
         "0712_financeiro_conta_categorias_bancos",
-        "0710_flex_varredura_tags",
+        "0711_financeiro_categoria_grupos_tipos",
     )
     fonte = _M0712.read_text(encoding="utf-8")
     codigo = fonte.split('"""', 2)[2]

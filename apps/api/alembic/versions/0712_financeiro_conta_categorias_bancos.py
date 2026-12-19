@@ -32,8 +32,8 @@ CARGA (aqui, sem apagar nada):
 Produção em 19/12 (conferido só lendo): 66 contas financeiras, todas do tipo banco e ativas
 (textos BB, BMP, BTG, INTER, MP, SANTANDER, stone e STONE; nenhuma plataforma).
 
-NA JUNÇÃO com a M-1115 (0711, as categorias de contas): esta passa a vir depois da 0711
-(`down_revision` = "0711_…"); as duas não mexem nas mesmas tabelas.
+Vem depois da 0711 da M-1115 (o Grupo e o Tipo da categoria de contas); as duas não mexem nas
+mesmas tabelas.
 
 ORDEM: roda ANTES da API nova. O código de antes lê igual; o "+ Incluir" e a edição de conta
 financeira da API de antes falham (a categoria é obrigatória) até a API nova subir.
@@ -44,7 +44,7 @@ que se perderia (fora da carga e sem conta financeira que leve o nome dele); sen
 as travas e as duas tabelas. Os textos ficam como o cadastro deixou ("stone", "mercado pago").
 
 Revision ID: 0712_financeiro_conta_categorias_bancos
-Revises: 0710_flex_varredura_tags
+Revises: 0711_financeiro_categoria_grupos_tipos
 Create Date: 2026-12-19
 """
 
@@ -57,7 +57,7 @@ from sqlalchemy.dialects import postgresql
 from alembic import op
 
 revision: str = "0712_financeiro_conta_categorias_bancos"
-down_revision: str | None = "0710_flex_varredura_tags"
+down_revision: str | None = "0711_financeiro_categoria_grupos_tipos"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

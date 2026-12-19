@@ -6,7 +6,8 @@ M-1100 (Financeiro passo 3, 18/12/2026, prévias 189/190): um cadastro só, o PA
   (o id e o nome com o grupo, "Compras › IMPORTADO");
 - POST {nome, categoria_id?}; PATCH /{id} {nome, categoria_id?} (a categoria só muda se vier);
   DELETE /{id}; POST /excluir-varios (a lixeira da M-550, com o "só conferir").
-- Nome repetido: 409 "Já existe um modelo com este nome." (na tabela inteira).
+- Nome repetido: 409 "Já existe uma categoria de parceiro com este nome." (na tabela inteira;
+  M-1117).
 - Categoria escolhida: existe e está ATIVA (senão 422 "Categoria não encontrada."); a já gravada que
   foi desativada depois continua aparecendo e não é recusada no editar.
 - Excluir (um ou na lixeira) o modelo em uso é recusado com o motivo ("Em uso em 3 parceiros.");

@@ -157,7 +157,7 @@ const TITULOS = ['', 'Nome', 'Tipo', 'Empresa', 'Banco / plataforma', 'Agência'
   // ─────────────── 1. a aba, o endereço antigo e a permissão
   {
     const fin = nav.TABS_CADASTROS_GRUPO.find((t) => t.label === 'Financeiro')
-    assert.deepEqual(fin.abas.map((t) => t.label), ['Categoria', 'Conta financeira', 'Parceiro', 'Parceiro modelo', 'Regra de lançamento'], 'A–Z (M-1094: com a Categoria; M-1103: Parceiro e Parceiro modelo; M-1106: Regra de lançamento)')
+    assert.deepEqual(fin.abas.map((t) => t.label), ['Conta financeira', 'Contas', 'Parceiro', 'Regra de lançamento'], 'A–Z (M-1094: com a Categoria; M-1103: Parceiro e Parceiro modelo; M-1106: Regra de lançamento; M-1116: a Categoria virou Contas; M-1117: o Parceiro modelo virou a subaba Parceiro › Categoria)')
     assert.deepEqual(fin.abas.find((t) => t.label === 'Conta financeira'), { to: '/cadastros/financeiro-conta-financeira', label: 'Conta financeira', adminOnly: true }, 'a mesma permissão: só administrador')
     assert.ok(!nav.TABS_CADASTROS.some((t) => t.to === '/bancos' || t.label === 'Banco'), 'a aba Banco saiu da primeira fileira')
     assert.match(fonte, /definePageMeta\(\{\s*path: '\/cadastros\/financeiro-conta-financeira',\s*middleware: \['admin'\],\s*\}\)/)
@@ -182,7 +182,7 @@ const TITULOS = ['', 'Nome', 'Tipo', 'Empresa', 'Banco / plataforma', 'Agência'
     assert.equal(f.length, 3, 'as três fileiras: Cadastros, os grupos e as abas do Financeiro')
     assert.ok(!f[0].includes('Banco') && f[0].includes('*Cadastros'), 'sem a Banco; a aba Cadastros acesa')
     assert.ok(f[1].includes('*Financeiro'))
-    assert.deepEqual(f[2], ['Categoria', '*Conta financeira', 'Parceiro', 'Parceiro modelo', 'Regra de lançamento'])
+    assert.deepEqual(f[2], ['*Conta financeira', 'Contas', 'Parceiro', 'Regra de lançamento'])
     assert.match(h, /<a href="\/cadastros\/financeiro-conta-financeira" class="[^"]*aba-ativa/)
     assert.deepEqual([...h.matchAll(/data-(?:acao|campo)="(busca|layout|atualizar|incluir|selecionar-todos|excluir-selecionados)"/g)].map((m) => m[1]), ['busca', 'layout', 'atualizar', 'incluir', 'selecionar-todos', 'excluir-selecionados'])
     assert.match(h, /placeholder="buscar nome, empresa, banco\.\.\."/)

@@ -324,7 +324,9 @@ async def test_modelos_incluir_renomear_az_e_repetido(client, make_user, auth_as
     for corpo in ({"nome": "VAREJO"}, {"nome": " varejo "}):
         r = await client.post(MOD_CLI, json=corpo)
         assert r.status_code == 409, r.text
-        assert r.json()["detail"]["mensagem"] == "Já existe um modelo com este nome."
+        assert r.json()["detail"]["mensagem"] == (
+            "Já existe uma categoria de parceiro com este nome."  # M-1117
+        )
     r = await client.patch(f"{MOD_CLI}/{ids['atacado']}", json={"nome": "varejo"})
     assert r.status_code == 409
     # M-1100: o mesmo nome pelo outro papel também é repetido (um cadastro só), e as duas listas
@@ -388,7 +390,7 @@ async def test_agente_com_modelo(client, db, make_user, auth_as):
         assert r.status_code == 422, r.text
         assert r.json()["detail"] == {
             "code": "modelo_nao_encontrado",
-            "mensagem": "Modelo não encontrado.",
+            "mensagem": "Categoria de parceiro não encontrada.",  # M-1117
         }
         r = await client.patch(f"{CLI}/{amazon}", json={"modelo_id": modelo})
         assert r.status_code == 422 and r.json()["detail"]["code"] == "modelo_nao_encontrado"
@@ -516,11 +518,12 @@ async def test_historico_e_gerentao(client, db, make_user):
     assert nomes.tela_da_pagina("/cadastros/financeiro-cliente") == (
         "Cadastros › Financeiro › Cliente"
     )
-    # M-1100: a tabela virou o Parceiro modelo.
+    # M-1100: a tabela virou o Parceiro modelo. M-1117: a categoria de parceiro (o campo do
+    # parceiro se chama Categoria).
     assert nomes.TABELAS["financeiro_agente_modelos"] == (
-        "Parceiro modelo (Cadastros › Financeiro)"
+        "Categoria de parceiro (Cadastros › Financeiro)"
     )
-    assert nomes.nome_campo("modelo_id", "financeiro_agentes") == "Modelo"
+    assert nomes.nome_campo("modelo_id", "financeiro_agentes") == "Categoria"
     assert not historico_sql.EXCLUIDAS.search("financeiro_agente_modelos")
 
     # As rotas que apagam têm o aviso do Gerentão.

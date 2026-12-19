@@ -11,6 +11,7 @@ from sqlalchemy import delete, select, text
 
 from app.models import Company, UserRole
 from app.models.financeiro_contas import FinanceiroAgente, FinanceiroCategoria, FinanceiroConta
+from tests import financeiro_categoria_apoio as cat_apoio
 
 
 async def esperar_fila(db, quantidade):
@@ -44,7 +45,9 @@ async def test_editar_excluir_e_repetir_exclusao(db, client, auth_as, make_user,
     agente = FinanceiroAgente(papel=papel, nome="Agente teste")
     # M-1102: a conta incluída à mão pede Empresa e Categoria.
     empresa = Company(razao_social="EMPRESA TESTE LTDA", apelido=f"conc-{uuid4().hex[:6]}")
-    categoria = FinanceiroCategoria(nome="Teste concorrência", tipo="fora_resultado")
+    categoria = FinanceiroCategoria(
+        nome="Teste concorrência", tipo_id=await cat_apoio.tipo_id(db, "fora_resultado")
+    )
     db.add_all([agente, empresa, categoria])
     await db.commit()
     rota = f"/api/financeiro/contas/{tipo}"

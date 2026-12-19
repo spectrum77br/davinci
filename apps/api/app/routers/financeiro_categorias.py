@@ -2,14 +2,16 @@
 › Categoria, a categoria financeira.
 
 /api/financeiro/categorias:
-- GET: todas, A–Z pelo nome, com o nome do grupo (`grupo`) e quantas há dentro (`filhas`);
-- POST {nome, parent_id?, tipo, ativa?}; PATCH /{id} (só o que veio); DELETE /{id};
-  POST /excluir-varios (a lixeira, a peça da M-550, com o "só conferir").
-- Grupo = categoria sem grupo (um nível só); nome único dentro do mesmo grupo (409).
-- Excluir só quando nada usa a categoria; o que não pode sair (o grupo com categorias dentro, a
-  Categoria sugerida de um Parceiro modelo e, desde a M-1101, a usada numa conta a pagar/receber)
-  é recusado com o motivo, e a tela oferece desativar. Sem uso, APAGA de vez. Na lixeira, as de
-  dentro saem antes do grupo (marcar o grupo e as dele tira tudo).
+- GET: todas, A–Z pelo nome, com o grupo (`grupo_id`, `grupo`) e o tipo (`tipo_id`, `tipo_nome`,
+  `aparece_em`, `efeito`); e os campos de antes (`parent_id`, `tipo`, `filhas`) até a M-1116;
+- POST {nome, grupo_id?, tipo_id, ativa?} (ou, da tela de antes, {nome, parent_id?, tipo});
+  PATCH /{id} (só o que veio); DELETE /{id}; POST /excluir-varios (a lixeira, a peça da M-550, com
+  o "só conferir").
+- M-1115 (19/12/2026): o Grupo e o Tipo são cadastros próprios (routers/financeiro_categoria_
+  cadastros); o escolhido agora tem que estar ativo. Nome único dentro do mesmo grupo (409).
+- Excluir só quando nada usa a categoria; o que não pode sair (a Categoria sugerida de um Parceiro
+  modelo e, desde a M-1101, a usada numa conta a pagar/receber ou numa Regra de lançamento) é
+  recusado com o motivo, e a tela oferece desativar. Sem uso, APAGA de vez.
 
 Quem vê e mexe: só administrador (require_admin), a mesma permissão dos outros cadastros de
 Cadastros › Financeiro (Cliente, Fornecedor). A IA do Gerente lê, inclui com aviso e NÃO altera nem
@@ -61,13 +63,33 @@ async def listar_categorias(session: Sessao, _admin: Admin) -> list[CategoriaOut
     return await regras.listar(session)
 
 
+async def _grupo_e_tipo(session: AsyncSession, veio: dict, c: FinanceiroCategoria | None) -> dict:
+    """O que veio, com o grupo e o tipo de antes (`parent_id`, `tipo`) já traduzidos para os do
+    cadastro, e o grupo/tipo escolhido agora conferido (existe e está ativo)."""
+    mudou = dict(veio)
+    atual_grupo = c.grupo_id if c is not None else None
+    atual_tipo = c.tipo_id if c is not None else None
+    if "parent_id" in mudou:
+        mudou["grupo_id"] = await regras.grupo_da_categoria_pai(
+            session, mudou.pop("parent_id"), categoria_id=c.id if c is not None else None
+        )
+    if "tipo" in mudou:
+        mudou["tipo_id"] = await regras.tipo_do_antigo(session, mudou.pop("tipo"), atual=atual_tipo)
+    if "grupo_id" in mudou and (c is None or mudou["grupo_id"] != atual_grupo):
+        await regras.conferir_grupo(session, mudou["grupo_id"], atual=atual_grupo)
+    if "tipo_id" in mudou and (c is None or mudou["tipo_id"] != atual_tipo):
+        await regras.conferir_tipo(session, mudou["tipo_id"], atual=atual_tipo)
+    return mudou
+
+
 @router.post("", response_model=CategoriaOut, status_code=status.HTTP_201_CREATED)
 async def incluir_categoria(body: CategoriaIn, session: Sessao, _admin: Admin) -> CategoriaOut:
-    await regras.conferir_grupo(session, None, body.parent_id)
-    if await regras.ja_existe(session, body.nome, body.parent_id):
+    veio = await _grupo_e_tipo(session, body.model_dump(exclude_unset=True), None)
+    grupo_id = veio.get("grupo_id")
+    if await regras.ja_existe(session, body.nome, grupo_id):
         raise regras.repetida()
     c = FinanceiroCategoria(
-        nome=body.nome, parent_id=body.parent_id, tipo=body.tipo, ativa=body.ativa
+        nome=body.nome, grupo_id=grupo_id, tipo_id=veio["tipo_id"], ativa=body.ativa
     )
     session.add(c)
     await _gravar(session)
@@ -83,13 +105,11 @@ async def editar_categoria(
     categoria_id: UUID, body: CategoriaPatch, session: Sessao, _admin: Admin
 ) -> CategoriaOut:
     c = await regras.obter(session, categoria_id, travar=True)
-    mudou = body.model_dump(exclude_unset=True)
-    parent_id = mudou.get("parent_id", c.parent_id)
-    if "parent_id" in mudou and parent_id != c.parent_id:
-        await regras.conferir_grupo(session, c, parent_id)
+    mudou = await _grupo_e_tipo(session, body.model_dump(exclude_unset=True), c)
+    grupo_id = mudou.get("grupo_id", c.grupo_id)
     nome = mudou.get("nome", c.nome)
-    if (nome != c.nome or parent_id != c.parent_id) and await regras.ja_existe(
-        session, nome, parent_id, menos=c.id
+    if (nome != c.nome or grupo_id != c.grupo_id) and await regras.ja_existe(
+        session, nome, grupo_id, menos=c.id
     ):
         raise regras.repetida()
     for campo, valor in mudou.items():
@@ -111,8 +131,8 @@ async def _remover(session: AsyncSession, categoria_id: UUID) -> None:
     try:
         await session.flush()
     except IntegrityError as e:
-        # Alguém pôs uma categoria dentro dela (ou a escolheu num Parceiro modelo, M-1100) entre a
-        # conferência e o apagar: a FK (RESTRICT) segura.
+        # Alguém a escolheu (num Parceiro modelo, numa conta…) entre a conferência e o apagar: a FK
+        # (RESTRICT) segura.
         await session.rollback()
         n = await regras.uso(session, categoria_id)
         raise regras.recusa("categoria_em_uso", regras.frase_em_uso(n), 409) from e
@@ -129,29 +149,13 @@ async def excluir_categoria(categoria_id: UUID, session: Sessao, _admin: Admin) 
 @router.post("/excluir-varios")
 async def excluir_varias_categorias(body: LoteIn, session: Sessao, _admin: Admin) -> dict:
     """A lixeira (uma ou várias): cada uma sem uso sai de vez; a usada é recusada com o motivo.
-    Com `so_conferir`, a janela mostra antes o uso de cada uma ("grupo de 4 categorias")."""
+    Com `so_conferir`, a janela mostra antes o uso de cada uma ("em 3 contas a pagar/receber")."""
 
     def _uuid(i: object) -> UUID | None:
         try:
             return UUID(str(i))
         except (ValueError, TypeError, AttributeError):
             return None
-
-    # As de dentro de um grupo antes dos grupos: marcar o grupo e as dele tira tudo.
-    uids = [u for u in (_uuid(i) for i in body.ids) if u is not None]
-    com_grupo: set[str] = set()
-    if uids:
-        com_grupo = {
-            str(i)
-            for i in (
-                await session.scalars(
-                    select(FinanceiroCategoria.id).where(
-                        FinanceiroCategoria.id.in_(uids), FinanceiroCategoria.parent_id.is_not(None)
-                    )
-                )
-            ).all()
-        }
-    body.ids = sorted(body.ids, key=lambda i: str(_uuid(i)) not in com_grupo)
 
     async def conferir_um(id_: str) -> str:
         c = await regras.obter(session, id_uuid(id_))

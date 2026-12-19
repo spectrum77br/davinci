@@ -18,6 +18,12 @@
 // gravada e desativada segue no campo); o Excel Nome | Categoria sugerida | Em uso, arquivo
 // "parceiro-modelo-AAAA-MM-DD.csv"; os textos e a ajuda dizem "parceiro modelo". As partes de antes
 // ficaram, com o que mudou.
+// M-1117 (Prévia 201, 19/12/2026): o Parceiro modelo virou a subaba Categoria de Cadastros › Financeiro ›
+// Parceiro (a quarta fileira: Categoria | Parceiro; o clique em Parceiro abre na subaba Parceiro), no mesmo
+// endereço. Só os nomes: a coluna "Nome" vira "Categoria" e "Categoria sugerida" vira "Categoria de contas
+// sugerida" (janela, Excel e Ajuda); o contador "3 categorias · 0 selecionadas"; o Excel
+// "categoria-de-parceiro-AAAA-MM-DD.csv"; os avisos dizem "categoria de parceiro" onde diziam "modelo";
+// moldura de quatro fileiras (390px).
 // Só dados FALSOS; nenhuma rede.
 const assert = require('node:assert/strict')
 const Vue = require('vue')
@@ -89,7 +95,7 @@ const servidor = (estado) => (method, url, body) => {
   if (estado.recusar) throw estado.recusar
   if (method === 'GET' && url === rota) return structuredClone(estado.modelos)
   if (method === 'POST' && url === rota) {
-    if (estado.modelos.some((m) => m.nome.toLowerCase() === body.nome.toLowerCase())) throw recusa(409, { code: 'modelo_repetido', mensagem: 'Já existe um modelo com este nome.' })
+    if (estado.modelos.some((m) => m.nome.toLowerCase() === body.nome.toLowerCase())) throw recusa(409, { code: 'modelo_repetido', mensagem: 'Já existe uma categoria de parceiro com este nome.' })
     const m = { id: `m-${estado.modelos.length}`, nome: body.nome, usos: 0, categoria_id: body.categoria_id ?? null, categoria_nome: NOME_CATEGORIA(body.categoria_id) }
     estado.modelos.push(m)
     return structuredClone(m)
@@ -162,20 +168,29 @@ async function montar({ admin = true, estado = { modelos: MODELOS() } } = {}) {
 // ═══════════════════════════════════════════════ 1) as abas, a página e o servidor
 {
   const g = nav.TABS_CADASTROS_GRUPO.find((t) => t.label === 'Financeiro')
-  // M-1103: Categoria | Conta financeira | Parceiro | Parceiro modelo, todas só administrador.
+  // M-1103: Categoria | Conta financeira | Parceiro | Parceiro modelo, todas só administrador. M-1116: a Categoria
+  // virou a aba Contas (as subabas Categoria | Grupo | Tipo, só administrador). M-1117: o Parceiro modelo saiu da
+  // terceira fileira e virou a subaba Categoria do Parceiro (Categoria | Parceiro, só administrador).
   assert.deepEqual(g.abas.map((t) => [t.label, t.to, t.adminOnly, t.resource]), [
-    ['Categoria', '/cadastros/financeiro-categoria', true, undefined], // M-1094
     ['Conta financeira', '/cadastros/financeiro-conta-financeira', true, undefined], // M-1068
-    ['Parceiro', '/cadastros/financeiro-parceiro', true, undefined],
-    ['Parceiro modelo', '/cadastros/financeiro-parceiro-modelo', true, undefined],
+    ['Contas', '/cadastros/financeiro-categoria', undefined, undefined], // M-1094, M-1116
+    ['Parceiro', '/cadastros/financeiro-parceiro', undefined, undefined], // M-1117: com as subabas
     ['Regra de lançamento', '/cadastros/financeiro-regra-lancamento', true, undefined], // M-1106
-  ], 'A–Z, todas só administrador')
+  ], 'A–Z')
+  const parceiro = g.abas.find((t) => t.label === 'Parceiro')
+  assert.deepEqual(parceiro.abas.map((t) => [t.label, t.to, t.adminOnly, t.resource, t.entrada]), [
+    ['Categoria', '/cadastros/financeiro-parceiro-modelo', true, undefined, undefined],
+    ['Parceiro', '/cadastros/financeiro-parceiro', true, undefined, true],
+  ], 'A–Z, só administrador; o endereço de antes')
   assert.equal(nav.destinoDoGrupo(g.abas, { role: 'admin' }), '/cadastros/financeiro-parceiro', 'M-1103: o grupo abre no Parceiro')
+  assert.equal(nav.allowedTabs(g.abas, { role: 'admin' }).find((t) => t.label === 'Parceiro').to, '/cadastros/financeiro-parceiro', 'M-1117: o clique em Parceiro abre na subaba Parceiro')
   assert.equal(nav.grupoDaRota(nav.TABS_CADASTROS_GRUPO, '/cadastros/financeiro-parceiro-modelo').label, 'Financeiro')
+  assert.equal(nav.grupoDaRota(g.abas, '/cadastros/financeiro-parceiro-modelo').label, 'Parceiro')
+  assert.equal(nav.grupoDaRota(g.abas, '/cadastros/financeiro-parceiro').label, 'Parceiro')
   // Sem símbolo nem contagem no nome das abas.
-  for (const t of g.abas) assert.match(t.label, /^[A-Za-zÀ-ú ]+$/, t.label)
+  for (const t of [...g.abas, ...parceiro.abas]) assert.match(t.label, /^[A-Za-zÀ-ú ]+$/, t.label)
   const tudo = { view: true, edit: true, delete: true }
-  const veModelo = (u) => nav.allowedTabs(nav.TABS_CADASTROS_GRUPO, u).flatMap((x) => nav.allowedTabs(x.abas, u)).some((t) => /modelo$/.test(t.label) && t.to.includes('financeiro'))
+  const veModelo = (u) => nav.allowedTabs(nav.TABS_CADASTROS_GRUPO, u).flatMap((x) => nav.allowedTabs(x.abas, u)).flatMap((t) => (t.abas ? nav.allowedTabs(t.abas, u) : [t])).some((t) => t.to === '/cadastros/financeiro-parceiro-modelo')
   assert.ok(veModelo({ role: 'admin' }))
   assert.ok(!veModelo({ role: 'user', permissions: { cadastro_produtos: tudo, cadastro: tudo, financeiro_pagar: tudo, financeiro_receber: tudo } }))
 
@@ -189,25 +204,37 @@ async function montar({ admin = true, estado = { modelos: MODELOS() } } = {}) {
   assert.doesNotMatch(rotas, /require_permission/, 'só administrador')
   assert.ok(ler('../api/app/main.py').includes('financeiro_agente_modelos_router.router_parceiro'))
   const hnomes = ler('../api/app/historico/nomes.py')
-  assert.ok(hnomes.includes('"/cadastros/financeiro-parceiro-modelo": "Cadastros › Financeiro › Parceiro modelo"'))
+  assert.ok(hnomes.includes('"/cadastros/financeiro-parceiro-modelo": "Cadastros › Financeiro › Parceiro › Categoria"'))
+  assert.ok(hnomes.includes('"/api/financeiro/parceiro-modelos": "Cadastros › Financeiro › Parceiro › Categoria"'))
+  assert.ok(hnomes.includes('"Cadastros › Financeiro › Parceiro modelo": "Cadastros › Financeiro › Parceiro › Categoria"'), 'os registros antigos saem com o nome de hoje')
+  assert.ok(hnomes.includes('"financeiro_agente_modelos": "Categoria de parceiro (Cadastros › Financeiro)"'))
+  assert.ok(hnomes.includes('("financeiro_agente_modelos", "categoria_id"): "Categoria de contas sugerida"'))
+  assert.ok(hnomes.includes('("financeiro_agentes", "modelo_id"): "Categoria"'))
+  // O grupo de acesso (Usuários › Grupos): a linha Financeiro com as subabas do Parceiro.
+  assert.match(ler('lib/acessoGrupos.ts'), /inclui: 'Conta financeira, Contas › Categoria, Contas › Grupo, Contas › Tipo, Parceiro › Categoria, Parceiro › Parceiro, Regra de lançamento'/)
+  // As recusas do servidor dizem "categoria de parceiro" (M-1117; só as frases mudam, os códigos ficam).
+  const regras = ler('../api/app/services/financeiro_agentes.py')
+  assert.ok(regras.includes('MSG_MODELO_NAO_ENCONTRADO = "Categoria de parceiro não encontrada."'))
+  assert.ok(regras.includes('MSG_MODELO_REPETIDO = "Já existe uma categoria de parceiro com este nome."'))
 }
 
 // ═══════════════════════════════════════════════ 2) a lib
 {
-  assert.deepEqual(lib.PALAVRAS_MODELO, { singular: 'parceiro modelo', plural: 'parceiros modelo', titulo: 'Parceiro modelo' })
-  assert.equal(lib.ROTULO_MODELO, 'Parceiro modelo')
+  assert.deepEqual(lib.PALAVRAS_MODELO, { singular: 'categoria', plural: 'categorias', titulo: 'Categoria' })
+  assert.equal(lib.ROTULO_MODELO, 'Categoria')
+  assert.equal(lib.ROTULO_SUGERIDA, 'Categoria de contas sugerida')
   assert.equal(lib.SUBABA_MODELO, 'financeiro-parceiro-modelo')
   assert.equal(lib.SUBABA, 'financeiro-parceiro')
   assert.equal(lib.textoUsos(1), '1 parceiro')
   assert.equal(lib.textoUsos(3), '3 parceiros')
   assert.equal(lib.textoUsos(null), '0 parceiros')
-  assert.equal(lib.AVISO_LIXEIRA_MODELO, 'Modelo usado por algum parceiro não sai: troque o modelo deles antes.')
+  assert.equal(lib.AVISO_LIXEIRA_MODELO, 'Categoria usada por algum parceiro não sai: troque a categoria deles antes.')
   assert.deepEqual(lib.ordenarModelos(MODELOS()).map((m) => m.nome), ['atacado', 'Marketplace', 'Varejo'], 'A–Z sem diferenciar maiúscula')
   assert.equal(lib.csvModelos([{ nome: 'Varejo', usos: 3, categoria_nome: 'Compras › IMPORTADO' }, { nome: 'Do "x"' }]),
-    '"Nome","Categoria sugerida","Em uso"\n"Varejo","Compras › IMPORTADO","3"\n"Do ""x""","","0"')
-  assert.equal(lib.arquivoExcelModelo('2026-12-18'), 'parceiro-modelo-2026-12-18.csv')
+    '"Categoria","Categoria de contas sugerida","Em uso"\n"Varejo","Compras › IMPORTADO","3"\n"Do ""x""","","0"')
+  assert.equal(lib.arquivoExcelModelo('2026-12-19'), 'categoria-de-parceiro-2026-12-19.csv')
   assert.equal(lib.NOME_MODELO_MAX, 60)
-  assert.equal(lib.msgErroModelo(recusa(409, { code: 'modelo_repetido', mensagem: 'Já existe um modelo com este nome.' })), 'Já existe um modelo com este nome.')
+  assert.equal(lib.msgErroModelo(recusa(409, { code: 'modelo_repetido', mensagem: 'Já existe uma categoria de parceiro com este nome.' })), 'Já existe uma categoria de parceiro com este nome.')
   assert.equal(lib.msgErroModelo(recusa(403, { code: 'admin_only' })), 'Só administrador.')
   assert.equal(lib.msgErroModelo(recusa(422, [{ msg: 'String should have at most 60 characters' }])), 'String should have at most 60 characters')
   // A Categoria sugerida: "Grupo › Nome"; a lista só com as ativas, A–Z; a gravada e desativada entra.
@@ -220,27 +247,31 @@ async function montar({ admin = true, estado = { modelos: MODELOS() } } = {}) {
 }
 
 ;(async () => {
-  // ═══════════════════════════════════════════════ 3) a tela do Parceiro modelo
+  // ═══════════════════════════════════════════════ 3) a tela do Parceiro modelo (M-1117: Parceiro › Categoria)
   {
     const t = await montar()
     let h = await t.html()
     assert.deepEqual(t.chamadas, [['GET', '/api/financeiro/parceiro-modelos'], ['GET', '/api/financeiro/categorias']])
     const f = fileiras(h)
-    assert.equal(f.length, 3, 'três fileiras')
+    assert.equal(f.length, 4, 'quatro fileiras')
     assert.ok(f[1].includes('*Financeiro'), f[1].join())
-    assert.deepEqual(f[2], ['Categoria', 'Conta financeira', 'Parceiro', '*Parceiro modelo', 'Regra de lançamento'])
+    assert.deepEqual(f[2], ['Conta financeira', 'Contas', '*Parceiro', 'Regra de lançamento'])
+    assert.deepEqual(f[3], ['*Categoria', 'Parceiro'])
+    assert.ok(descriptor.template.content.includes('lg:max-h-[max(240px,calc(100vh-390px))]'), 'moldura de quatro fileiras')
     const barra = h.slice(h.indexOf('data-cadastros-barra'), h.indexOf('<table'))
     assert.deepEqual([...barra.matchAll(/data-acao="([^"]+)"/g)].map((m) => m[1]).filter((a) => !/^nome-/.test(a)),
       ['layout', 'excel', 'atualizar', 'incluir', 'selecionar-todos', 'excluir-selecionados'])
-    assert.equal(contagem(h), '3 parceiros modelo · 0 selecionados')
-    assert.deepEqual([...tabela(h).matchAll(/<th\b[^>]*>([\s\S]*?)<\/th>/g)].map((m) => texto(m[1])), ['', 'Nome', 'Categoria sugerida'])
+    assert.equal(contagem(h), '3 categorias · 0 selecionadas')
+    assert.deepEqual([...tabela(h).matchAll(/<th\b[^>]*>([\s\S]*?)<\/th>/g)].map((m) => texto(m[1])), ['', 'Categoria', 'Categoria de contas sugerida'])
     assert.deepEqual(nomes(h), ['atacado', 'Marketplace', 'Varejo'], 'A–Z')
     assert.deepEqual([...tabela(h).matchAll(/data-celula="categoria"[^>]*>([\s\S]*?)<\/td>/g)].map((m) => texto(m[1])), ['Compras › IMPORTADO', '—', '—'])
     assert.match(h, /<table class="tabela-padrao w-full border-collapse">/)
     assert.equal(t.ajudas.length, 1, 'a ajuda (useAjuda) como a dos Tipos')
     const ajuda = JSON.stringify(t.ajudas[0])
-    assert.match(ajuda, /Parceiro modelo/)
-    assert.match(ajuda, /Categoria sugerida/)
+    assert.doesNotMatch(ajuda, /Parceiro modelo|[Mm]odelo|Categoria sugerida/, 'M-1117: a ajuda diz categoria de parceiro')
+    assert.match(ajuda, /categoria de parceiro/)
+    assert.match(ajuda, /Categoria de contas sugerida/)
+    assert.deepEqual(t.ajudas[0].conteudo[0].itens.map((i) => i.termo), ['Categoria', 'Categoria de contas sugerida', 'Editar'])
     assert.doesNotMatch(ajuda, /[Ff]ornecedor|[Cc]liente/, 'a ajuda diz parceiro')
 
     // Layout: o filtro pelo Nome.
@@ -250,18 +281,20 @@ async function montar({ admin = true, estado = { modelos: MODELOS() } } = {}) {
     assert.equal(t.p.filtroLigado, true)
     t.p.marcarNomes(false)
     h = await t.html()
-    assert.match(texto(tabela(h)), /Nenhum parceiro modelo com este filtro\./)
+    assert.match(texto(tabela(h)), /Nenhuma categoria com este filtro\./)
+    assert.ok(descriptor.template.content.includes('<div class="px-1 pb-1 text-[11px] font-semibold">Categoria</div>'), 'o filtro do Layout diz Categoria')
+    assert.ok(descriptor.template.content.includes("'Filtrar as linhas pela Categoria'"))
     t.p.marcarNomes(true)
 
     // + Incluir: abre vazia, com a Categoria sugerida ("—" e as ativas A–Z); grava e entra em A–Z.
     t.p.abrirCadastro()
     h = await t.html()
-    assert.match(h, /data-janela="cadastro"[\s\S]*Incluir parceiro modelo[\s\S]*Nome \*[\s\S]*maxlength="60"/)
+    assert.match(h, /data-janela="cadastro"[\s\S]*Incluir categoria[\s\S]*Categoria \*[\s\S]*maxlength="60"/)
     const janela = h.slice(h.indexOf('data-janela="cadastro"'))
     const iCat = janela.indexOf('data-campo="cadastro-categoria"')
     assert.ok(janela.indexOf('data-campo="cadastro-nome"') < iCat, 'abaixo do Nome')
     const campo = janela.slice(janela.lastIndexOf('<label', iCat), janela.indexOf('</label>', iCat))
-    assert.equal(texto(campo), 'Categoria sugerida — Compras › IMPORTADO Outros Pessoal › Salários')
+    assert.equal(texto(campo), 'Categoria de contas sugerida — Compras › IMPORTADO Outros Pessoal › Salários')
     assert.deepEqual([...campo.matchAll(/<option value(?:="([^"]*)")?[ >]/g)].map((m) => m[1] ?? ''), ['', 'c-imp', 'c-out', 'c-sal'])
     assert.equal(t.p.cadNome, '')
     assert.equal(t.p.cadCategoria, '')
@@ -271,7 +304,7 @@ async function montar({ admin = true, estado = { modelos: MODELOS() } } = {}) {
     assert.deepEqual(t.chamadas.slice(2), [['POST', '/api/financeiro/parceiro-modelos', { nome: 'Assinatura', categoria_id: null }], ['GET', '/api/financeiro/parceiro-modelos']])
     assert.doesNotMatch(h, /data-janela="cadastro"/)
     assert.deepEqual(nomes(h), ['Assinatura', 'atacado', 'Marketplace', 'Varejo'])
-    assert.equal(contagem(h), '4 parceiros modelo · 0 selecionados')
+    assert.equal(contagem(h), '4 categorias · 0 selecionadas')
     // Incluir com a categoria: vai no POST.
     t.p.abrirCadastro()
     t.p.cadNome = 'Frete'
@@ -284,19 +317,19 @@ async function montar({ admin = true, estado = { modelos: MODELOS() } } = {}) {
     t.p.cadNome = 'varejo'
     await t.p.salvarCadastro()
     h = await t.html()
-    assert.match(h, /data-aviso="erro"[^>]*>[\s\S]*Já existe um modelo com este nome\./)
+    assert.match(h, /data-aviso="erro"[^>]*>[\s\S]*Já existe uma categoria de parceiro com este nome\./)
     // Vazio: nem chama o servidor.
     const n = t.chamadas.length
     t.p.cadNome = '  '
     await t.p.salvarCadastro()
     assert.equal(t.chamadas.length, n)
-    assert.equal(t.p.cadErro, 'Digite o nome do modelo.')
+    assert.equal(t.p.cadErro, 'Digite a Categoria.')
     t.p.fecharCadastro()
     // Renomear (clicar na linha): a janela abre com o nome e diz quantos usam; PATCH só com o nome.
     t.p.abrirCadastro(t.p.visiveis.find((x) => x.nome === 'Varejo'))
     assert.equal(t.p.cadNome, 'Varejo')
     h = await t.html()
-    assert.match(texto(h), /Editar parceiro modelo .* 3 parceiros usam este modelo: o nome novo aparece neles\./)
+    assert.match(texto(h), /Editar categoria .* 3 parceiros usam esta categoria: o nome novo aparece neles\./)
     t.p.cadNome = 'Varejo online'
     await t.p.salvarCadastro()
     assert.deepEqual(t.chamadas.at(-2), ['PATCH', '/api/financeiro/parceiro-modelos/m-var', { nome: 'Varejo online' }])
@@ -316,11 +349,11 @@ async function montar({ admin = true, estado = { modelos: MODELOS() } } = {}) {
     await t.p.salvarCadastro()
     assert.deepEqual(t.chamadas.slice(m), [['GET', '/api/financeiro/parceiro-modelos']])
 
-    // Excel: Nome, Categoria sugerida e Em uso, todas as linhas, "parceiro-modelo-AAAA-MM-DD.csv".
+    // Excel: Categoria, Categoria de contas sugerida e Em uso, todas as linhas, "categoria-de-parceiro-AAAA-MM-DD.csv".
     t.p.alternarNome('Varejo online', false)
     t.p.baixarExcel()
-    assert.equal(t.baixados.at(-1), 'parceiro-modelo-2026-12-18.csv')
-    assert.equal(t.baixados.at(-2), '\uFEFF"Nome","Categoria sugerida","Em uso"\n"Assinatura","","0"\n"atacado","","0"\n"Frete","Pessoal › Salários","0"\n"Marketplace","","1"\n"Varejo online","","3"', 'com ou sem filtro, todas')
+    assert.equal(t.baixados.at(-1), 'categoria-de-parceiro-2026-12-18.csv')
+    assert.equal(t.baixados.at(-2), '\uFEFF"Categoria","Categoria de contas sugerida","Em uso"\n"Assinatura","","0"\n"atacado","","0"\n"Frete","Pessoal › Salários","0"\n"Marketplace","","1"\n"Varejo online","","3"', 'com ou sem filtro, todas')
   }
   {
     // A categoria gravada que foi desativada segue no campo (selecionada) e não vai no PATCH sem mudar.
@@ -331,7 +364,7 @@ async function montar({ admin = true, estado = { modelos: MODELOS() } } = {}) {
     const janela = h.slice(h.indexOf('data-janela="cadastro"'))
     const i = janela.indexOf('data-campo="cadastro-categoria"')
     const campo = janela.slice(janela.lastIndexOf('<label', i), janela.indexOf('</label>', i))
-    assert.equal(texto(campo), 'Categoria sugerida — Compras › IMPORTADO Compras › Velha Outros Pessoal › Salários')
+    assert.equal(texto(campo), 'Categoria de contas sugerida — Compras › IMPORTADO Compras › Velha Outros Pessoal › Salários')
     assert.equal(t.p.cadCategoria, 'c-vel')
     t.p.cadNome = 'velho 2'
     await t.p.salvarCadastro()
@@ -347,7 +380,7 @@ async function montar({ admin = true, estado = { modelos: MODELOS() } } = {}) {
     h = await t.html()
     const janela = h.slice(h.indexOf('data-janela="cadastro"'))
     const i = janela.indexOf('data-campo="cadastro-categoria"')
-    assert.equal(texto(janela.slice(janela.lastIndexOf('<label', i), janela.indexOf('</label>', i))), 'Categoria sugerida — Compras › IMPORTADO')
+    assert.equal(texto(janela.slice(janela.lastIndexOf('<label', i), janela.indexOf('</label>', i))), 'Categoria de contas sugerida — Compras › IMPORTADO')
   }
   {
     // A lixeira: a janela mostra antes o uso e o aviso; o em uso volta recusado com o motivo; o sem
@@ -357,21 +390,21 @@ async function montar({ admin = true, estado = { modelos: MODELOS() } } = {}) {
     const atacado = t.p.visiveis.find((x) => x.nome === 'atacado')
     t.p.selecao.alternar(varejo)
     t.p.selecao.alternar(atacado)
-    assert.equal(contagem(await t.html()), '3 parceiros modelo · 2 selecionados')
+    assert.equal(contagem(await t.html()), '3 categorias · 2 selecionadas')
     await t.p.selecao.abrir(t.p.selecao.excluir)
     await assentar()
     const [metodo, url, corpo] = t.chamadas.at(-1)
     assert.deepEqual([metodo, url, corpo.so_conferir], ['POST', '/api/financeiro/parceiro-modelos/excluir-varios', true], 'a janela pergunta antes (só conferir)')
-    assert.equal(t.p.selecao.frase, 'Excluir os 2 parceiros modelo marcados?')
+    assert.equal(t.p.selecao.frase, 'Excluir as 2 categorias marcadas?')
     assert.equal(t.p.selecao.detalheTexto(varejo), 'em uso em 3 parceiros', 'o uso aparece na janela, antes')
     assert.equal(t.p.selecao.detalheTexto(atacado), 'sem uso')
     // O aviso vai no espaço da janela da peça (#janela).
     assert.match(descriptor.template.content, /<template #janela>\s*<p[^>]*data-aviso="de-vez"[^>]*>\s*\{\{ AVISO_LIXEIRA \}\}/)
-    assert.equal(t.p.AVISO_LIXEIRA, 'Modelo usado por algum parceiro não sai: troque o modelo deles antes.')
+    assert.equal(t.p.AVISO_LIXEIRA, 'Categoria usada por algum parceiro não sai: troque a categoria deles antes.')
     await t.p.selecao.confirmar()
     await assentar()
     const h = await t.html()
-    assert.match(t.p.selecao.textoResultado, /^1 excluído; 1 recusado:/)
+    assert.match(t.p.selecao.textoResultado, /^1 excluída; 1 recusada:/)
     assert.match(texto(h), /Varejo[^]*Em uso em 3 parceiros\./, 'a recusa com o motivo do servidor')
     assert.deepEqual(nomes(h), ['Marketplace', 'Varejo'], 'o sem uso saiu de vez')
     assert.ok(!t.chamadas.some(([mt]) => mt === 'DELETE'))
@@ -380,14 +413,14 @@ async function montar({ admin = true, estado = { modelos: MODELOS() } } = {}) {
     t.p.selecao.alternar(t.p.visiveis.find((x) => x.nome === 'Marketplace'))
     await t.p.selecao.abrir(t.p.selecao.excluir)
     await assentar()
-    assert.equal(t.p.selecao.frase, 'Excluir o parceiro modelo “Marketplace”?')
+    assert.equal(t.p.selecao.frase, 'Excluir a categoria “Marketplace”?')
   }
   {
-    // Vazio: "Nenhum parceiro modelo." e o Excel desligado.
+    // Vazio: "Nenhuma categoria." e o Excel desligado.
     const t = await montar({ estado: { modelos: [] } })
     const h = await t.html()
-    assert.match(texto(tabela(h)), /Nenhum parceiro modelo\./)
-    assert.equal(contagem(h), '0 parceiros modelo · 0 selecionados')
+    assert.match(texto(tabela(h)), /Nenhuma categoria\./)
+    assert.equal(contagem(h), '0 categorias · 0 selecionadas')
     assert.match(h, /<button[^>]*disabled[^>]*data-acao="excel"/, 'Excel desligado sem linha')
   }
   {

@@ -114,12 +114,19 @@ PAGINAS: dict[str, str] = {
     # financeira do grupo Financeiro.
     "/cadastros/financeiro-conta-financeira": "Cadastros › Financeiro › Conta financeira",
     # M-1094 (Financeiro fase 2, 17/12/2026): a aba Categoria (a categoria financeira).
-    "/cadastros/financeiro-categoria": "Cadastros › Financeiro › Categoria",
+    # M-1116 (19/12/2026): virou a subaba Categoria de Cadastros › Financeiro › Contas, ao lado
+    # do Grupo e do Tipo (o nome de antes, em TELAS_RENOMEADAS).
+    "/cadastros/financeiro-categoria": "Cadastros › Financeiro › Contas › Categoria",
+    "/cadastros/financeiro-categoria-grupo": "Cadastros › Financeiro › Contas › Grupo",
+    "/cadastros/financeiro-categoria-tipo": "Cadastros › Financeiro › Contas › Tipo",
     # M-1103 (Financeiro passo 3, 18/12/2026): Fornecedor e Cliente viraram o Parceiro, e os modelos
     # o Parceiro modelo (as abas de cima ficam para os registros antigos; o casamento é por trecho
     # inteiro: o Parceiro não pega o Parceiro modelo).
     "/cadastros/financeiro-parceiro": "Cadastros › Financeiro › Parceiro",
-    "/cadastros/financeiro-parceiro-modelo": "Cadastros › Financeiro › Parceiro modelo",
+    # M-1117 (19/12/2026): o Parceiro modelo virou a subaba Categoria de Cadastros › Financeiro ›
+    # Parceiro (a categoria de parceiro; o nome de antes, em TELAS_RENOMEADAS). A subaba Parceiro
+    # segue "Cadastros › Financeiro › Parceiro" (o nome não repete).
+    "/cadastros/financeiro-parceiro-modelo": "Cadastros › Financeiro › Parceiro › Categoria",
     # M-1106 (Financeiro fase 3, 18/12/2026): a aba Regra de lançamento (as 7 junções).
     "/cadastros/financeiro-regra-lancamento": "Cadastros › Financeiro › Regra de lançamento",
     "/cadastros/lojas-celular": "Cadastros › Contas › Celular",
@@ -328,11 +335,16 @@ API: dict[str, str] = {
     "/api/financeiro/agente-modelos/fornecedor": "Cadastros › Financeiro › Fornecedor modelo",
     "/api/financeiro/agente-modelos/cliente": "Cadastros › Financeiro › Cliente modelo",
     # M-1093 (Financeiro fase 2, 17/12/2026): Cadastros › Financeiro › Categoria.
-    "/api/financeiro/categorias": "Cadastros › Financeiro › Categoria",
+    # M-1116: Cadastros › Financeiro › Contas › Categoria.
+    "/api/financeiro/categorias": "Cadastros › Financeiro › Contas › Categoria",
+    # M-1115 (19/12/2026): o Grupo e o Tipo da categoria, cadastros próprios (as telas: M-1116, as
+    # subabas de Cadastros › Financeiro › Contas).
+    "/api/financeiro/categoria-grupos": "Cadastros › Financeiro › Contas › Grupo",
+    "/api/financeiro/categoria-tipos": "Cadastros › Financeiro › Contas › Tipo",
     # M-1099/M-1100 (18/12/2026): o Parceiro e o Parceiro modelo (as rotas de cima ficam, com os
     # nomes de antes, para os eventos antigos).
     "/api/financeiro/parceiros": "Cadastros › Financeiro › Parceiro",
-    "/api/financeiro/parceiro-modelos": "Cadastros › Financeiro › Parceiro modelo",
+    "/api/financeiro/parceiro-modelos": "Cadastros › Financeiro › Parceiro › Categoria",
     # M-1105 (18/12/2026): Cadastros › Financeiro › Regra de lançamento.
     "/api/financeiro/juncoes": "Cadastros › Financeiro › Regra de lançamento",
     # M-1118 (19/12/2026): os cadastros Banco e Categoria da conta financeira.
@@ -469,6 +481,11 @@ TELAS_RENOMEADAS: dict[str, str] = {
     "Tarefas": "Cadastros › Usuários › Tarefas",
     "Tarefas › Conector do Claude": "Cadastros › Usuários › Tarefas › Conector do Claude",
     "Tarefas › Gerentes do OpenBot": "Cadastros › Usuários › Tarefas › Gerentes do OpenBot",
+    # M-1116 (19/12/2026): a aba Categoria do Financeiro virou a subaba Categoria de
+    # Financeiro › Contas.
+    "Cadastros › Financeiro › Categoria": "Cadastros › Financeiro › Contas › Categoria",
+    # M-1117 (19/12/2026): o Parceiro modelo virou a subaba Categoria do Parceiro.
+    "Cadastros › Financeiro › Parceiro modelo": "Cadastros › Financeiro › Parceiro › Categoria",
     # Nomes de telas que já tinham mudado antes, sem entrar aqui (estão nos registros antigos).
     "Admin › Celulares": "Celulares",
     "Admin › Faturas": "Financeiro › Contas › Pagar",
@@ -903,6 +920,34 @@ FRASES: dict[tuple[str, str], str] = {
         "POST",
         "/api/financeiro/contas-financeiras/categorias/excluir-varios",
     ): "excluiu categorias de conta financeira (várias de uma vez)",
+    # M-1115 (19/12/2026): o Grupo e o Tipo da categoria. Só a frase: o antes e o depois vêm do
+    # gatilho (migration 0711, linhas de `financeiro_categoria_grupos` e `_tipos`).
+    ("POST", "/api/financeiro/categoria-grupos"): "cadastrou um grupo de categoria financeira",
+    (
+        "PATCH",
+        "/api/financeiro/categoria-grupos/{grupo_id}",
+    ): "alterou um grupo de categoria financeira",
+    (
+        "DELETE",
+        "/api/financeiro/categoria-grupos/{grupo_id}",
+    ): "excluiu um grupo de categoria financeira",
+    (
+        "POST",
+        "/api/financeiro/categoria-grupos/excluir-varios",
+    ): "excluiu grupos de categoria financeira (vários de uma vez)",
+    ("POST", "/api/financeiro/categoria-tipos"): "cadastrou um tipo de categoria financeira",
+    (
+        "PATCH",
+        "/api/financeiro/categoria-tipos/{tipo_id}",
+    ): "alterou um tipo de categoria financeira",
+    (
+        "DELETE",
+        "/api/financeiro/categoria-tipos/{tipo_id}",
+    ): "excluiu um tipo de categoria financeira",
+    (
+        "POST",
+        "/api/financeiro/categoria-tipos/excluir-varios",
+    ): "excluiu tipos de categoria financeira (vários de uma vez)",
     # M-1105 (18/12/2026): a Regra de lançamento. Só a frase: o antes e o depois vêm do gatilho
     # (migration 0703, linhas de `financeiro_juncoes`); o PATCH que não muda nada não fica.
     (
@@ -1148,10 +1193,13 @@ TABELAS: dict[str, str] = {
     # M-726: Cadastros › Financeiro. M-1099 (18/12/2026): Fornecedor e Cliente viraram o Parceiro.
     "financeiro_agentes": "Parceiro (Cadastros › Financeiro)",
     # M-971 (migration 0675): Cadastros › Financeiro › Cliente modelo e Fornecedor modelo. M-1100: o
-    # Parceiro modelo.
-    "financeiro_agente_modelos": "Parceiro modelo (Cadastros › Financeiro)",
+    # Parceiro modelo. M-1117 (19/12/2026): a categoria de parceiro.
+    "financeiro_agente_modelos": "Categoria de parceiro (Cadastros › Financeiro)",
     # M-1093 (migration 0699): Cadastros › Financeiro › Categoria.
     "financeiro_categorias": "Categoria financeira (Cadastros › Financeiro)",
+    # M-1115 (migration 0711): o Grupo e o Tipo da categoria financeira.
+    "financeiro_categoria_grupos": "Grupo da categoria financeira (Cadastros › Financeiro)",
+    "financeiro_categoria_tipos": "Tipo da categoria financeira (Cadastros › Financeiro)",
     # M-1105 (migration 0703): Cadastros › Financeiro › Regra de lançamento.
     "financeiro_juncoes": "Regra de lançamento (Cadastros › Financeiro)",
     # M-1118 (migration 0712): os cadastros da conta financeira.
@@ -1470,15 +1518,24 @@ CAMPOS_TABELA: dict[tuple[str, str], str] = {
     ("marketing_insumos", "obs"): "Obs",
     # M-971 (16/12/2026, migration 0675): o Cliente modelo / Fornecedor modelo do cadastro (a FK
     # mostra o nome do modelo).
-    ("financeiro_agentes", "modelo_id"): "Modelo",
+    # M-1117 (19/12/2026): o campo se chama Categoria (a categoria de parceiro).
+    ("financeiro_agentes", "modelo_id"): "Categoria",
     # M-1099 (18/12/2026, migration 0700): a Empresa do grupo e o Ativo do Parceiro.
     ("financeiro_agentes", "company_id"): "Empresa do grupo",
     ("financeiro_agentes", "ativo"): "Ativo",
     # M-1100 (18/12/2026, migration 0701): a Categoria sugerida do Parceiro modelo (a FK mostra o
     # nome).
-    ("financeiro_agente_modelos", "categoria_id"): "Categoria sugerida",
+    # M-1117: "Categoria de contas sugerida" (não confunde com a categoria de parceiro).
+    ("financeiro_agente_modelos", "categoria_id"): "Categoria de contas sugerida",
     # M-1093 (17/12/2026, migration 0699): o Grupo da categoria financeira (a FK mostra o nome).
     ("financeiro_categorias", "parent_id"): "Grupo",
+    # M-1115 (19/12/2026, migration 0711): o Grupo e o Tipo viraram cadastros (as FKs mostram o
+    # nome); o `parent_id` e o `tipo` de antes ficam guardados, sem uso. O "Aparece em" e o efeito
+    # no lucro do Tipo.
+    ("financeiro_categorias", "grupo_id"): "Grupo",
+    ("financeiro_categorias", "tipo_id"): "Tipo",
+    ("financeiro_categoria_tipos", "aparece_em"): "Aparece em",
+    ("financeiro_categoria_tipos", "efeito"): "Efeito no lucro",
     # M-1101 (18/12/2026, migration 0702): os campos novos da conta a pagar/receber (as FKs mostram
     # o nome da empresa, da categoria e da conta financeira).
     ("financeiro_contas", "company_id"): "Empresa",
