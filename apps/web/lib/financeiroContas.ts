@@ -182,8 +182,7 @@ export const VAZIO = '—'
 
 // M-1116 (Prévia 201, 19/12/2026): a categoria aparece na aba (Pagar ou Receber) pelo "Aparece em" do tipo dela, do
 // cadastro Cadastros › Financeiro › Contas › Tipo (M-1115): 'pagar', 'receber' ou 'ambos' (as duas). Era uma lista
-// fixa de tipos aqui; o servidor confere de novo (services/financeiro_contas.conferir_categoria). Também a Regra de
-// lançamento (pages/cadastro-financeiro-regra-lancamento.vue).
+// fixa de tipos aqui; o servidor confere de novo (services/financeiro_contas.conferir_categoria).
 export type LadoDaConta = 'pagar' | 'receber'
 export function apareceNa(apareceEm: string | null | undefined, lado: LadoDaConta): boolean {
   return apareceEm === lado || apareceEm === 'ambos'

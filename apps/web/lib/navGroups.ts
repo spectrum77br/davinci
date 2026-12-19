@@ -237,6 +237,10 @@ export const TABS_CADASTROS_GRUPO: RouteTab[] = [...abasEmOrdemAZ([
   // M-1119 (Prévia 202, 19/12/2026): a aba Conta financeira ganhou as subabas Banco | Categoria | Conta financeira
   // (A–Z, na quarta fileira), os cadastros da M-1118 (pages/cadastro-conta-financeira-cadastros.vue); o clique em
   // Conta financeira abre na subaba Conta financeira, no endereço de antes. Só administrador, como as outras.
+  // M-1121 (Prévia 204, 19/12/2026): saiu a aba Regra de lançamento (a página e as rotas /api/financeiro/juncoes); o
+  // endereço antigo leva a Cadastros › Financeiro (middleware/financeiro-parceiro.global.ts). Os valores da Devolução,
+  // da Manutenção e da Conferência continuam nas janelas Financeiro delas. A–Z da terceira fileira: Conta financeira |
+  // Contas | Parceiro.
   { to: '/cadastros/financeiro-parceiro', label: 'Financeiro', abas: abasEmOrdemAZ([
     { to: '/cadastros/financeiro-categoria', label: 'Contas', abas: abasEmOrdemAZ([
       { to: '/cadastros/financeiro-categoria', label: 'Categoria', adminOnly: true },
@@ -252,7 +256,6 @@ export const TABS_CADASTROS_GRUPO: RouteTab[] = [...abasEmOrdemAZ([
       { to: '/cadastros/financeiro-parceiro-modelo', label: 'Categoria', adminOnly: true },
       { to: '/cadastros/financeiro-parceiro', label: 'Parceiro', adminOnly: true, entrada: true },
     ]) },
-    { to: '/cadastros/financeiro-regra-lancamento', label: 'Regra de lançamento', adminOnly: true },
   ]) },
   // Marcas e Redes Sociais (Eduardo, 15/09/2026): cadastro das marcas da operação (INPI, domínio) e
   // das contas por plataforma — que depois recebem o envio automático de vídeos.

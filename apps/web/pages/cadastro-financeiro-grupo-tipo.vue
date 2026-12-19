@@ -10,7 +10,7 @@
 //   - Tipo: colunas Tipo (à esquerda, digitado) | Aparece em (Pagar, Pagar e Receber, Receber) | Efeito no
 //     lucro (Aumenta, Diminui, Não entra) | Ativo. O "Aparece em" diz em que aba da Contas (Pagar, Receber
 //     ou as duas) a categoria do tipo pode ser escolhida; o servidor recusa tirar um lado que já tem conta
-//     ou Regra de lançamento (a frase dele aparece e a célula volta ao que era).
+//     (a frase dele aparece e a célula volta ao que era).
 //   - NÃO há coluna com a contagem de categorias (o dono mandou tirar: "Não servem para nada").
 //   - Barra: buscar | Layout | Atualizar | + Incluir; à direita, a peça da M-550: Selecionar todos | lixeira
 //     | "7 grupos · 0 selecionados". Excluir o que está em uso (com categoria) mostra o motivo do servidor

@@ -11,11 +11,14 @@
 // M-1109 (Financeiro passo 3, 18/12/2026): as contas vão para Contas › Pagar no nome do PARCEIRO
 // escolhido aqui (não mais o contato fixo de antes). O campo "Parceiro *" no topo é o mesmo seletor do
 // Parceiro do lote (ImportacaoFornecedor: ativos A–Z), com o "+" (só administrador: a rota de incluir
-// parceiro é dele) e vem preenchido com o parceiro da linha DUIMP da Regra de lançamento, se houver
+// parceiro é dele) e vinha preenchido com o parceiro da linha DUIMP da Regra de lançamento (até a M-1121)
 // (GET …/di-pagamento, que também traz o que se mostra embaixo só para ler: Empresa compradora do lote,
 // Categoria da linha DUIMP, Nº do documento, Centro de custo do lote e Origem). Sem parceiro: "Escolha o
 // parceiro." e nada é enviado. O aviso "Sem integração" saiu (nada vai mais para fora). O lançamento é
 // tudo ou nada (uma transação só no servidor): o aviso "Lançamento parcial" e o reler os lotes saíram.
+// M-1121 (Prévia 204, 19/12/2026): saiu a Regra de lançamento. O Parceiro começa VAZIO (segue obrigatório) e a
+// linha "Categoria" saiu do quadro de leitura (a conta entra sem categoria: a Contas › Pagar cobra antes do Pago).
+// O GET …/di-pagamento traz só a Empresa, o centro, o Nº do documento e a Origem.
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
 import { Plus, X } from 'lucide-vue-next'
 import { isoToday } from '~/lib/date'
@@ -47,10 +50,9 @@ const form = reactive({
 const nome = computed(() => nomeDoLote(props.lote))
 const tituloId = `janela-pagamento-${Math.random().toString(36).slice(2, 9)}`
 
-// ── M-1109: o Parceiro (sugerido pela Regra de lançamento) e o que se mostra só para ler ──
+// ── M-1109: o Parceiro (M-1121: começa vazio) e o que se mostra só para ler ──
 type Parceiro = { id: string; nome: string }
 const parceiro = ref<Parceiro | null>(null)
-const mexeu = ref(false) // a pessoa já escolheu: a sugestão que chegar depois não troca
 const erroParceiro = ref('')
 const previaDuimp = ref<PreviaDuimp | null>(null)
 // O parceiro novo do "+": a lista do seletor (lida uma vez) é montada de novo.
@@ -58,7 +60,6 @@ const versaoLista = ref(0)
 
 const textoMesmo = (v: unknown) => (typeof v === 'string' && v.trim() ? v : null)
 const empresa = computed(() => textoMesmo(previaDuimp.value?.empresa) ?? textoMesmo(props.lote.empresa) ?? '—')
-const categoria = computed(() => textoMesmo(previaDuimp.value?.categoria) ?? '—')
 const linha = computed(() => linhaDaDuimp(
   previaDuimp.value ?? { numero_documento: props.lote.nome, centro_custo: null, origem: `DUIMP · ${props.lote.nome}` },
   form.parcelas,
@@ -66,17 +67,12 @@ const linha = computed(() => linhaDaDuimp(
 
 async function lerPrevia() {
   try {
-    const p = (await chamar(`/api/importacao/lotes/${props.lote.id}/di-pagamento`)) as PreviaDuimp
-    previaDuimp.value = p
-    if (!mexeu.value && !parceiro.value && p?.parceiro_id) {
-      parceiro.value = { id: String(p.parceiro_id), nome: String(p.parceiro ?? '') }
-    }
+    previaDuimp.value = (await chamar(`/api/importacao/lotes/${props.lote.id}/di-pagamento`)) as PreviaDuimp
   } catch {
-    previaDuimp.value = null // sem a prévia, a janela lança igual (só não sugere o parceiro)
+    previaDuimp.value = null // sem a prévia, a janela lança igual (a Empresa vem do lote)
   }
 }
 function escolherParceiro(p: Parceiro) {
-  mexeu.value = true
   parceiro.value = { id: String(p.id), nome: String(p.nome) }
   erroParceiro.value = ''
 }
@@ -291,10 +287,9 @@ onBeforeUnmount(() => document.removeEventListener('keydown', aoTecla))
             <span class="text-[10px] text-muted-foreground">Primeiro vencimento *</span>
             <input v-model="form.primeiro_vencimento" type="date" class="h-8 rounded border bg-background px-2" data-campo="primeiro_vencimento" />
           </label>
-          <!-- M-1109: só para ler — de onde vêm a Empresa, a Categoria, o Nº do documento, o centro e a Origem. -->
+          <!-- M-1109: só para ler — de onde vêm a Empresa, o Nº do documento, o centro e a Origem (M-1121: sem a Categoria). -->
           <div class="space-y-0.5 rounded border bg-muted/40 px-3 py-2 text-[11px] text-muted-foreground" data-resumo-duimp>
             <div>Empresa: <span class="text-foreground" data-resumo="empresa">{{ empresa }}</span></div>
-            <div>Categoria: <span class="text-foreground" data-resumo="categoria">{{ categoria }}</span></div>
             <div data-resumo="linha">{{ linha }}</div>
           </div>
         </div>

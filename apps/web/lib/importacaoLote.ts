@@ -246,13 +246,10 @@ export function perguntaPagamento(lote: Pick<LoteImportacao, 'nome'>): string {
 
 // ── M-1109 (18/12/2026): a janela "Pagamento da DUIMP" lança em Contas › Pagar ───────────────────
 
-/** GET /api/importacao/lotes/{id}/di-pagamento: o parceiro sugerido (a linha DUIMP da Regra de lançamento) e
- *  o que a janela mostra só para ler. */
+/** GET /api/importacao/lotes/{id}/di-pagamento: o que a janela mostra só para ler. M-1121 (19/12/2026): sem o
+ *  parceiro sugerido (a janela abre com o Parceiro vazio) e sem a Categoria (a conta entra sem ela). */
 export type PreviaDuimp = {
-  parceiro_id: string | null
-  parceiro: string | null
   empresa: string | null
-  categoria: string | null
   centro_custo: string | null
   numero_documento: string
   origem: string
