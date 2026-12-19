@@ -377,6 +377,18 @@ async function attachIntegration(s: StoreOut, integrationId: string) {
   }
 }
 
+// M-1123: o apelido (conta) vira minúscula enquanto se digita, com o cursor no mesmo lugar (como
+// o Nome da M-986 em cadastro-financeiro.vue).
+function digitarApelido(e: Event) {
+  if (!company.value) return
+  const alvo = e.target as HTMLInputElement
+  const ini = alvo.selectionStart
+  const fim = alvo.selectionEnd
+  company.value.apelido = alvo.value.toLowerCase()
+  alvo.value = company.value.apelido
+  if (ini !== null && fim !== null) alvo.setSelectionRange(ini, fim)
+}
+
 function storeFor(mk: Marketplace): StoreOut | null {
   return company.value?.stores.find(s => s.marketplace === mk) ?? null
 }
@@ -395,7 +407,7 @@ async function saveCompany() {
       method: 'PATCH',
       body: {
         razao_social: c.razao_social,
-        apelido: c.apelido,
+        apelido: (c.apelido || '').trim().toLowerCase(),
         uf: c.uf,
         cnpj: c.cnpj,
         inscricao_estadual: c.inscricao_estadual,
@@ -407,6 +419,8 @@ async function saveCompany() {
       },
     })
     c.percentual_servico = salvo?.percentual_servico ?? null
+    // M-1123: a ficha mostra o nome que o servidor gravou (minúsculas, sem espaço nas pontas).
+    if (salvo?.apelido) c.apelido = salvo.apelido
     pctCampo.value = pctParaCampo(c.percentual_servico)
     error.value = null
     saveMsg.value = 'salvo'
@@ -484,8 +498,10 @@ onMounted(() => { if (trava.iniciar()) carregarTudo() })
       <NuxtLink to="/companies" class="text-muted-foreground hover:text-foreground">
         <ArrowLeft class="size-5" />
       </NuxtLink>
-      <h1 class="text-2xl font-semibold">{{ company.apelido }}</h1>
-      <span class="text-sm text-muted-foreground">{{ company.razao_social }}</span>
+      <!-- M-1123: o título da ficha em minúsculas (só na exibição; a razão social gravada fica
+           como está, porque sai em nota de serviço e em documento). -->
+      <h1 class="text-2xl font-semibold lowercase" data-titulo-ficha>{{ company.apelido }}</h1>
+      <span class="text-sm text-muted-foreground lowercase">{{ company.razao_social }}</span>
       <!-- M-569 (Harry 06/12/2026): saiu o "excluir" daqui; a empresa sai pela lixeira da barra
            de Cadastros › Empresas (marcar e excluir), com as duas confirmações de antes. -->
     </div>
@@ -501,7 +517,7 @@ onMounted(() => { if (trava.iniciar()) carregarTudo() })
         </div>
         <div>
           <Label>Apelido (conta)</Label>
-          <Input v-model="company.apelido" :disabled="!canEdit" />
+          <Input v-model="company.apelido" :disabled="!canEdit" data-campo-apelido @input="digitarApelido" />
         </div>
         <div>
           <Label>CNPJ</Label>
