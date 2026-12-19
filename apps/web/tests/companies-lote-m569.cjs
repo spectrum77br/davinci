@@ -8,8 +8,9 @@
 //      página da empresa sem o Excluir;
 //  (b) barra Atualizar | + Incluir (branco); à direita Selecionar todos, lixeira apagada e
 //      "50 empresas · 0 selecionadas";
-//  (c) + Incluir cria "TESTE LOTE 1" e "TESTE LOTE 2" pela janela de antes; contador 52; no 2 a
-//      razão social na célula grava como antes; o apelido abre a página dele;
+//  (c) + Incluir cria "teste lote 1" e "teste lote 2" pela janela de antes (digitados "TESTE LOTE 1"
+//      e "TESTE LOTE 2": o apelido vai em minúsculas desde a M-1123); contador 52; no 2 a razão
+//      social na célula grava como antes; o apelido abre a página dele;
 //  (d) com uma conta de teste (sem integração) no 1, marcar as 2: "2 selecionadas", a lixeira
 //      acende; o × limpa;
 //  (e) a janela lista as 2 com o aviso das contas e vínculos; Excluir desligado até a 2ª
@@ -249,7 +250,7 @@ function montar({ servidor = dubleServidor(), aberta = false, perms = { admin: t
     inheritAttrs: false,
     props: ['modelValue'],
     emits: ['update:modelValue'],
-    setup: (p, { attrs, emit }) => () => Vue.h('input', { ...attrs, value: p.modelValue ?? '', onInput: (e) => emit('update:modelValue', e.target.value) }),
+    setup: (p, { attrs, emit }) => () => Vue.h('input', { ...attrs, value: p.modelValue ?? '', onInput: (e) => { emit('update:modelValue', e.target.value); attrs.onInput?.(e) } }),
   })
   app.component('Label', { setup: (_, { slots }) => () => Vue.h('label', slots.default?.()) })
   app.mount(el)
@@ -344,41 +345,41 @@ function montar({ servidor = dubleServidor(), aberta = false, perms = { admin: t
     }
     const criadas = t.servidor.calls.filter((c) => c.url === '/api/companies' && c.method === 'POST')
     assert.deepEqual(criadas.map((c) => c.body), [
-      { razao_social: 'TESTE LOTE 1 LTDA', apelido: 'TESTE LOTE 1' },
-      { razao_social: 'TESTE LOTE 2 LTDA', apelido: 'TESTE LOTE 2' },
+      { razao_social: 'TESTE LOTE 1 LTDA', apelido: 'teste lote 1' },
+      { razao_social: 'TESTE LOTE 2 LTDA', apelido: 'teste lote 2' },
     ])
     assert.equal(t.contador(), '52 empresas · 0 selecionadas')
-    const id1 = t.servidor.banco.empresas.find((c) => c.apelido === 'TESTE LOTE 1').id
-    const id2 = t.servidor.banco.empresas.find((c) => c.apelido === 'TESTE LOTE 2').id
+    const id1 = t.servidor.banco.empresas.find((c) => c.apelido === 'teste lote 1').id
+    const id2 = t.servidor.banco.empresas.find((c) => c.apelido === 'teste lote 2').id
 
     // No 2: a razão social na célula grava como antes (PATCH só do campo).
-    await t.clicar(t.linhaDe('TESTE LOTE 2').querySelector('.company-name').closest('td'))
-    const campo = t.linhaDe('TESTE LOTE 2').querySelector('td.sticky input')
+    await t.clicar(t.linhaDe('teste lote 2').querySelector('.company-name').closest('td'))
+    const campo = t.linhaDe('teste lote 2').querySelector('td.sticky input')
     assert.ok(campo, 'a célula abriu para editar')
     await t.digitar(campo, 'TESTE LOTE 2 EDITADA LTDA')
     campo.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))
     await esperar()
     assert.deepEqual(t.servidor.calls.filter((c) => c.method === 'PATCH').map((c) => [c.url, c.body]), [[`/api/companies/${id2}`, { razao_social: 'TESTE LOTE 2 EDITADA LTDA' }]])
-    assert.equal(texto(t.linhaDe('TESTE LOTE 2').querySelector('.company-name')), 'TESTE LOTE 2 EDITADA LTDA')
+    assert.equal(texto(t.linhaDe('teste lote 2').querySelector('.company-name')), 'TESTE LOTE 2 EDITADA LTDA')
     // O apelido abre a página dele (e não abre a edição da célula).
-    const link = t.linhaDe('TESTE LOTE 2').querySelector('[data-abrir-empresa]')
+    const link = t.linhaDe('teste lote 2').querySelector('[data-abrir-empresa]')
     assert.equal(link.getAttribute('href'), `/companies/${id2}`)
     await t.clicar(link)
     assert.deepEqual(t.navegacoes, [`/companies/${id2}`])
-    assert.equal(t.linhaDe('TESTE LOTE 2').querySelector('td input[type="text"]'), null, 'o clique no apelido não abriu a edição')
+    assert.equal(t.linhaDe('teste lote 2').querySelector('td input[type="text"]'), null, 'o clique no apelido não abriu a edição')
     // A caixinha só marca: não abre a página nem a edição.
-    await t.clicar(t.caixaDe('TESTE LOTE 2'))
+    await t.clicar(t.caixaDe('teste lote 2'))
     assert.deepEqual(t.navegacoes, [`/companies/${id2}`])
-    assert.equal(t.linhaDe('TESTE LOTE 2').querySelector('td input[type="text"]'), null)
-    await t.clicar(t.caixaDe('TESTE LOTE 2'))
+    assert.equal(t.linhaDe('teste lote 2').querySelector('td input[type="text"]'), null)
+    await t.clicar(t.caixaDe('teste lote 2'))
 
     // (d) Uma conta de teste no 1 (sem integração nem plataforma: nada sincroniza).
     t.servidor.banco.contas[id1] = { ml: { id: 'conta-teste', status: 'active', label: 'TESTE LOTE 1', integration_id: null, bling_store_id: null } }
     await t.clicar('[data-acao="atualizar"]')
-    assert.ok(t.linhaDe('TESTE LOTE 1'))
-    await t.clicar(t.caixaDe('TESTE LOTE 1'))
+    assert.ok(t.linhaDe('teste lote 1'))
+    await t.clicar(t.caixaDe('teste lote 1'))
     assert.equal(t.contador(), '52 empresas · 1 selecionada')
-    await t.clicar(t.caixaDe('TESTE LOTE 2'))
+    await t.clicar(t.caixaDe('teste lote 2'))
     assert.equal(t.contador(), '52 empresas · 2 selecionadas')
     assert.equal(t.lixeira().disabled, false, 'a lixeira acende')
     await t.clicar('[data-acao="limpar-selecao"]')
@@ -386,13 +387,13 @@ function montar({ servidor = dubleServidor(), aberta = false, perms = { admin: t
     assert.deepEqual(t.marcadas(), [])
 
     // (e) A janela: as 2, o aviso de hoje, a 2ª confirmação de hoje; Cancelar não apaga nada.
-    await t.clicar(t.caixaDe('TESTE LOTE 1'))
-    await t.clicar(t.caixaDe('TESTE LOTE 2'))
+    await t.clicar(t.caixaDe('teste lote 1'))
+    await t.clicar(t.caixaDe('teste lote 2'))
     await t.clicar(t.lixeira())
     assert.ok(t.janela(), 'a janela abriu')
     assert.equal(texto(t.naJanela('[data-texto="titulo"]')), 'Excluir selecionadas')
     assert.equal(texto(t.naJanela('[data-texto="frase"]')), 'Excluir as 2 empresas marcadas?')
-    assert.deepEqual([...t.janela().querySelectorAll('[data-lista-selecao] li')].map(texto), ['TESTE LOTE 1 (TESTE LOTE 1 LTDA)', 'TESTE LOTE 2 (TESTE LOTE 2 EDITADA LTDA)'])
+    assert.deepEqual([...t.janela().querySelectorAll('[data-lista-selecao] li')].map(texto), ['teste lote 1 (TESTE LOTE 1 LTDA)', 'teste lote 2 (TESTE LOTE 2 EDITADA LTDA)'])
     assert.equal(t.naJanela('[data-detalhe]'), null, 'sem detalhe por empresa')
     assert.equal(texto(t.naJanela('[data-aviso="contas-vinculos"]')), 'Isso apaga TODAS as contas e vínculos de cada uma. Não dá pra desfazer.')
     const segunda = t.naJanela('input[data-confirmar-de-novo]')
@@ -409,7 +410,7 @@ function montar({ servidor = dubleServidor(), aberta = false, perms = { admin: t
     await t.clicar(t.naJanela('[data-acao="cancelar-selecao"]'))
     assert.equal(t.janela(), null)
     assert.equal(t.posts().length, 0, 'Cancelar não apaga nada')
-    assert.deepEqual(t.marcadas(), ['TESTE LOTE 1', 'TESTE LOTE 2'], 'seguem marcadas')
+    assert.deepEqual(t.marcadas(), ['teste lote 1', 'teste lote 2'], 'seguem marcadas')
     // Abrir de novo: a 2ª confirmação volta desmarcada.
     await t.clicar(t.lixeira())
     assert.equal(t.naJanela('input[data-confirmar-de-novo]').checked, false, 'a cada janela, confirmar de novo')
@@ -424,8 +425,8 @@ function montar({ servidor = dubleServidor(), aberta = false, perms = { admin: t
     assert.equal(t.janela(), null)
     assert.equal(texto(t.$('[data-texto="resultado"]')), '2 excluídas.')
     assert.equal(t.contador(), '50 empresas · 0 selecionadas')
-    assert.equal(t.linhaDe('TESTE LOTE 1'), undefined)
-    assert.equal(t.linhaDe('TESTE LOTE 2'), undefined)
+    assert.equal(t.linhaDe('teste lote 1'), undefined)
+    assert.equal(t.linhaDe('teste lote 2'), undefined)
     assert.equal(t.servidor.banco.contas[id1], undefined, 'a conta de teste saiu junto')
     t.fechar()
   }

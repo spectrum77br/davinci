@@ -159,7 +159,8 @@ async def reset_data(conn: asyncpg.Connection, schema: str) -> None:
 async def upsert_company(conn: asyncpg.Connection, schema: str, e: dict, used_apelidos: set[str]) -> str | None:
     razao = e["razao_social"]
     apelido = e["apelido_raw"] or _slug_from_razao(razao)
-    apelido = apelido.strip()
+    # M-1123: o apelido é gravado sempre em minúsculas, como na tela de Empresas.
+    apelido = apelido.strip().lower()
 
     # Apelido isn't unique in schema, but to keep things tidy we suffix collisions.
     base = apelido

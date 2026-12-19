@@ -394,6 +394,8 @@ async def assinatura(
         await session.get(Integration, conversa.integration_id) if conversa.integration_id else None
     )
     nome = await lojas.nome_da_loja(session, integration) if integration is not None else ""
+    # M-1123: o apelido da Empresas é gravado em minúsculas; o cliente lê "Kia", não "kia".
+    nome = lojas._com_inicial_maiuscula(nome) if nome else ""
     return ASSINATURA_LOJA.format(loja=nome or conversa.conta or "Equipe"), ""
 
 
