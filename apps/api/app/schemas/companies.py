@@ -142,6 +142,15 @@ def _normalize_company_payload(data: Any) -> Any:
         # "" e "   " viram NULL: senão a tela ganha uma opção-fantasma no
         # filtro "todos responsáveis".
         data["responsavel_nome"] = (data.get("responsavel_nome") or "").strip() or None
+    if isinstance(data.get("apelido"), str):
+        # M-1123 (19/12/2026): o nome da conta é gravado sempre em minúsculas e
+        # sem espaço nas pontas (" Dream 3 " → "dream 3"). Vale no criar, no
+        # editar e para a IA do Gerente (as mesmas rotas). A razão social fica
+        # como foi digitada: sai em nota de serviço e em documento.
+        data["apelido"] = data["apelido"].strip().lower()
+        if not data["apelido"]:
+            # Só espaços = nome da conta vazio: a empresa ficaria sem nome nas telas.
+            raise ValueError("Digite o nome da conta")
     return data
 
 

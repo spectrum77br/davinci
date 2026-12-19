@@ -721,7 +721,8 @@ async def test_envio_da_pergunta_fica_em_moderacao_e_a_recusa_volta_para_a_fila(
 
     corpo = magalu.corpo("POST", "/v0/questions/q1/answer")
     assert corpo["message"] == "Serve sim, é compatível com o iPhone 15."
-    assert corpo["owner"] == {"name": "poofy", "external_id": "davinci"}
+    # M-1123: o cliente lê o nome com a inicial maiúscula ("poofy" → "Poofy").
+    assert corpo["owner"] == {"name": "Poofy", "external_id": "davinci"}
     ref = corpo["external_id"]
     assert ref.startswith("davinci-")
     assert (m.status, m.externo_id) == ("enviada", f"a:q1:{ref}")
@@ -956,7 +957,8 @@ async def test_envio_do_chat_e_a_nossa_volta_sem_duplicar(
     assert pedido.url.host == "services.magalu.com"
     corpo = json.loads(pedido.content)
     assert corpo["content"] == texto
-    assert corpo["owner"] == {"name": "poofy", "external_id": "davinci"}
+    # M-1123: o cliente lê o nome com a inicial maiúscula ("poofy" → "Poofy").
+    assert corpo["owner"] == {"name": "Poofy", "external_id": "davinci"}
     assert corpo["external_id"] == r.payload["ref"]
     nossa = await _nossa(db, c, texto, r)
 
@@ -1259,7 +1261,8 @@ async def test_envio_do_sac_vai_ao_cliente_e_a_nossa_e_reconhecida_pelo_code(
     corpo = json.loads(pedido.content)
     assert corpo["destination"] == "customer"
     assert corpo["message"] == texto
-    assert corpo["owner"] == {"code": "davinci", "name": "poofy"}
+    # M-1123: o cliente lê o nome com a inicial maiúscula ("poofy" → "Poofy").
+    assert corpo["owner"] == {"code": "davinci", "name": "Poofy"}
     assert corpo["code"] == r.payload["ref"]
     nossa = await _nossa(db, c, texto, r)
 

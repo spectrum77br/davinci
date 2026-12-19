@@ -263,6 +263,17 @@ const draft = ref(rascunhoVazio())
 const creating = ref(false)
 const createErr = ref<string | null>(null)
 
+// M-1123: o apelido (conta) vira minúscula enquanto se digita, com o cursor no mesmo lugar (como o
+// Nome da M-986 em cadastro-financeiro.vue). Devolve o texto já em minúsculas.
+function emMinusculas(e: Event): string {
+  const alvo = e.target as HTMLInputElement
+  const ini = alvo.selectionStart
+  const fim = alvo.selectionEnd
+  alvo.value = alvo.value.toLowerCase()
+  if (ini !== null && fim !== null) alvo.setSelectionRange(ini, fim)
+  return alvo.value
+}
+
 async function createCompany() {
   createErr.value = null
   const pct = lerPctEmpresa(draft.value.percentual_servico)
@@ -274,7 +285,7 @@ async function createCompany() {
   try {
     const body: Record<string, any> = {
       razao_social: draft.value.razao_social,
-      apelido: draft.value.apelido,
+      apelido: draft.value.apelido.trim().toLowerCase(),
     }
     for (const k of ['cnpj', 'uf', 'inscricao_estadual', 'site_url', 'operacao', 'contabilidade', 'obs'] as const) {
       if (draft.value[k]) body[k] = draft.value[k]
@@ -399,6 +410,8 @@ async function commitEditCell(row: GridRow, field: EditableField) {
     prev = pctNormal(row.company.percentual_servico)
   } else {
     next = field === 'ip' ? soOIp(editCellValue.value) : editCellValue.value.trim()
+    // M-1123: o apelido vai sempre em minúsculas (o servidor grava assim).
+    if (field === 'apelido') next = next.toLowerCase()
     prev = ((row.company[field] || '') as string).trim()
   }
   if (next === prev) return cancelEditCell()
@@ -1646,7 +1659,9 @@ async function toggleMarketplaceEnabled(row: GridRow, mk: Marketplace) {
             <th class="px-3 py-2 text-left">obs</th>
           </tr>
         </thead>
-        <tbody>
+        <!-- M-1123: o texto das linhas em minúsculas, só na exibição (o cabeçalho fica como está e o
+             campo aberto para editar mostra o texto como está gravado). -->
+        <tbody class="empresas-minusculas">
           <tr v-for="row in filteredRows" :id="`company-row-${row.company.id}`" :key="row.company.id">
             <!-- M-569: a caixinha de seleção (1ª coluna; só marca, não abre nem edita). -->
             <td class="w-8 px-2 py-2 text-center" data-coluna="selecao" @click.stop>
@@ -1745,6 +1760,8 @@ async function toggleMarketplaceEnabled(row: GridRow, mk: Marketplace) {
                 class="w-full text-sm bg-transparent outline-none border-b border-blue-500 text-center"
                 :disabled="editCellSaving"
                 autofocus
+                data-campo-apelido
+                @input="editCellValue = emMinusculas($event)"
                 @blur="commitEditCell(row, 'apelido')"
                 @keydown.enter.prevent="commitEditCell(row, 'apelido')"
                 @keydown.escape.prevent="cancelEditCell"
@@ -2457,7 +2474,7 @@ async function toggleMarketplaceEnabled(row: GridRow, mk: Marketplace) {
           <div class="grid grid-cols-1 min-[400px]:grid-cols-2 gap-3">
             <div>
               <Label>Apelido *</Label>
-              <Input v-model="draft.apelido" required />
+              <Input v-model="draft.apelido" required data-novo-apelido @input="draft.apelido = emMinusculas($event)" />
             </div>
             <div>
               <Label>UF</Label>
@@ -2695,6 +2712,14 @@ async function toggleMarketplaceEnabled(row: GridRow, mk: Marketplace) {
   .company-cards { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
 .registry-card { overflow-wrap: anywhere; }
+/* M-1123 (19/12/2026): tudo em minúsculas nas linhas da tabela e nos cartões do celular, só na
+   exibição: o cabeçalho, os rótulos do cartão e os botões ficam como estão, e o campo aberto para
+   editar mostra o texto como está gravado. */
+.empresas-minusculas,
+.registry-card :is(h2, p),
+.registry-card-data dd,
+.registry-card [aria-label="Contas da empresa"] > span { text-transform: lowercase; }
+.empresas-minusculas :is(input, textarea, select):not(.uppercase) { text-transform: none; }
 .registry-card-data > div { min-width: 0; }
 .registry-card-data dt { color: hsl(var(--muted-foreground)); }
 .registry-card-data dd { margin-top: .25rem; overflow-wrap: anywhere; }
