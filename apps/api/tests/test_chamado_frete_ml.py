@@ -606,13 +606,13 @@ async def test_cobranca_que_bate_com_a_tabela_do_ml_nao_vira_chamado(db):
 
     assert out["criados"] == 0
     assert out[cf.PULA_COBRANCA_CERTA] == 1
-    assert "1 com a cobrança do ML certa, sem chamado" in out["resumo"]
+    assert "1 com o frete que valia no dia da venda, sem chamado" in out["resumo"]
     assert await _chamados(db) == []
     # a linha fica dada por resolvida, com o porquê: a releitura apagaria a prova
     await db.refresh(ref)
     assert ref.chamado_resolvido is True
     assert ref.observacao.startswith("Frete conferido em ")
-    assert "sem valor a pedir ao ML" in ref.observacao
+    assert ", sem chamado: na data da venda " in ref.observacao
     assert "a tabela do ML para esse pacote era R$ 101,50" in ref.observacao
     # e não volta na rodada seguinte
     assert (await _rodada(db))[cf.PULA_COBRANCA_CERTA] == 0

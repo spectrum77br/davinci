@@ -29,7 +29,7 @@ Este robô roda de hora em hora e faz duas coisas:
    linha cujo frete, relido agora na conciliação, já não passa de R$ 5 (a linha do
    Reembolso nunca é atualizada depois de lançada — o chamado não pode cobrar o que o
    próprio DaVinci já não vê).
-   18/12/2026 (36 aberturas paradas, 35 sem nada a cobrar):
+   18/12/2026 (36 aberturas paradas, 35 cobradas como as outras vendas da época):
    - **confere a cobrança antes** (`frete_ml_conferencia`): a que bate com a tabela do ML e
      o desconto da conta no dia da venda não vira chamado. A linha do Reembolso fica com
      "Chamado resolvido" e o porquê na observação, e não volta na rodada seguinte;
@@ -495,7 +495,7 @@ async def abrir_chamado_frete(
         porques = dict.fromkeys(c.porque for _, c in conferidos if c.bate)
         refund.chamado_resolvido = True
         hoje = datetime.now(SP).strftime("%d/%m/%Y")
-        _anotar(refund, f"Frete conferido em {hoje}, sem valor a pedir ao ML: {'; '.join(porques)}")
+        _anotar(refund, f"Frete conferido em {hoje}, sem chamado: {'; '.join(porques)}")
         return PULA_COBRANCA_CERTA
 
     if cobrar:
@@ -710,7 +710,9 @@ async def chamado_frete_ml_run(session: AsyncSession, *, agora: datetime | None 
         if c[JUNTADO]:
             partes.append(f"{c[JUNTADO]} venda(s) em chamado já aberto pela mesma causa")
         if c[PULA_COBRANCA_CERTA]:
-            partes.append(f"{c[PULA_COBRANCA_CERTA]} com a cobrança do ML certa, sem chamado")
+            partes.append(
+                f"{c[PULA_COBRANCA_CERTA]} com o frete que valia no dia da venda, sem chamado"
+            )
         if c[NA_FILA]:
             partes.append(f"{c[NA_FILA]} esperando a próxima rodada")
         if c[PULA_CONTA_FORA]:

@@ -15,7 +15,9 @@ Por que a cotação relida fica menor que a cobrança:
   nunca passou disso em 5 contas e 3,4 mil vendas), de 40% para 50% no resto;
 - a medida do anúncio foi corrigida (dezembro/2026: de 16,943 kg para 8,979 kg).
 
-Nos dois primeiros não há o que pedir. No terceiro há: em setembro o ML devolveu parte dessas
+Nos dois primeiros a venda foi cobrada como as outras da época: não cabe um chamado por venda. Se
+o desconto que o ML dá à categoria está certo é outra pergunta, uma só para todas as vendas, que
+esta conferência não responde. No terceiro cabe: em setembro o ML devolveu parte dessas
 diferenças, e a causa é uma por anúncio (quem junta as vendas é o `chamado_frete_ml`).
 
 `Conferidor.conferir` só diz que a cobrança bate quando há PROVA; sem prova ou sem dado, o
