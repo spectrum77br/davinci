@@ -6,12 +6,13 @@ anúncio. Só que a cotação guardada é a da ÚLTIMA leitura do pedido
 depois da venda, sobra uma diferença que o ML não deve. Em 18/12/2026 eram 33 das 36 aberturas
 de frete paradas na fila. Por unidade, o ML cobra:
 
-    frete = tabela (peso do pacote e preço do produto) menos o desconto da conta,
-            os dois como estavam no dia da venda
+    frete = tabela (peso do pacote e preço do produto) menos o desconto (categoria do
+            anúncio e reputação da conta), os dois como estavam no dia da venda
 
 Por que a cotação relida fica menor que a cobrança:
 - o ML trocou a tabela (18/12/2026, 13h: pacote de 8 a 9 kg de R$ 101,50 para R$ 88,90);
-- o desconto da conta subiu (de 15% para 25%, ou de 40% para 50%; o ML o liga à reputação);
+- o desconto da conta subiu com a reputação: de 15% para 25% nas malas (categoria MLB3128, que
+  nunca passou disso em 5 contas e 3,4 mil vendas), de 40% para 50% no resto;
 - a medida do anúncio foi corrigida (dezembro/2026: de 16,943 kg para 8,979 kg).
 
 Nos dois primeiros não há o que pedir. No terceiro há: em setembro o ML devolveu parte dessas
@@ -225,7 +226,9 @@ class Conferidor:
 
     def _era_o_desconto(self, c: Cobranca) -> tuple[bool, bool]:
         """(a venda vizinha teve o mesmo desconto, alguma cotação da época tinha esse desconto),
-        só nas vendas da conta: o desconto é dela."""
+        só nas vendas da conta: ele muda com a reputação dela. Não separa por categoria: a mala
+        (25%) prova a frasqueira (50%) cobrada a 25%. Em novembro/2026 quatro dessas viraram
+        chamado, e o ML não devolveu nenhuma."""
 
         def prova(v: Cobranca) -> bool:
             return v.anuncio != c.anuncio and abs(v.desconto - c.desconto) < _FOLGA_TAXA
