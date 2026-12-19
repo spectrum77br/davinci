@@ -10,7 +10,7 @@
 //
 //   node shopee_evidencia.mjs conferir --ws WS --pedido X
 //   node shopee_evidencia.mjs fotos    --ws WS --pedido X --pasta DIR
-//   node shopee_evidencia.mjs enviar   --ws WS --pedido X --arquivos a.jpg,b.jpg
+//   node shopee_evidencia.mjs enviar   --ws WS --pedido X --arquivos a.jpg,b.jpg,c.mp4
 //                                      [--print P.png] [--de-verdade]
 //
 // Sem --de-verdade o `enviar` anexa, confere e sai por "Voltar" (nada vai pra
@@ -32,6 +32,7 @@ const puppeteer = require("puppeteer-core");
 const SELLER = process.env.SHOPEE_SELLER_URL || "https://seller.shopee.com.br";
 const SEL_BUSCA = 'input[placeholder*="ID da solicita"]';
 const MAX_ARQUIVOS = 3;
+const ehVideo = (f) => /\.(mp4|mov)$/i.test(f);
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 function args() {
@@ -166,6 +167,12 @@ async function estadoJanela(page) {
   );
 }
 
+// Só as fotos dão o `notify`. No 310687 (18/12/2026: 1 vídeo e 2 fotos) as 3
+// ficaram prontas, com o Enviar ativo, e o contador parou em 2.
+function subiuTudo(est, total, fotos, subidas) {
+  return !!est && est.miniaturas >= total && est.prontas >= total && subidas >= fotos;
+}
+
 async function clicarNaJanela(page, texto) {
   return page.evaluate(
     `(function(){var m=${JS_MODAL};if(!m)return false;var b=[...m.querySelectorAll('button')].find(function(e){return (e.innerText||'').trim()===${JSON.stringify(texto)}});if(!b)return false;b.click();return true;})()`
@@ -178,7 +185,7 @@ async function enviar(page, a) {
   for (const f of arquivos) {
     if (!fs.existsSync(f)) throw new Error(`arquivo não existe: ${f}`);
     const mb = fs.statSync(f).size / 1048576;
-    const video = /\.(mp4|mov)$/i.test(f);
+    const video = ehVideo(f);
     if (mb > (video ? 30 : 10)) throw new Error(`${path.basename(f)} tem ${mb.toFixed(1)} MB (limite ${video ? 30 : 10} MB)`);
   }
   const antes = situacao(await buscar(page, a.pedido));
@@ -203,21 +210,24 @@ async function enviar(page, a) {
   page.on("response", contar);
   await input.uploadFile(...arquivos);
 
-  // espera cada foto subir pra Shopee (ela manda na hora em que o arquivo entra)
+  // espera cada arquivo subir pra Shopee (ela manda na hora em que ele entra). O
+  // vídeo não dá resposta que confirme: com ele, tem que ficar pronto 5 s seguidos
   const n = arquivos.length;
+  const nFotos = arquivos.filter((f) => !ehVideo(f)).length;
+  const firme = nFotos < n ? 5 : 1;
   let est = null;
-  for (let i = 0; i < 90; i++) {
+  for (let i = 0, seguidas = 0; i < 90 && seguidas < firme; i++) {
     await sleep(1000);
     est = await estadoJanela(page);
-    if (est && est.miniaturas >= n && est.prontas >= n && subidas >= n && est.enviar_ativo) break;
+    seguidas = subiuTudo(est, n, nFotos, subidas) && est.enviar_ativo ? seguidas + 1 : 0;
   }
   page.off("response", contar);
   await sleep(1500);
-  if (est) est.subidas = subidas;
+  if (est) Object.assign(est, { subidas, fotos: nFotos, videos: n - nFotos });
   if (a.print) await page.screenshot({ path: a.print.replace(/\.png$/, "-antes.png") }).catch(() => {});
-  if (!est || est.miniaturas < n || est.prontas < n || subidas < n) {
+  if (!subiuTudo(est, n, nFotos, subidas)) {
     await clicarNaJanela(page, "Voltar");
-    return { ok: false, motivo: "as fotos não subiram todas pra Shopee", janela: est, ...antes };
+    return { ok: false, motivo: "os arquivos não subiram todos pra Shopee", janela: est, ...antes };
   }
   if (!a["de-verdade"]) {
     await clicarNaJanela(page, "Voltar");
