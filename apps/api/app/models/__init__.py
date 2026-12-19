@@ -38,7 +38,7 @@ from app.models.atendimento_zap_linha import AtendimentoZapLinha  # M-855
 from app.models.audit import AuditFinding, AuditRun, AuditUpload
 from app.models.auth_code import AuthCode
 from app.models.automacao import Automacao
-from app.models.banco import Banco
+from app.models.banco import Banco, ContaFinanceiraBanco, ContaFinanceiraCategoria
 from app.models.base import Base
 from app.models.bling_envio_correcao import BlingEnvioCorrecao
 from app.models.bling_envio_evento import BlingEnvioEvento
@@ -512,6 +512,8 @@ __all__ = [
     "BackgroundJobStatus",
     "BackgroundJobType",
     "Banco",
+    "ContaFinanceiraBanco",
+    "ContaFinanceiraCategoria",
     "Base",
     "BlingEnvioCorrecao",
     "BlingEnvioEvento",
