@@ -352,7 +352,8 @@ async def conferir_banco(
 ) -> None:
     """A Conta financeira prevista (Cadastros › Banco): do tipo banco (como as listas de escolha,
     services/bancos.COM_BANCO), ativa (`exigir_ativa`: quando ela é escolhida agora) e da MESMA
-    empresa da conta (sem empresa na conta, nenhuma serve). Travada como o cadastro."""
+    empresa da conta (sem empresa na conta, nenhuma serve). Travada como o cadastro. M-1118: o
+    `tipo` é o `funciona_como` da categoria (o servidor o grava junto), então vale igual."""
     if banco_id is None:
         return
     banco = await session.get(Banco, banco_id, with_for_update=_TRAVA_LEVE)

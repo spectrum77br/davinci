@@ -16,6 +16,16 @@ Rodar de novo não repete nada: o que já está feito fica de fora (a carteira p
 marketplace). A simulação só lê; `gravar=True` grava tudo numa transação só. A tabela `bancos` fica
 fora do gatilho do Histórico; o relatório que esta função devolve é o registro da carga.
 
+M-1118 (19/12/2026, migration 0712): a Categoria e o Banco da conta financeira são cadastros. A
+migration já deu a cada linha a categoria do tipo e o banco do cadastro (o texto "MP" virou
+"mercado pago"); esta carga:
+  • acha a linha MP da Barbosa pelo banco "MP" ou "mercado pago" (só a que não é carteira de conta
+    de marketplace);
+  • nas carteiras que cria e na linha MP que converte, põe a categoria que funciona como carteira
+    (a de nome "carteira" primeiro) e o banco do cadastro da plataforma (mercado pago, shopee,
+    amazon, temu, tiktok), com `plataforma` e `banco` iguais ao nome dele. Banco que faltar no
+    cadastro, a carga cria (na simulação, só avisa: `bancos_novos`).
+
 Nunca escreve agência nem conta (no relatório e no log).
 """
 
@@ -28,20 +38,25 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models import Banco, Company, StoreInfo
+from app.models.banco import ContaFinanceiraBanco, ContaFinanceiraCategoria
 from app.services.bancos import _onde_em_uso
 from app.services.pedido_transicoes import chave_az
 
-# Código da plataforma em store_info -> (como vai no nome, a plataforma da carteira).
+# Código da plataforma em store_info -> (como vai no nome, o banco do cadastro da carteira; M-1118:
+# a plataforma gravada é o nome dele).
 PLATAFORMAS: dict[str, tuple[str, str]] = {
-    "ml": ("mercado pago", "Mercado Pago"),
-    "mercadolivre": ("mercado pago", "Mercado Pago"),
-    "shopee": ("shopee", "Shopee"),
-    "amazon": ("amazon", "Amazon"),
-    "temu": ("temu", "Temu"),
-    "tiktok": ("tiktok", "TikTok"),
+    "ml": ("mercado pago", "mercado pago"),
+    "mercadolivre": ("mercado pago", "mercado pago"),
+    "shopee": ("shopee", "shopee"),
+    "amazon": ("amazon", "amazon"),
+    "temu": ("temu", "temu"),
+    "tiktok": ("tiktok", "tiktok"),
 }
 BMP = "bmp"
 MP = "mp"
+# M-1118: a migration 0712 trocou o texto "MP" pelo do cadastro.
+MERCADO_PAGO = "mercado pago"
+CARTEIRA = "carteira"
 EMPRESA_MP = "barbosa"
 NOME_MP = "barbosa · mercado pago"
 
@@ -54,6 +69,8 @@ class Relatorio:
     avisos: list[str] = field(default_factory=list)
     carteiras: list[dict[str, Any]] = field(default_factory=list)  # as que serão criadas
     ja_tinham: int = 0  # contas de marketplace que já têm carteira
+    # M-1118: os bancos que faltavam no cadastro (a carga cria, na categoria carteira).
+    bancos_novos: list[str] = field(default_factory=list)
 
     @property
     def pendencias(self) -> list[str]:
@@ -73,9 +90,67 @@ class Relatorio:
                 f"   - {c['nome']} | {c['plataforma']} | empresa: {c['empresa'] or '— (pendência)'}"
                 for c in self.carteiras
             ),
+            f"4. Bancos novos no cadastro (categoria carteira): {len(self.bancos_novos)}",
+            *(f"   - {n}" for n in self.bancos_novos),
         ]
         saida += [f"AVISO: {a}" for a in self.avisos]
         return saida
+
+
+class _Cadastro:
+    """M-1118: a categoria carteira e os bancos do cadastro que a carga usa. O banco que falta é
+    criado (só com `gravar`; na simulação, só anotado)."""
+
+    def __init__(self, session: AsyncSession, r: Relatorio, gravar: bool) -> None:
+        self.session, self.r, self.gravar = session, r, gravar
+        self.categoria: ContaFinanceiraCategoria | None = None
+        self.bancos: dict[str, ContaFinanceiraBanco | None] = {}
+
+    async def carteira(self) -> ContaFinanceiraCategoria | None:
+        if self.categoria is None:
+            candidatas = (
+                await self.session.scalars(
+                    select(ContaFinanceiraCategoria).where(
+                        ContaFinanceiraCategoria.funciona_como == CARTEIRA
+                    )
+                )
+            ).all()
+            ordem = sorted(
+                candidatas, key=lambda c: (c.nome != CARTEIRA, not c.ativa, chave_az(c.nome))
+            )
+            if ordem:
+                self.categoria = ordem[0]
+            elif self.gravar:
+                self.categoria = ContaFinanceiraCategoria(nome=CARTEIRA, funciona_como=CARTEIRA)
+                self.session.add(self.categoria)
+                await self.session.flush()
+            else:
+                self.r.avisos.append("categoria carteira não encontrada: a carga cria")
+        return self.categoria
+
+    async def banco(self, nome: str) -> ContaFinanceiraBanco | None:
+        if nome not in self.bancos:
+            achado = await self.session.scalar(
+                select(ContaFinanceiraBanco).where(func.lower(ContaFinanceiraBanco.nome) == nome)
+            )
+            if achado is None:
+                self.r.bancos_novos.append(nome)
+                categoria = await self.carteira()
+                if self.gravar and categoria is not None:
+                    achado = ContaFinanceiraBanco(nome=nome, categoria_id=categoria.id)
+                    self.session.add(achado)
+                    await self.session.flush()
+            self.bancos[nome] = achado
+        return self.bancos[nome]
+
+    async def carteira_de(self, conta: Banco, plataforma: str) -> None:
+        """A conta financeira vira (ou nasce) carteira do banco `plataforma` do cadastro."""
+        categoria, banco = await self.carteira(), await self.banco(plataforma)
+        conta.tipo = CARTEIRA
+        conta.plataforma = conta.banco = plataforma
+        if categoria is not None:
+            conta.categoria_id = categoria.id
+        conta.banco_cadastro_id = banco.id if banco is not None else None
 
 
 async def carga(session: AsyncSession, *, gravar: bool = False) -> Relatorio:
@@ -83,6 +158,7 @@ async def carga(session: AsyncSession, *, gravar: bool = False) -> Relatorio:
     # Trava a tabela contra outra gravação no meio (a tela de bancos espera a carga acabar).
     if gravar:
         await session.execute(select(Banco.id).with_for_update())
+    cadastro = _Cadastro(session, r, gravar)
 
     # 1. BMP inativa.
     bmp = (
@@ -99,14 +175,16 @@ async def carga(session: AsyncSession, *, gravar: bool = False) -> Relatorio:
         if gravar:
             b.ativa = False
 
-    # 2. A linha MP da Barbosa vira carteira.
+    # 2. A linha MP da Barbosa vira carteira (M-1118: "MP" ou, depois da 0712, "mercado pago"; as
+    # carteiras das contas de marketplace, que também levam esse banco, ficam de fora).
     mps = (
         await session.scalars(
             select(Banco)
             .join(Company, Company.id == Banco.company_id)
             .where(
-                func.lower(func.btrim(Banco.banco)) == MP,
+                func.lower(func.btrim(Banco.banco)).in_([MP, MERCADO_PAGO]),
                 func.lower(func.btrim(Company.apelido)) == EMPRESA_MP,
+                Banco.store_info_id.is_(None),
             )
         )
     ).all()
@@ -119,9 +197,10 @@ async def carga(session: AsyncSession, *, gravar: bool = False) -> Relatorio:
         mp = mps[0]
         r.mp = f'"{mp.nome}" vira carteira Mercado Pago, nome "{NOME_MP}"'
         if gravar:
-            mp.tipo = "carteira"
-            mp.plataforma = "Mercado Pago"
+            await cadastro.carteira_de(mp, MERCADO_PAGO)
             mp.nome = NOME_MP
+        else:
+            await cadastro.banco(MERCADO_PAGO)
     elif not mps:
         r.avisos.append("linha MP da Barbosa não encontrada: nada mexido")
 
@@ -150,16 +229,11 @@ async def carga(session: AsyncSession, *, gravar: bool = False) -> Relatorio:
             {"nome": nome, "plataforma": plataforma, "empresa": apelido, "store_info_id": loja.id}
         )
         if gravar:
-            session.add(
-                Banco(
-                    tipo="carteira",
-                    nome=nome,
-                    plataforma=plataforma,
-                    company_id=empresa_id,
-                    store_info_id=loja.id,
-                    ativa=True,
-                )
-            )
+            nova = Banco(nome=nome, company_id=empresa_id, store_info_id=loja.id, ativa=True)
+            await cadastro.carteira_de(nova, plataforma)
+            session.add(nova)
+        else:
+            await cadastro.banco(plataforma)
     r.carteiras.sort(key=lambda c: (chave_az(c["plataforma"]), chave_az(c["nome"])))
 
     if gravar:
