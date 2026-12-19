@@ -175,7 +175,8 @@ function mundo({ user, recusar = [], rotaRecusa = null, n = 24 } = {}) {
       return { excluidos, recusados, notas: [] }
     }
     if (!admin) throw recusa(403, { code: 'admin_only' })
-    if (url === '/api/centros-custo' && metodo === 'GET') return []
+    // M-1120: a Pagar pede o Centro de custo no Incluir.
+    if (url === '/api/centros-custo' && metodo === 'GET') return [{ id: 'cc-1', nome: 'centro falso' }]
     if (url === '/api/financeiro/contas/opcoes' && metodo === 'GET') {
       return {
         empresas: [{ id: 'emp-1', nome: 'empresa falsa' }],
@@ -261,6 +262,7 @@ async function montar(w) {
     await digitar(m.querySelector('[data-campo="company_id"]'), 'emp-1')
     await digitar(m.querySelector('[data-campo="agente_id"]'), `ag-${agente}`)
     await digitar(m.querySelector('[data-campo="categoria_id"]'), 'cat-1')
+    await digitar(m.querySelector('[data-campo="centro_custo_id"]'), 'cc-1')
     if (valor != null) await digitar(m.querySelector('[data-campo="valor"]'), valor)
     await digitar(m.querySelector('[data-campo="vencimento"]'), venc)
     // O Lançar espera a lista que será lançada (300 ms depois da última tecla): antes dela, o
@@ -321,7 +323,8 @@ const PESSOA = { id: 'u-pessoa', role: 'user', email: 'pessoa@teste', permission
     const ths = t.$$('table.tabela-padrao thead th')
     assert.equal(ths[0].getAttribute('aria-label'), 'Seleção')
     assert.equal(texto(ths[0]), '', 'cabeçalho vazio')
-    assert.deepEqual(ths.slice(1).map(texto), ['Empresa', 'Categoria', 'Centro de custo', 'Parceiro', 'PIX / conta', 'Histórico', 'Nº do documento', 'Emissão', 'Mês de referência', 'Vencimento', 'Valor', 'Parcela', 'Situação', 'Origem', 'Pago'])
+    // M-1120: a Pagar sem a coluna Categoria.
+    assert.deepEqual(ths.slice(1).map(texto), ['Empresa', 'Centro de custo', 'Parceiro', 'PIX / conta', 'Histórico', 'Nº do documento', 'Emissão', 'Mês de referência', 'Vencimento', 'Valor', 'Parcela', 'Situação', 'Origem', 'Pago'])
     assert.match(ths[4].className, /\btext-left\b/, 'o Parceiro à esquerda')
     assert.ok(t.linhas().every((tr) => tr.children[0].querySelector('input[data-selecionar]')), 'uma caixinha por linha')
     // "—" sem valor; 12 de 24 sem valor.
@@ -350,12 +353,12 @@ const PESSOA = { id: 'u-pessoa', role: 'user', email: 'pessoa@teste', permission
   {
     const t = await montar(mundo({ user: ADMIN, n: 1 }))
     const ths = t.$$('table.tabela-padrao thead th')
-    // M-1102: as colunas novas entram no lugar da fábrica (Empresa e Categoria no começo; Nº do documento depois do
-    // Histórico; Mês de referência depois da Emissão; Situação e Origem depois da Parcela).
-    assert.deepEqual(ths.map(texto), ['', 'Empresa', 'Categoria', 'Valor', 'Parceiro', 'PIX / conta', 'Nº do documento', 'Mês de referência', 'Vencimento', 'Parcela', 'Situação', 'Origem', 'Pago'])
-    const visiveis = ['empresa', 'categoria', 'valor', 'agente', 'pagamento', 'documento', 'competencia', 'vencimento', 'parcela', 'situacao', 'origem', 'pago']
+    // M-1102: as colunas novas entram no lugar da fábrica (Empresa no começo; Nº do documento depois do
+    // Histórico; Mês de referência depois da Emissão; Situação e Origem depois da Parcela). M-1120: a Categoria saiu.
+    assert.deepEqual(ths.map(texto), ['', 'Empresa', 'Valor', 'Parceiro', 'PIX / conta', 'Nº do documento', 'Mês de referência', 'Vencimento', 'Parcela', 'Situação', 'Origem', 'Pago'])
+    const visiveis = ['empresa', 'valor', 'agente', 'pagamento', 'documento', 'competencia', 'vencimento', 'parcela', 'situacao', 'origem', 'pago']
     assert.deepEqual(ths.slice(1).map((th) => th.dataset.ordemTh), visiveis)
-    assert.equal(texto(t.linhas()[0].children[3]), '10,00')
+    assert.equal(texto(t.linhas()[0].children[2]), '10,00')
     assert.deepEqual([...t.cartoes()[0].querySelectorAll('[data-campo]')].map((el) => el.dataset.campo), visiveis)
     t.fechar()
   }

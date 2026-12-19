@@ -204,10 +204,12 @@ async def _cena(db: AsyncSession) -> dict:
 
 
 def _corpo(c: dict, **mais) -> dict:
+    # M-1120 (6): a conta a pagar incluída à mão também pede o Centro de custo.
     return {
         "agente_id": str(c["alfa"].id),
         "company_id": str(c["um"].id),
         "categoria_id": str(c["aluguel"].id),
+        "centro_custo_id": str(c["centro"].id),
         "vencimento": "2027-01-10",
         "valor": "100.00",
         **mais,
@@ -540,7 +542,8 @@ async def test_incluir_pede_empresa_e_categoria_e_o_resto_nao(client, db, make_u
         f"{PAGAR}/previa", json={"agente_id": str(c["alfa"].id), "vencimento": "2027-01-10"}
     )
     assert r.status_code == 200, r.text
-    # A conta antiga (sem Empresa nem Categoria) edita, paga e desfaz.
+    # A conta antiga (sem Empresa nem Categoria) edita; M-1120: só paga depois de preenchidos
+    # Empresa, Categoria e Centro de custo (test_financeiro_contas_m1120.py), e desfaz.
     antiga = FinanceiroConta(
         tipo="pagar", agente_id=c["alfa"].id, vencimento=date(2026, 12, 1), valor=Decimal("5")
     )
@@ -549,6 +552,10 @@ async def test_incluir_pede_empresa_e_categoria_e_o_resto_nao(client, db, make_u
     url = f"{PAGAR}/{antiga.id}"
     r = await client.patch(url, json={"observacao": "editada", "numero_documento": "7"})
     assert r.status_code == 200 and r.json()["empresa"] is None, r.text
+    r = await client.post(f"{url}/pago", json={"pago_em": "2026-12-10"})
+    assert (r.status_code, r.json()["detail"]["code"]) == (422, "falta_obrigatorio"), r.text
+    completa = {k: v for k, v in _corpo(c).items() if k.endswith("_id") and k != "agente_id"}
+    assert (await client.patch(url, json=completa)).status_code == 200
     r = await client.post(f"{url}/pago", json={"pago_em": "2026-12-10"})
     assert r.status_code == 200 and r.json()["situacao"] == "paga", r.text
     assert (await client.delete(f"{url}/pago")).status_code == 200

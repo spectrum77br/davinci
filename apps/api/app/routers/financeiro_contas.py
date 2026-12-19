@@ -32,6 +32,11 @@ M-1101 (Financeiro passo 3, 18/12/2026): a conta ganha Empresa, Categoria, Nº d
 referência, Conta financeira prevista e o id da origem, a Situação e o rótulo da origem (regras em
 services/financeiro_contas.py). Aqui todos são opcionais; a M-1102 exige Empresa e Categoria só na
 conta incluída à mão (o POST /{tipo}); a prévia, o editar e as junções não exigem.
+
+M-1120 (Prévia 204, 19/12/2026), só na Pagar: o Pago recusa a conta sem Empresa, Categoria ou
+Centro de custo (422 falta_obrigatorio; a conferência é services/financeiro_contas.
+conferir_obrigatorios), e o Incluir à mão pede também o Centro de custo (422 centro_obrigatorio). As
+contas seguem entrando sem eles pelas junções e pelo editar; desfazer o Pago não muda.
 """
 
 from datetime import date, timedelta
@@ -424,6 +429,9 @@ async def incluir(
         raise regras.recusa("empresa_obrigatoria", regras.MSG_EMPRESA_OBRIGATORIA)
     if body.categoria_id is None:
         raise regras.recusa("categoria_obrigatoria", regras.MSG_CATEGORIA_OBRIGATORIA)
+    # M-1120 (6): na Pagar, o Centro de custo também (a prévia segue sem recusar).
+    if tipo == "pagar" and body.centro_custo_id is None:
+        raise regras.recusa("centro_obrigatorio", regras.MSG_CENTRO_OBRIGATORIO)
     lista = await _conferir(session, tipo, body)
     grupo = uuid4() if len(lista) > 1 else None
     contas = [
@@ -512,9 +520,11 @@ async def marcar_paga(
     id_: UUID, body: PagoIn, session: Sessao, user: DaBaixa, ve_pix: VePix
 ) -> ContaOut:
     """A baixa. O 2º clique (ou outra pessoa ao mesmo tempo) é recusado com o dia que já está lá, e
-    a conta que mudou enquanto a janela estava aberta, com o pedido de conferir."""
+    a conta que mudou enquanto a janela estava aberta, com o pedido de conferir. M-1120: a conta sem
+    Empresa, Categoria ou Centro de custo é recusada (422 falta_obrigatorio), já travada."""
     conta = await _buscar(session, "pagar", id_)
     await regras.conferir_por_pagar(session, conta)
+    regras.conferir_obrigatorios(conta)
     if body.visto is not None:
         await regras.conferir_visto(session, conta, body.visto)
     conta.pago_em = regras.dia_do_pagamento(body.pago_em)

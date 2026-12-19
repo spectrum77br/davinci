@@ -8,6 +8,11 @@
 // chave 'observacao' fica, por causa do Layout guardado); o filtro Em aberto | Pagas | Todas virou o Estado (a
 // Situação agora é a da conta, do servidor); e o formulário com Empresa, Categoria, Nº do documento, Mês de
 // referência e Conta financeira prevista (Empresa e Categoria obrigatórias só no Incluir).
+// M-1120 (Prévia 204, 19/12/2026), só na Pagar: Empresa, Categoria e Centro de custo são obrigatórios para PAGAR
+// (faltaParaPagar diz o que falta, sempre nesta ordem; o servidor tem a mesma conferência:
+// services/financeiro_contas.conferir_obrigatorios); o Centro de custo passa a ser obrigatório no Incluir; e a coluna
+// Categoria sai da tabela, do Layout, do cartão do celular e do Excel (o filtro e a busca pela categoria continuam:
+// chavesDoFiltro). A Receber não muda.
 import { lerValor } from '~/lib/imobilizado'
 import { EM_BRANCO, ROTULO_EM_BRANCO, chaveNome, opcoesDeNomes, passaBusca, type OpcaoFiltro } from '~/lib/importacaoFiltros'
 import type { CelulaPlanilha } from '~/lib/planilhaXlsx'
@@ -227,11 +232,13 @@ export type Coluna = { chave: ChaveColuna; rotulo: string; esquerda?: boolean }
 // Mês de referência | Vencimento | Valor | Parcela | Situação | Origem | Pago. A Receber sem Pago e sem PIX / conta (o
 // servidor só manda como pagar na Pagar). Histórico = a Observação (a chave 'observacao' fica: o Layout guardado);
 // a ordem guardada põe as novas no lugar da fábrica (lib/ordemColunas.ts).
+// M-1120 (7): a Pagar sem a coluna Categoria (a ordem e as escondidas guardadas com ela continuam valendo: a chave que
+// não é mais coluna sai sozinha, lib/ordemColunas.ts e o colunasOcultas da tabela). A Receber fica com ela.
 export function colunasDa(tipo: TipoConta): Coluna[] {
   const pagar = tipo === 'pagar'
   return [
     { chave: 'empresa', rotulo: 'Empresa', esquerda: true },
-    { chave: 'categoria', rotulo: 'Categoria', esquerda: true },
+    ...(pagar ? [] : [{ chave: 'categoria', rotulo: 'Categoria', esquerda: true } as Coluna]),
     { chave: 'centro', rotulo: 'Centro de custo' },
     { chave: 'agente', rotulo: ABAS[tipo].agente, esquerda: true },
     ...(pagar ? [{ chave: 'pagamento', rotulo: 'PIX / conta', esquerda: true } as Coluna] : []),
@@ -246,6 +253,41 @@ export function colunasDa(tipo: TipoConta): Coluna[] {
     { chave: 'origem', rotulo: 'Origem', esquerda: true },
     ...(pagar ? [{ chave: 'pago', rotulo: 'Pago' } as Coluna] : []),
   ]
+}
+
+// M-1120 (7): as chaves que o filtro percorre (o Filtrar das colunas e os botões da barra): as colunas da aba e a
+// Categoria, que na Pagar saiu da tabela mas continua no botão Categoria ▾ da barra (as caixas, o "nenhuma conta
+// com este filtro" e o filtro valendo nas linhas).
+export function chavesDoFiltro(tipo: TipoConta): ChaveColuna[] {
+  const chaves = colunasDa(tipo).map((c) => c.chave)
+  return chaves.includes('categoria') ? chaves : [...chaves, 'categoria']
+}
+
+// ── M-1120: o que falta para pagar (só a Pagar) ──────────────────────────────────────────────────
+// Empresa, Categoria e Centro de custo, SEMPRE nesta ordem (a mesma do servidor: services/financeiro_contas.
+// OBRIGATORIOS_PARA_PAGAR). Serve para a conta da lista e para o formulário do Editar (vazio = '' ou null).
+export type Obrigatorio = 'company_id' | 'categoria_id' | 'centro_custo_id'
+export const OBRIGATORIOS_PARA_PAGAR: ReadonlyArray<{ campo: Obrigatorio; nome: string }> = [
+  { campo: 'company_id', nome: 'empresa' },
+  { campo: 'categoria_id', nome: 'categoria' },
+  { campo: 'centro_custo_id', nome: 'centro de custo' },
+]
+export function faltaParaPagar(c: Partial<Record<Obrigatorio, string | null | undefined>>): Obrigatorio[] {
+  return OBRIGATORIOS_PARA_PAGAR.filter((o) => !c[o.campo]).map((o) => o.campo)
+}
+// "empresa", "empresa e categoria", "empresa, categoria e centro de custo".
+function nomesDoQueFalta(faltam: ReadonlyArray<Obrigatorio>): string {
+  const nomes = OBRIGATORIOS_PARA_PAGAR.filter((o) => faltam.includes(o.campo)).map((o) => o.nome)
+  return nomes.length < 2 ? (nomes[0] ?? '') : `${nomes.slice(0, -1).join(', ')} e ${nomes.at(-1)}`
+}
+// O texto do cartão vermelho (ao passar o mouse, no aria-label e, no celular, ao lado do cartão): "Falta categoria".
+// Nada faltando = "" (sem cartão).
+export function textoDoCartao(faltam: ReadonlyArray<Obrigatorio>): string {
+  return faltam.length ? `Falta ${nomesDoQueFalta(faltam)}` : ''
+}
+// O aviso do Editar aberto pelo Pago (a mesma frase da recusa do servidor): "Para pagar, preencha: categoria.".
+export function avisoParaPagar(faltam: ReadonlyArray<Obrigatorio>): string {
+  return faltam.length ? `Para pagar, preencha: ${nomesDoQueFalta(faltam)}.` : ''
 }
 
 // "2026-12-18" → "18/12/2026"; vazio → "".
@@ -503,14 +545,17 @@ export type CorpoConta = {
 export const NUMERO_DOCUMENTO_MAX = 60 // o do servidor (financeiro_contas.numero_documento)
 export const MSG_EMPRESA = 'Escolha a empresa.'
 export const MSG_CATEGORIA = 'Escolha a categoria.'
+export const MSG_CENTRO = 'Escolha o centro de custo.'
 
 // O formulário → o corpo do POST (Incluir) / da prévia ou a recusa, com a frase para a pessoa. M-1102 (5): Empresa e
 // Categoria só são obrigatórias no Incluir (`incluir`); no Editar, a conta antiga sem elas salva sem elas. A ordem
-// das recusas é a dos campos da janela.
+// das recusas é a dos campos da janela. M-1120 (6): na Pagar, o Centro de custo também, só no Incluir (o Editar salva
+// o que já se sabe; quem cobra é o Pago).
 export function corpoDo(f: Formulario, tipo: TipoConta, { incluir = true }: { incluir?: boolean } = {}): { corpo: CorpoConta } | { erro: string } {
   if (incluir && !f.company_id) return { erro: MSG_EMPRESA }
   if (!f.agente_id) return { erro: `Escolha o ${ABAS[tipo].agente.toLowerCase()}.` }
   if (incluir && !f.categoria_id) return { erro: MSG_CATEGORIA }
+  if (incluir && tipo === 'pagar' && !f.centro_custo_id) return { erro: MSG_CENTRO }
   if (!f.vencimento) return { erro: f.repeticao === 'nenhuma' ? 'Digite o vencimento.' : 'Digite o 1º vencimento.' }
   const v = valorDigitado(f.valor, tipo)
   if ('erro' in v) return v
@@ -578,4 +623,10 @@ export function msgErro(e: any): string {
   if (typeof d === 'string') return d
   if (d?.code) return String(d.code)
   return e?.message || 'Erro'
+}
+
+// O código da recusa do servidor ({ code, mensagem }); sem ele, "". M-1120: "falta_obrigatorio" no Pago.
+export function codigoDoErro(e: any): string {
+  const d = e?.data?.detail
+  return d && typeof d === 'object' && !Array.isArray(d) && d.code ? String(d.code) : ''
 }

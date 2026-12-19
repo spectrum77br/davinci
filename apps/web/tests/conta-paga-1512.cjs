@@ -34,9 +34,12 @@ const pecaLote = carregarLib('composables/useSelecaoLote.ts')
 const HOJE = imobLib.hojeIso ? imobLib.hojeIso() : lib.hojeIso?.()
 const PIX = { forma: 'pix', chave_pix: 'cliente@exemplo.com', banco: null, agencia: null, conta: null, documento: '52998224725' }
 const BANCO = { forma: 'transferencia', chave_pix: null, banco: 'Banco X', agencia: '0001', conta: '12345-6', documento: null }
+// M-1120 (19/12/2026): a conta a pagar só se paga com Empresa, Categoria e Centro de custo; aqui elas nascem com os
+// três (o que falta tem o teste próprio: financeiro-contas-m1120.cjs).
 const conta = (id, mais = {}) => ({
-  id, tipo: 'pagar', centro_custo_id: null, centro_custo: null, agente_id: id, agente: `Fornecedor ${id}`, observacao: null, emissao: null, vencimento: '2026-12-18',
+  id, tipo: 'pagar', centro_custo_id: 'cc1', centro_custo: 'centro falso', agente_id: id, agente: `Fornecedor ${id}`, observacao: null, emissao: null, vencimento: '2026-12-18',
   valor: '50.00', parcela: '—', parcela_tipo: 'so_conta', parcela_numero: null, parcela_total: null, frequencia: null, grupo_id: null, origem: null,
+  company_id: 'e1', empresa: 'empresa falsa', categoria_id: 'k1', categoria: 'categoria falsa',
   pagamento: null, motivo: null, pago_em: null, pago_por: null, created_at: '', updated_at: '', ...mais,
 })
 const CONTAS = () => [
@@ -326,7 +329,8 @@ async function tela({ tipo = 'pagar', admin = true, permissoes = {}, contas = CO
     const t = await tela()
     const nomes = lib.opcoesDaColuna(CONTAS(), 'agente').map((o) => o.valor)
     assert.equal(nomes.length, 4, 'as caixas de todas as contas')
-    assert.match(ler('components/ContasTabela.vue'), /opcoesDaColuna\(contas\.value, c\.chave\)/)
+    // M-1120: as caixas percorrem as chaves do filtro (as colunas e a Categoria), sempre de todas as contas.
+    assert.match(ler('components/ContasTabela.vue'), /opcoesDaColuna\(contas\.value, chave\)/)
     t.fim()
   }
   {

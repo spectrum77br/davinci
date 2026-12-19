@@ -15,6 +15,9 @@
 //    ser mudado à mão; a Categoria sugerida do Parceiro modelo sem apagar a escolhida à mão; Empresa e Categoria
 //    obrigatórias só no Incluir; no Editar, o que a conta tem (mesmo inativo) continua no campo e o PATCH leva só o
 //    que mudou; o (+) do Parceiro só do administrador, que inclui pelo nome e volta com ele escolhido.
+// M-1120 (19/12/2026): a Pagar sem a coluna Categoria (o botão Categoria ▾ e a busca continuam), Empresa *,
+// Categoria * e Centro de custo * na janela da Pagar (no Editar também, sem obrigar no Salvar) e o Centro de custo
+// obrigatório no Incluir da Pagar. O teste próprio: financeiro-contas-m1120.cjs.
 // Só dados FALSOS; nenhuma rede.
 const assert = require('node:assert/strict')
 const { JSDOM } = require('jsdom')
@@ -118,21 +121,24 @@ const OPCOES = () => ({
   // A busca acha pelas colunas novas.
   for (const q of ['EMPRESA FALSA UM', 'aluguel', 'nf 77', 'dez/2026', 'vencida', 'compras · el06']) assert.equal(lib.passaBuscaConta(a1, q), true, q)
   assert.equal(lib.passaBuscaConta(a3, 'aluguel'), false)
-  // O Excel: as novas como na tela; a Origem só o texto.
+  // O Excel: as novas como na tela; a Origem só o texto. M-1120: a Pagar sem a Categoria; a Receber com ela.
   const ex = lib.linhasExcel([a1, a3], lib.colunasDa('pagar'))
   const col = (nome) => ex[0].indexOf(nome)
-  assert.deepEqual(['Empresa', 'Categoria', 'Nº do documento', 'Mês de referência', 'Situação', 'Origem'].map((n) => ex[1][col(n)]),
-    ['empresa falsa um', 'Grupo Falso › Aluguel', 'NF 77', 'dez/2026', 'Vencida', 'Compras · EL06'])
-  assert.deepEqual(['Empresa', 'Categoria', 'Origem'].map((n) => ex[2][col(n)]), [null, null, null])
+  assert.equal(col('Categoria'), -1)
+  assert.deepEqual(['Empresa', 'Nº do documento', 'Mês de referência', 'Situação', 'Origem'].map((n) => ex[1][col(n)]),
+    ['empresa falsa um', 'NF 77', 'dez/2026', 'Vencida', 'Compras · EL06'])
+  assert.deepEqual(['Empresa', 'Origem'].map((n) => ex[2][col(n)]), [null, null])
+  const exr = lib.linhasExcel([a1, a3], lib.colunasDa('receber'))
+  assert.deepEqual([exr[1][exr[0].indexOf('Categoria')], exr[2][exr[0].indexOf('Categoria')]], ['Grupo Falso › Aluguel', null])
   // O formulário: Empresa e Categoria só no Incluir, nesta ordem (Empresa, Parceiro, Categoria, Vencimento).
   const f = { ...lib.formularioVazio(), vencimento: '2027-01-10', valor: '5' }
   assert.deepEqual(lib.corpoDo(f, 'pagar'), { erro: 'Escolha a empresa.' })
   assert.deepEqual(lib.corpoDo({ ...f, company_id: 'e1' }, 'pagar'), { erro: 'Escolha o parceiro.' })
   assert.deepEqual(lib.corpoDo({ ...f, company_id: 'e1', agente_id: 'p1' }, 'receber'), { erro: 'Escolha a categoria.' })
   assert.ok('corpo' in lib.corpoDo({ ...f, agente_id: 'p1' }, 'pagar', { incluir: false }), 'o Editar não pede')
-  const cheio = { ...f, company_id: 'e1', agente_id: 'p1', categoria_id: 'k1', numero_documento: '  NF 9 ', emissao: '2026-12-05', competencia: '2026-11', banco_id: 'b1' }
+  const cheio = { ...f, company_id: 'e1', agente_id: 'p1', categoria_id: 'k1', centro_custo_id: 'cc1', numero_documento: '  NF 9 ', emissao: '2026-12-05', competencia: '2026-11', banco_id: 'b1' }
   assert.deepEqual(lib.corpoDo(cheio, 'pagar').corpo, {
-    company_id: 'e1', categoria_id: 'k1', centro_custo_id: null, agente_id: 'p1', numero_documento: 'NF 9', emissao: '2026-12-05',
+    company_id: 'e1', categoria_id: 'k1', centro_custo_id: 'cc1', agente_id: 'p1', numero_documento: 'NF 9', emissao: '2026-12-05',
     competencia: '2026-11-01', vencimento: '2027-01-10', banco_id: 'b1', observacao: null, valor: '5.00',
   })
   assert.deepEqual(lib.corpoDo({ ...cheio, numero_documento: '9'.repeat(61) }, 'pagar'), { erro: 'O Nº do documento vai até 60 letras.' })
@@ -242,11 +248,13 @@ async function tela({ tipo = 'pagar', admin = true, permissoes = {}, contas = CO
     // A Pagar: colunas, Situação, Mês de referência e Origem; abre em Em aberto.
     const t = await tela()
     const { $, $$, ids, cel, txt, clicar, janela } = t
-    assert.deepEqual($$('table.tabela-padrao thead th').slice(1).map(txt), ['Empresa', 'Categoria', 'Centro de custo', 'Parceiro', 'PIX / conta', 'Histórico',
+    // M-1120: sem a coluna Categoria.
+    assert.deepEqual($$('table.tabela-padrao thead th').slice(1).map(txt), ['Empresa', 'Centro de custo', 'Parceiro', 'PIX / conta', 'Histórico',
       'Nº do documento', 'Emissão', 'Mês de referência', 'Vencimento', 'Valor', 'Parcela', 'Situação', 'Origem', 'Pago'])
     assert.deepEqual(ids(), ['a1', 'a2', 'a3'], 'Em aberto')
-    assert.deepEqual(['empresa', 'categoria', 'documento', 'competencia', 'situacao', 'origem'].map((k) => txt(cel('a1', k))),
-      ['empresa falsa um', 'Grupo Falso › Aluguel', 'NF 77', 'dez/2026', 'Vencida', 'Compras · EL06'])
+    assert.deepEqual(['empresa', 'documento', 'competencia', 'situacao', 'origem'].map((k) => txt(cel('a1', k))),
+      ['empresa falsa um', 'NF 77', 'dez/2026', 'Vencida', 'Compras · EL06'])
+    assert.equal(cel('a1', 'categoria'), null)
     assert.equal(txt(cel('a2', 'situacao')), 'Vencendo hoje')
     assert.equal(cel('a1', 'situacao').innerHTML.replace(/<!---->/g, '').trim(), 'Vencida', 'só o texto, sem cor nem símbolo')
     // A Origem: o link da tela; a de lote antiga também; a fatura, "—" sem link.
@@ -318,7 +326,7 @@ async function tela({ tipo = 'pagar', admin = true, permissoes = {}, contas = CO
       ['company_id', 'agente_id', 'categoria_id', 'centro_custo_id', 'valor', 'numero_documento', 'emissao', 'competencia', 'vencimento', 'banco_id'])
     assert.match(janela().querySelector('[data-campos-conta]').className, /\bgrid-cols-2\b/)
     const rotulos = txt(janela().querySelector('[data-campos-conta]'))
-    for (const r of ['Empresa *', 'Parceiro *', 'Categoria *', 'Centro de custo', 'Valor', 'Nº do documento', 'Emissão', 'Mês de referência', 'Vencimento *', 'Conta financeira prevista']) assert.ok(rotulos.includes(r), r)
+    for (const r of ['Empresa *', 'Parceiro *', 'Categoria *', 'Centro de custo *', 'Valor', 'Nº do documento', 'Emissão', 'Mês de referência', 'Vencimento *', 'Conta financeira prevista']) assert.ok(rotulos.includes(r), r)
     assert.ok(campo('observacao').closest('label').textContent.includes('Histórico'))
     // As listas: só da /opcoes; a Categoria só as que aparecem em Pagar (pagar e ambos; M-1116).
     assert.deepEqual(opcoesDe('company_id'), [['', '—'], ['e1', 'empresa falsa um'], ['e2', 'empresa falsa dois']])
@@ -363,25 +371,29 @@ async function tela({ tipo = 'pagar', admin = true, permissoes = {}, contas = CO
     assert.equal(campo('competencia').value, '2026-08', 'mudado à mão, não segue mais')
     await mudar(campo('numero_documento'), 'NF 123')
     await mudar(campo('valor'), '99,90')
+    // M-1120 (6): sem o Centro de custo, a Pagar não lança.
+    dispararPrevia(); await assentar()
+    assert.equal(txt($('[data-previa-aviso]')), 'Escolha o centro de custo.')
+    await mudar(campo('centro_custo_id'), 'cc1')
     dispararPrevia(); await assentar()
     await clicar(janela().querySelector('[data-acao="salvar"]'))
     const post = banco.chamadas.find(([m, u]) => m === 'POST' && u === '/api/financeiro/contas/pagar')
     assert.deepEqual(post[2], {
-      company_id: 'e1', categoria_id: 'k3', centro_custo_id: null, agente_id: 'p1', numero_documento: 'NF 123', emissao: '2026-11-02',
+      company_id: 'e1', categoria_id: 'k3', centro_custo_id: 'cc1', agente_id: 'p1', numero_documento: 'NF 123', emissao: '2026-11-02',
       competencia: '2026-08-01', vencimento: '2027-03-10', banco_id: null, observacao: null, valor: '99.90',
     })
     assert.equal(janela(), null, 'lançou e fechou')
     t.fim()
   }
   {
-    // Editar a conta antiga (sem Empresa nem Categoria): sem asterisco, salva sem elas e manda só o que mudou.
+    // Editar a conta antiga (sem Empresa nem Categoria): salva sem elas e manda só o que mudou. M-1120 (5): na Pagar,
+    // Empresa *, Categoria * e Centro de custo * também no Editar (são o que o Pago pede), sem obrigar no Salvar.
     const antiga = conta('v1', { agente_id: 'p2', agente: 'parceiro beta', vencimento: '2027-01-05', observacao: 'velha' })
     const t = await tela({ contas: [antiga] })
     const { $, txt, clicar, mudar, janela, campo, banco } = t
     await clicar($('tr[data-conta="v1"]'))
     const rotulos = txt(janela().querySelector('[data-campos-conta]'))
-    assert.ok(rotulos.includes('Empresa Parceiro *') || !/Empresa \*/.test(rotulos), 'no Editar, Empresa sem asterisco')
-    assert.ok(!/Categoria \*/.test(rotulos))
+    for (const r of ['Empresa *', 'Categoria *', 'Centro de custo *']) assert.ok(rotulos.includes(r), r)
     assert.equal(campo('competencia').value, '2027-01', 'a conta sem Mês de referência mostra o do servidor')
     await mudar(campo('observacao'), 'nova')
     await clicar(janela().querySelector('[data-acao="salvar"]'))
@@ -462,6 +474,12 @@ async function tela({ tipo = 'pagar', admin = true, permissoes = {}, contas = CO
     await clicar($('[data-acao="incluir"]'))
     assert.deepEqual(opcoesDe('categoria_id').map((o) => o[0]), ['', 'k2', 'k3'])
     assert.equal(campo('categoria_id').closest('label').textContent.includes('*'), true)
+    // M-1120: a Receber como era — o Centro de custo sem asterisco; no Editar, nenhum dos três.
+    assert.equal(campo('centro_custo_id').closest('label').textContent.includes('*'), false)
+    await clicar([...t.janela().querySelectorAll('button')].find((b) => txt(b) === 'Cancelar'))
+    await clicar($('[data-estado-opcao="todas"]'))
+    await clicar($('tr[data-conta="r1"]'))
+    for (const k of ['company_id', 'categoria_id', 'centro_custo_id']) assert.equal(campo(k).closest('label').textContent.includes('*'), false, k)
     t.fim()
   }
   console.log('financeiro-contas-m1102: ok')

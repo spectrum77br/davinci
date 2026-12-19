@@ -40,6 +40,18 @@
 //     sugerida do Parceiro modelo, sem apagar a escolhida à mão. O (+) do Parceiro (só administrador) inclui pelo
 //     nome e volta com ele escolhido. Empresa e Categoria obrigatórias só no Incluir; no Editar, o que a conta já
 //     tem continua no campo mesmo inativo, e o PATCH leva só o que mudou.
+// - M-1120 (Prévia 204, 19/12/2026), SÓ na Pagar (a Receber não muda):
+//   - a conta sem Empresa, Categoria ou Centro de custo ganha, na coluna Empresa, o MESMO cartão vermelho da tela Vendas
+//     (pages/pricing/[tab].vue), sem texto: o nome (ou "—") à esquerda e o cartão encostado na direita da coluna, no
+//     mesmo lugar em todas as linhas. Ao passar o mouse (e no aria-label), o que falta ("Falta categoria"); no celular,
+//     o texto vem escrito ao lado do cartão. O clique no cartão abre a conta, como o resto da linha.
+//   - o Pago da conta com item faltando abre o Editar dela com o aviso "Para pagar, preencha: …" no alto e a borda
+//     vermelha nos campos que faltam (somem conforme a pessoa preenche); a recusa "falta_obrigatorio" do servidor faz
+//     o mesmo. O Salvar não obriga os três; salvou, volta para a lista.
+//   - Empresa *, Categoria * e Centro de custo * na janela (no Incluir, o Centro de custo passa a ser obrigatório).
+//   - sai a coluna Categoria (tabela, Layout, cartão do celular e Excel); o botão Categoria ▾ da barra e a busca pela
+//     categoria continuam (lib/financeiroContas.ts, chavesDoFiltro).
+//   - o copiar do PIX / conta encostado na direita da coluna, no mesmo lugar em todas as linhas.
 import { computed, nextTick, onMounted, reactive, ref, watch } from 'vue'
 import { AlertCircle, ChevronDown, Download, Loader2, Plus, RefreshCw, Search, X } from 'lucide-vue-next'
 import { PopoverContent, PopoverPortal, PopoverRoot, PopoverTrigger } from 'reka-ui'
@@ -55,12 +67,16 @@ import {
   apareceNa,
   avisoLibera,
   avisoPagas,
+  avisoParaPagar,
   celula,
+  chavesDoFiltro,
+  codigoDoErro,
   colunasDa,
   competenciaPadrao,
   corpoDo,
   dataBr,
   estadosDa,
+  faltaParaPagar,
   formularioDe,
   formularioVazio,
   hojeBrasilia,
@@ -74,6 +90,7 @@ import {
   passaEstado,
   passaFiltro,
   rotuloDoPagamento,
+  textoDoCartao,
   textoDoPagamento,
   totalDa,
   valorBr,
@@ -82,6 +99,7 @@ import {
   type Conta,
   type Estado,
   type Formulario,
+  type Obrigatorio,
   type PreviaItem,
   type TipoConta,
 } from '~/lib/financeiroContas'
@@ -146,18 +164,20 @@ const doEstado = computed(() => contas.value.filter((c) => passaEstado(c, estado
 const quantas = (e: Estado) => contas.value.filter((c) => passaEstado(c, e)).length
 
 // O Filtrar guarda as caixas DESMARCADAS de cada coluna (tudo marcado = sem filtro). As caixas são as de todas as
-// contas, não só as do estado: o mesmo filtro vale em Em aberto, Pagas e Todas.
+// contas, não só as do estado: o mesmo filtro vale em Em aberto, Pagas e Todas. M-1120 (7): as chaves do filtro são
+// as colunas e a Categoria, que na Pagar saiu da tabela mas segue no botão Categoria ▾ da barra.
+const CHAVES_FILTRO = chavesDoFiltro(tipo)
 const filtros = reactive<Record<string, string[]>>({})
 const opcoes = computed(() => Object.fromEntries(
-  COLUNAS.map((c) => [c.chave, opcoesDaColuna(contas.value, c.chave)]),
+  CHAVES_FILTRO.map((chave) => [chave, opcoesDaColuna(contas.value, chave)]),
 ) as Record<ChaveColuna, OpcaoFiltro[]>)
 function filtrar(coluna: string, desmarcados: string[]) {
   filtros[coluna] = desmarcados
 }
 const busca = ref('')
 const visiveis = computed(() => doEstado.value.filter((c) =>
-  passaBuscaConta(c, busca.value) && COLUNAS.every((col) => passaFiltro(c, col.chave, filtros[col.chave]))))
-const algumFiltro = computed(() => !!busca.value.trim() || COLUNAS.some((c) => caixasLigado(filtros[c.chave], opcoes.value[c.chave])))
+  passaBuscaConta(c, busca.value) && CHAVES_FILTRO.every((chave) => passaFiltro(c, chave, filtros[chave]))))
+const algumFiltro = computed(() => !!busca.value.trim() || CHAVES_FILTRO.some((chave) => caixasLigado(filtros[chave], opcoes.value[chave])))
 
 const vazio = computed(() => {
   if (algumFiltro.value) return 'Nenhuma conta com este filtro.'
@@ -246,9 +266,16 @@ const erroPago = ref<string | null>(null)
 // A conta some da lista Em aberto: o aviso diz o que foi feito e tem o Desfazer à mão.
 const feito = ref<{ conta: Conta; texto: string } | null>(null)
 
+// M-1120 (4): o que falta para pagar a conta (só a Pagar; a Receber não tem cartão nem Pago).
+const faltamDa = (c: Conta): Obrigatorio[] => (temPago ? faltaParaPagar(c) : [])
 function abrirPago(c: Conta) {
   if (!podeEditar.value || gravandoPago.value) return
   erroPago.value = null
+  // A conta em aberto com item faltando: em vez da janela do Pago, o Editar com o aviso e as bordas.
+  if (!c.pago_em && faltamDa(c).length) {
+    abrir(c, { paraPagar: true })
+    return
+  }
   pagando.value = c
 }
 async function gravarPago(c: Conta, dia: string | null) {
@@ -271,6 +298,17 @@ async function gravarPago(c: Conta, dia: string | null) {
     // Outra pessoa já marcou (ou desfez, ou excluiu), ou a resposta se perdeu com a baixa gravada: relê, e a
     // janela passa a mostrar a conta como está agora. Se ela saiu, o erro fica na tela.
     const mensagem = msgErro(e)
+    // M-1120 (4): o servidor recusou porque falta empresa, categoria ou centro de custo (alguém tirou com a janela
+    // aberta): relê e abre o Editar da conta como ela está, com o aviso e as bordas, como o botão Pago faria.
+    if (dia && codigoDoErro(e) === 'falta_obrigatorio') {
+      await carregar()
+      const agora = contas.value.find((x) => x.id === c.id)
+      if (agora && !agora.pago_em) {
+        pagando.value = null
+        abrir(agora, { paraPagar: true })
+        return
+      }
+    }
     await carregar()
     erroPago.value = mensagem
     if (pagando.value) pagando.value = contas.value.find((x) => x.id === c.id) ?? null
@@ -327,9 +365,12 @@ const salvando = ref(false)
 let competenciaAMao = false
 let categoriaAMao = false
 let agenteVisto = ''
-function abrir(c: Conta | null) {
+// M-1120 (4): o Editar aberto pelo Pago (ou pela recusa do servidor) mostra o aviso e as bordas do que falta.
+const paraPagar = ref(false)
+function abrir(c: Conta | null, { paraPagar: pelaBaixa = false }: { paraPagar?: boolean } = {}) {
   if (!podeEditar.value) return
   editando.value = c
+  paraPagar.value = pelaBaixa && !!c
   const f = c ? formularioDe(c) : { ...formularioVazio(), emissao: hojeBrasilia() }
   // A conta antiga (sem Mês de referência) mostra o que o servidor calcularia; só vai no PATCH se mudar.
   if (!f.competencia) f.competencia = competenciaPadrao(f)
@@ -444,8 +485,16 @@ function fechar() {
   janelaParceiro.value = false
   janela.value = false
   editando.value = null
+  paraPagar.value = false
   esquecerPrevia()
 }
+// M-1120 (4, 5): o aviso e as bordas, pelo que o formulário tem AGORA (somem conforme a pessoa preenche).
+const faltamNoForm = computed<Obrigatorio[]>(() => (paraPagar.value && editando.value ? faltaParaPagar(form) : []))
+const avisoPagar = computed(() => avisoParaPagar(faltamNoForm.value))
+const bordaFalta = (campo: Obrigatorio) => (faltamNoForm.value.includes(campo) ? 'border-destructive ring-1 ring-destructive' : '')
+// Empresa *, Categoria * e Centro de custo * na Pagar (no Editar também: são o que o Pago pede); na Receber, como era.
+const asterisco = (campo: Obrigatorio) =>
+  (temPago || (!editando.value && campo !== 'centro_custo_id') ? ' *' : '')
 // Frequência e Parcelamento: um de cada vez (marcar um desmarca o outro).
 function marcarRepeticao(r: 'frequencia' | 'parcelamento', sim: boolean) {
   form.repeticao = sim ? r : 'nenhuma'
@@ -748,7 +797,21 @@ async function salvar() {
                 <span class="whitespace-pre-line">{{ celula(c, 'observacao') }}</span>
                 <span v-if="c.motivo" class="block whitespace-pre-line text-xs text-muted-foreground" data-motivo>{{ c.motivo }}</span>
               </template>
-              <span v-else-if="coluna.chave === 'pagamento' && c.pagamento" class="flex items-center gap-1">
+              <!-- M-1120 (3): na Pagar, o nome à esquerda e o cartão vermelho (o MESMO da tela Vendas) encostado na direita
+                   da coluna, quando falta empresa, categoria ou centro de custo. O clique nele abre a conta, como a linha. -->
+              <span v-else-if="coluna.chave === 'empresa' && temPago" class="flex items-center justify-between gap-2" data-empresa>
+                <span class="min-w-0">{{ celula(c, 'empresa') }}</span>
+                <span
+                  v-if="faltamDa(c).length"
+                  class="block h-[10px] w-[7px] shrink-0 rotate-12 rounded-[1px] bg-red-600 shadow-sm"
+                  role="img"
+                  :title="textoDoCartao(faltamDa(c))"
+                  :aria-label="textoDoCartao(faltamDa(c))"
+                  data-cartao-falta
+                />
+              </span>
+              <!-- M-1120 (8): o número à esquerda e o copiar encostado na direita da coluna (o mesmo lugar em todas). -->
+              <span v-else-if="coluna.chave === 'pagamento' && c.pagamento" class="flex items-center justify-between gap-2" data-pagamento>
                 <span class="min-w-0">
                   <span class="block text-[11px] leading-tight text-muted-foreground">{{ rotuloDoPagamento(c.pagamento) }}</span>
                   <span class="[overflow-wrap:anywhere]">{{ textoDoPagamento(c.pagamento) }}</span>
@@ -785,6 +848,12 @@ async function salvar() {
           <div v-for="coluna in colunasVisiveis" :key="coluna.chave" :data-campo="coluna.chave" class="break-words" :class="{ 'col-span-2': coluna.esquerda }">
             <span class="mr-1 text-muted-foreground">{{ coluna.rotulo }}:</span>
             <button v-if="coluna.chave === 'pago' && !c.pago_em" type="button" class="btn btn-sm h-7 px-3 py-0" :disabled="!podeEditar" :title="podeEditar ? undefined : SEM_PERMISSAO" data-acao="pago" @click.stop="abrirPago(c)">Pago</button>
+            <!-- M-1120 (3): no celular não há mouse: o cartão ao lado da empresa, com o que falta escrito. -->
+            <span v-else-if="coluna.chave === 'empresa' && faltamDa(c).length" class="inline-flex flex-wrap items-center gap-x-1.5 align-middle" data-empresa>
+              <span>{{ celula(c, 'empresa') }}</span>
+              <span class="block h-[10px] w-[7px] shrink-0 rotate-12 rounded-[1px] bg-red-600 shadow-sm" aria-hidden="true" data-cartao-falta />
+              <span class="text-red-600" data-cartao-texto>{{ textoDoCartao(faltamDa(c)) }}</span>
+            </span>
             <span v-else-if="coluna.chave === 'pagamento' && c.pagamento" class="inline-flex items-center gap-1 align-middle">
               <span class="[overflow-wrap:anywhere]">{{ rotuloDoPagamento(c.pagamento) }} {{ textoDoPagamento(c.pagamento) }}</span>
               <CopiarTexto :texto="textoDoPagamento(c.pagamento)" :rotulo="c.pagamento.forma === 'pix' ? 'Copiar a chave PIX' : 'Copiar os dados da conta'" />
@@ -827,6 +896,10 @@ async function salvar() {
           <h3 class="font-semibold text-sm">{{ editando ? aba.editar : aba.incluir }}</h3>
           <button type="button" class="p-1 hover:bg-muted rounded" title="Fechar" @click="fechar"><X class="h-4 w-4" /></button>
         </div>
+        <!-- M-1120 (4): aberto pelo Pago, o que falta para pagar (some quando tudo estiver preenchido). -->
+        <div v-if="avisoPagar" class="rounded border border-destructive/50 bg-destructive/10 px-3 py-2 text-xs font-medium text-destructive flex items-center gap-2" role="alert" data-aviso="para-pagar">
+          <AlertCircle class="h-3.5 w-3.5 shrink-0" /> {{ avisoPagar }}
+        </div>
         <div v-if="erroJanela" class="rounded border border-destructive/50 bg-destructive/10 px-3 py-2 text-xs text-destructive flex items-center gap-2" role="alert" data-erro-janela>
           <AlertCircle class="h-3.5 w-3.5 shrink-0" /> {{ erroJanela }}
         </div>
@@ -836,8 +909,8 @@ async function salvar() {
              Emissão | Mês de referência; Vencimento* | Conta financeira prevista; depois Histórico e Repetição. -->
         <div class="grid grid-cols-2 gap-2" data-campos-conta>
           <label class="block text-xs text-muted-foreground">
-            Empresa{{ editando ? '' : ' *' }}
-            <select v-model="form.company_id" class="mt-1 w-full h-8 text-sm border rounded px-2 bg-background text-foreground" data-campo="company_id">
+            Empresa{{ asterisco('company_id') }}
+            <select v-model="form.company_id" class="mt-1 w-full h-8 text-sm border rounded px-2 bg-background text-foreground" :class="bordaFalta('company_id')" :aria-invalid="faltamNoForm.includes('company_id') || undefined" data-campo="company_id">
               <option value="">—</option>
               <option v-for="e in empresasDaJanela" :key="e.id" :value="e.id">{{ e.nome }}</option>
             </select>
@@ -861,15 +934,15 @@ async function salvar() {
             </div>
           </div>
           <label class="block text-xs text-muted-foreground">
-            Categoria{{ editando ? '' : ' *' }}
-            <select :value="form.categoria_id" class="mt-1 w-full h-8 text-sm border rounded px-2 bg-background text-foreground" data-campo="categoria_id" @change="mudarCategoria(($event.target as HTMLSelectElement).value)">
+            Categoria{{ asterisco('categoria_id') }}
+            <select :value="form.categoria_id" class="mt-1 w-full h-8 text-sm border rounded px-2 bg-background text-foreground" :class="bordaFalta('categoria_id')" :aria-invalid="faltamNoForm.includes('categoria_id') || undefined" data-campo="categoria_id" @change="mudarCategoria(($event.target as HTMLSelectElement).value)">
               <option value="">—</option>
               <option v-for="c in categoriasDaJanela" :key="c.id" :value="c.id">{{ c.nome }}</option>
             </select>
           </label>
           <label class="block text-xs text-muted-foreground">
-            Centro de custo
-            <select v-model="form.centro_custo_id" class="mt-1 w-full h-8 text-sm border rounded px-2 bg-background text-foreground" data-campo="centro_custo_id">
+            Centro de custo{{ asterisco('centro_custo_id') }}
+            <select v-model="form.centro_custo_id" class="mt-1 w-full h-8 text-sm border rounded px-2 bg-background text-foreground" :class="bordaFalta('centro_custo_id')" :aria-invalid="faltamNoForm.includes('centro_custo_id') || undefined" data-campo="centro_custo_id">
               <option value="">—</option>
               <option v-for="c in centros" :key="c.id" :value="c.id">{{ c.nome }}</option>
             </select>

@@ -25,9 +25,10 @@ from sqlalchemy.exc import IntegrityError
 from app.models import Alert, Base, BlingOrder, Company, Store, User, UserRole
 from app.models.centro_custo import CentroCusto
 from app.models.enums import Marketplace
-from app.models.financeiro_contas import FinanceiroAgente, FinanceiroConta
+from app.models.financeiro_contas import FinanceiroAgente, FinanceiroCategoria, FinanceiroConta
 from app.models.reembolso import Reembolso
 from app.services import erp_acesso, insumos_da_pagar
+from tests import financeiro_categoria_apoio as cat_apoio
 
 PAGAR = "/api/financeiro/contas/pagar"
 RECEBER = "/api/financeiro/contas/receber"
@@ -58,13 +59,48 @@ def _pix(nome="Cliente Exemplo", chave="cliente@exemplo.com", **mais):
     )
 
 
+async def _completa(db) -> dict:
+    """M-1120: a conta a pagar só se paga com Empresa, Categoria e Centro de custo (o que falta
+    tem o teste próprio: test_financeiro_contas_m1120.py). Aqui as contas a pagar nascem com os
+    três."""
+    empresa = (
+        await db.execute(select(Company).where(Company.apelido == "completa-1512"))
+    ).scalar_one_or_none() or Company(
+        razao_social="EMPRESA COMPLETA 1512 LTDA", apelido="completa-1512"
+    )
+    categoria = (
+        await db.execute(
+            select(FinanceiroCategoria).where(FinanceiroCategoria.nome == "Completa 1512")
+        )
+    ).scalar_one_or_none() or FinanceiroCategoria(
+        nome="Completa 1512", tipo_id=await cat_apoio.tipo_id(db, "despesa")
+    )
+    centro = (
+        await db.execute(select(CentroCusto).where(CentroCusto.nome == "Centro completa 1512"))
+    ).scalar_one_or_none() or CentroCusto(nome="Centro completa 1512")
+    db.add_all([empresa, categoria, centro])
+    await db.flush()
+    return {"company_id": empresa.id, "categoria_id": categoria.id, "centro_custo_id": centro.id}
+
+
+async def _completar(db, conta_id) -> None:
+    """Preenche o que falta para pagar na conta (a de reembolso entra sem categoria)."""
+    conta = await db.get(FinanceiroConta, conta_id, populate_existing=True)
+    for campo, valor in (await _completa(db)).items():
+        if getattr(conta, campo) is None:
+            setattr(conta, campo, valor)
+    await db.commit()
+
+
 async def _conta(db, agente, **mais):
+    completa = await _completa(db) if mais.get("tipo", "pagar") == "pagar" else {}
     c = FinanceiroConta(
         **{
             "tipo": "pagar",
             "agente_id": agente.id if agente else None,
             "vencimento": hoje(),
             "valor": Decimal("91.20"),
+            **completa,
             **mais,
         }
     )
@@ -79,8 +115,9 @@ async def _lista(client, rota=PAGAR):
     return {c["id"]: c for c in r.json()}
 
 
-async def _reembolso_com_conta(client, db, obs="cliente devolveu o frete"):
-    """Um reembolso do jeito que a equipe lança: com o motivo e o PIX, gerando a conta junto."""
+async def _reembolso_com_conta(client, db, obs="cliente devolveu o frete", completar=False):
+    """Um reembolso do jeito que a equipe lança: com o motivo e o PIX, gerando a conta junto.
+    `completar`: preenche o que falta para pagar (M-1120)."""
     # M-1107: a conta do reembolso leva a empresa da loja do pedido (sem loja, recusa).
     empresa = Company(razao_social="EMPRESA EXEMPLO M1107 LTDA", apelido="exemplo-m1107")
     db.add(empresa)
@@ -124,6 +161,8 @@ async def _reembolso_com_conta(client, db, obs="cliente devolveu o frete"):
     )
     assert r.status_code == 201, r.text
     conta = (await db.execute(select(FinanceiroConta))).scalar_one()
+    if completar:
+        await _completar(db, conta.id)
     return str(conta.reembolso_id), str(conta.id)
 
 
@@ -377,7 +416,7 @@ async def test_historico_diz_quem_marcou_e_quem_desfez():
 
 
 async def test_reembolso_pago_nao_paga_de_novo(client, db, eu):
-    reembolso, conta = await _reembolso_com_conta(client, db)
+    reembolso, conta = await _reembolso_com_conta(client, db, completar=True)
 
     async def linha():
         return next(i for i in (await client.get(REEMB)).json()["itens"] if i["id"] == reembolso)
@@ -420,7 +459,7 @@ async def test_pago_e_estorno_ao_mesmo_tempo(client, db, eu):
             await db.execute(delete(modelo))
         await db.commit()
         db.expunge_all()
-        reembolso, conta = await _reembolso_com_conta(client, db)
+        reembolso, conta = await _reembolso_com_conta(client, db, completar=True)
         pago, estorno = await asyncio.gather(
             client.post(f"{PAGAR}/{conta}/pago", json={}),
             client.delete(f"{REEMB}/{reembolso}/conta"),
