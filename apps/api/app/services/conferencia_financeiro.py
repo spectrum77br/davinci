@@ -15,12 +15,14 @@ VALOR DE ENVIO, e o botão Financeiro gera UMA conta a pagar por armazém, do fo
 
 Sem a tabela no banco (o código sobe antes da migration 0647): nada pago, e o lançamento recusa.
 
-M-1105 (Financeiro fase 3, 18/12/2026): a regra mora na Regra de lançamento (`financeiro_juncoes`,
-a coluna `regra` da junção "conferencia"; services/financeiro_juncoes). As rotas de antes respondem
-igual. Sem a tabela no banco (o código sobe antes da migration 0703), como antes.
+M-1105 (Financeiro fase 3, 18/12/2026): a regra mora na tabela `financeiro_juncoes` (a coluna
+`regra` da junção "conferencia"; services/financeiro_juncoes). As rotas de antes respondem igual.
+Sem a tabela no banco (o código sobe antes da migration 0703), como antes.
 
 M-1107 (18/12/2026): as contas saem pela porta única (services/financeiro_lancar.criar_conta) com a
-Empresa pagadora da Tag de envio do armazém e a categoria e o centro da Regra de lançamento.
+Empresa pagadora da Tag de envio do armazém. M-1121 (19/12/2026): saiu a aba Regra de lançamento;
+a conta entra sem categoria e sem centro de custo (a Contas › Pagar cobra antes do Pago, M-1120). A
+regra do valor (o envio por armazém) continua na janela Financeiro da Conferência.
 """
 
 from __future__ import annotations
@@ -181,8 +183,8 @@ def valores_da_regra(guardada: Mapping[str, Any]) -> dict[str, Decimal]:
 
 
 async def regra(session: AsyncSession) -> dict[str, Decimal]:
-    """{armazém: valor de envio} da regra da Conferência ({} sem a linha). M-1105: a da Regra de
-    lançamento (sem a tabela no banco, a de `configuracoes_seguras`)."""
+    """{armazém: valor de envio} da regra da Conferência ({} sem a linha). M-1105: a da tabela
+    `financeiro_juncoes` (sem a tabela no banco, a de `configuracoes_seguras`)."""
     guardada = await financeiro_juncoes.regra_guardada(session, ORIGEM)
     if guardada is None:
         row = await session.get(ConfiguracaoSegura, CHAVE_REGRA)
@@ -197,7 +199,7 @@ async def gravar_regra(
     armazéns não mandados ficam como estão) e devolve a regra inteira."""
 
     if await financeiro_juncoes.tabela_existe(session):
-        # M-1105: na Regra de lançamento, com a linha travada (duas gravações: uma espera a outra).
+        # M-1105: em `financeiro_juncoes`, com a linha travada (duas gravações: uma espera a outra).
         linha = await financeiro_juncoes.travar(session, ORIGEM)
         atual = valores_da_regra(linha.regra or {})
         for tag, v in valores.items():
@@ -360,10 +362,9 @@ async def lancar(
         raise Recusa("sem_valor_envio", f"Falta o valor de envio de {_lista(sem_valor)}.")
 
     agora = datetime.now(UTC)
-    # M-1107: pela porta única, com a Empresa pagadora da Tag de envio e a categoria e o centro da
-    # Regra de lançamento (a origem segue pela `conferencia_pagamentos`, sem origem_id).
+    # M-1107: pela porta única, com a Empresa pagadora da Tag de envio (a origem segue pela
+    # `conferencia_pagamentos`, sem origem_id). M-1121: sem categoria e sem centro de custo.
     empresas = await tag_fornecedor.empresas_por_tag(session)
-    regra_da_juncao = await financeiro_juncoes.da_juncao(session, ORIGEM)
     contas: dict[str, FinanceiroConta] = {}
     for tag, pedidos in por_tag.items():
         (contas[tag],) = await financeiro_lancar.criar_conta(
@@ -375,8 +376,6 @@ async def lancar(
             origem=ORIGEM,
             emissao=hoje(),
             company_id=empresas.get(tag),
-            categoria_id=regra_da_juncao.categoria_id,
-            centro_custo_id=regra_da_juncao.centro_custo_id,
             user_id=user.id,
         )
 

@@ -348,13 +348,10 @@ class DiPagamentoIn(BaseModel):
 
 class DiPagamentoPreviaOut(BaseModel):
     """M-1109: o que a janela "Pagamento da DUIMP" mostra (GET …/di-pagamento).
-    `parceiro_id`/`parceiro`: o sugerido (a linha DUIMP da Regra de
-    lançamento; vazio sem ele). Empresa, Categoria e Centro: só leitura (vazios
-    = "—"). `lancado`: o pagamento deste lote já foi lançado."""
-    parceiro_id: UUID | None = None
-    parceiro: str | None = None
+    Empresa e Centro: só leitura (vazios = "—"). `lancado`: o pagamento deste
+    lote já foi lançado. M-1121 (19/12/2026): saíram o parceiro sugerido (a
+    janela abre com o Parceiro vazio) e a Categoria (a conta entra sem ela)."""
     empresa: str | None = None
-    categoria: str | None = None
     centro_custo: str | None = None
     numero_documento: str
     origem: str

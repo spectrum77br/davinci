@@ -16,8 +16,8 @@
   segura (a FK é RESTRICT): conta como "em uso" (só desativar).
 - M-1101 (Financeiro passo 3, 18/12/2026): a categoria de uma conta a pagar/receber também segura
   (FK RESTRICT): "em uso em N contas a pagar/receber" (só desativar).
-- M-1105 (Financeiro fase 3, 18/12/2026): a categoria de uma Regra de lançamento (a de pagar ou a
-  de receber) também segura (FK RESTRICT): "em N regras de lançamento" (só desativar).
+- M-1105 (Financeiro fase 3, 18/12/2026): a categoria de uma Regra de lançamento segurava. M-1121
+  (19/12/2026): a aba saiu e a migration 0713 esvaziou as categorias das 7 linhas: não conta mais.
 """
 
 from __future__ import annotations
@@ -37,7 +37,6 @@ from app.models.financeiro_contas import (
     FinanceiroCategoriaGrupo,
     FinanceiroCategoriaTipo,
 )
-from app.models.financeiro_juncoes import FinanceiroJuncao
 from app.schemas.financeiro_categorias import CategoriaOut
 from app.services.financeiro_contas import contas_da_categoria
 from app.services.pedido_transicoes import chave_az
@@ -169,16 +168,16 @@ async def ja_existe(
 
 @dataclass(frozen=True)
 class Uso:
-    """O que segura a categoria: os Parceiros modelo que a têm como Categoria sugerida (M-1100), as
-    contas a pagar/receber com ela (M-1101) e as Regras de lançamento com ela (M-1105). Falso = pode
-    sair. (Até a M-1115 o grupo com categorias dentro também segurava: o grupo virou cadastro.)"""
+    """O que segura a categoria: os Parceiros modelo que a têm como Categoria sugerida (M-1100) e as
+    contas a pagar/receber com ela (M-1101). Falso = pode sair. (Até a M-1115 o grupo com
+    categorias dentro também segurava: o grupo virou cadastro. Até a M-1121, a Regra de lançamento
+    também: a aba saiu.)"""
 
     modelos: int = 0
     contas: int = 0
-    juncoes: int = 0
 
     def __bool__(self) -> bool:
-        return bool(self.modelos or self.contas or self.juncoes)
+        return bool(self.modelos or self.contas)
 
 
 # M-1117 (19/12/2026): o Parceiro modelo virou, na tela, a "categoria de parceiro"; e a Categoria
@@ -189,10 +188,6 @@ def _modelos(n: int) -> str:
 
 def _contas(n: int) -> str:
     return f"{n} conta{'' if n == 1 else 's'} a pagar/receber"
-
-
-def _juncoes(n: int) -> str:
-    return f"{n} regra{'' if n == 1 else 's'} de lançamento"
 
 
 def _juntar(partes: list[str]) -> str:
@@ -212,47 +207,22 @@ async def modelos_de(session: AsyncSession, categoria_id: UUID) -> int:
     )
 
 
-async def juncoes_de(session: AsyncSession, categoria_id: UUID) -> int:
-    """M-1105: em quantas Regras de lançamento a categoria está (a de pagar ou a de receber)."""
-    from app.services.financeiro_juncoes import tabela_existe
-
-    if not await tabela_existe(session):
-        return 0
-    return int(
-        await session.scalar(
-            select(func.count())
-            .select_from(FinanceiroJuncao)
-            .where(
-                (FinanceiroJuncao.categoria_id == categoria_id)
-                | (FinanceiroJuncao.categoria_receber_id == categoria_id)
-            )
-        )
-        or 0
-    )
-
-
 async def uso(session: AsyncSession, categoria_id: UUID) -> Uso:
     """O que segura a categoria (falso = pode sair): desde a M-1100 os Parceiros modelo com ela de
-    Categoria sugerida, desde a M-1101 as contas a pagar/receber com ela e, desde a M-1105, as
-    Regras de lançamento com ela."""
+    Categoria sugerida e, desde a M-1101, as contas a pagar/receber com ela."""
     return Uso(
         await modelos_de(session, categoria_id),
         await contas_da_categoria(session, categoria_id),
-        await juncoes_de(session, categoria_id),
     )
 
 
 def frase_em_uso(u: Uso) -> str:
     """A recusa do Excluir (a tela mostra e oferece desativar)."""
     sugerida = f"Categoria de contas sugerida de {_modelos(u.modelos)}"
-    if u.contas or u.juncoes:
-        # M-1101: a conta a pagar/receber não troca de categoria por aqui: só desativar. M-1105: a
-        # Regra de lançamento também não.
+    if u.contas:
+        # M-1101: a conta a pagar/receber não troca de categoria por aqui: só desativar.
         partes = [f"é a {sugerida}"] if u.modelos else []
-        em = [_contas(u.contas)] if u.contas else []
-        if u.juncoes:
-            em.append(_juncoes(u.juncoes))
-        partes.append("está em " + " e em ".join(em))
+        partes.append(f"está em {_contas(u.contas)}")
         texto = _juntar(partes)
         return f"{texto[:1].upper()}{texto[1:]}; desative em vez de excluir."
     dela = "dela" if u.modelos == 1 else "delas"
@@ -268,8 +238,6 @@ def texto_de_uso(u: Uso) -> str:
         partes.append(f"categoria de contas sugerida de {_modelos(u.modelos)}")
     if u.contas:
         partes.append(f"em {_contas(u.contas)}")
-    if u.juncoes:
-        partes.append(f"em {_juncoes(u.juncoes)}")
     return " · ".join(partes) or "sem uso"
 
 

@@ -6,9 +6,9 @@ financeira (Cadastros › Financeiro › Contas › Grupo e › Tipo), que saír
 - O grupo ou tipo em uso (com categoria) não sai: recusa com o motivo ("Em uso em 4 categorias.") e
   a tela oferece desativar. Inativo some das listas de escolha; quem já tem continua.
 - Mudar o "Aparece em" de um tipo: recusa se tirar o lado (Pagar ou Receber) em que já existe conta
-  ou Regra de lançamento com categoria dele, dizendo quantas. A linha do tipo fica travada (FOR
-  UPDATE) e a conta/regra que escolhe a categoria lê o tipo com FOR SHARE (financeiro_contas.
-  conferir_categoria): as duas ao mesmo tempo não passam.
+  com categoria dele, dizendo quantas. A linha do tipo fica travada (FOR UPDATE) e a conta que
+  escolhe a categoria lê o tipo com FOR SHARE (financeiro_contas.conferir_categoria): as duas ao
+  mesmo tempo não passam. (Até a M-1121 a Regra de lançamento também contava: a aba saiu.)
 - `tipo_da_carga`: os três tipos da carga (Despesa, Fora do resultado, Receita) pelo tipo da lista
   fixa de antes; a tela de antes e a carga única das categorias usam.
 """
@@ -31,7 +31,6 @@ from app.models.financeiro_contas import (
     FinanceiroCategoriaTipo,
     FinanceiroConta,
 )
-from app.models.financeiro_juncoes import FinanceiroJuncao
 from app.services.pedido_transicoes import chave_az
 
 # Os três tipos da carga (migration 0711): nome, aparece_em, efeito. O tipo da lista fixa de antes
@@ -143,25 +142,6 @@ async def _contas_no_lado(session: AsyncSession, tipo_id: UUID, lado: str) -> in
     )
 
 
-async def _regras_no_lado(session: AsyncSession, tipo_id: UUID, lado: str) -> int:
-    from app.services.financeiro_juncoes import tabela_existe
-
-    if not await tabela_existe(session):
-        return 0
-    coluna = (
-        FinanceiroJuncao.categoria_id if lado == "pagar" else FinanceiroJuncao.categoria_receber_id
-    )
-    return int(
-        await session.scalar(
-            select(func.count())
-            .select_from(FinanceiroJuncao)
-            .join(FinanceiroCategoria, FinanceiroCategoria.id == coluna)
-            .where(FinanceiroCategoria.tipo_id == tipo_id)
-        )
-        or 0
-    )
-
-
 def _quantos(n: int, um: str, varios: str) -> str:
     return f"{n} {um if n == 1 else varios}"
 
@@ -169,24 +149,19 @@ def _quantos(n: int, um: str, varios: str) -> str:
 async def conferir_aparece_em(
     session: AsyncSession, tipo: FinanceiroCategoriaTipo, novo: str
 ) -> None:
-    """Tirar um lado (Pagar ou Receber) do "Aparece em" só sem conta nem Regra de lançamento
-    daquele lado com categoria do tipo. `tipo` vem travado pela rota."""
+    """Tirar um lado (Pagar ou Receber) do "Aparece em" só sem conta daquele lado com categoria
+    do tipo. `tipo` vem travado pela rota."""
     for lado in LADOS[tipo.aparece_em]:
         if lado in LADOS[novo]:
             continue
         contas = await _contas_no_lado(session, tipo.id, lado)
-        regras = await _regras_no_lado(session, tipo.id, lado)
-        if not (contas or regras):
+        if not contas:
             continue
-        partes = []
-        if contas:
-            partes.append(_quantos(contas, f"conta a {lado}", f"contas a {lado}"))
-        if regras:
-            partes.append(_quantos(regras, "regra de lançamento", "regras de lançamento"))
-        usam = "usa" if contas + regras == 1 else "usam"
+        usam = "usa" if contas == 1 else "usam"
         raise recusa(
             "tipo_em_uso_no_lado",
-            f"Não dá para tirar {ROTULO_LADO[lado]}: {' e '.join(partes)} {usam} categoria deste"
+            f"Não dá para tirar {ROTULO_LADO[lado]}:"
+            f" {_quantos(contas, f'conta a {lado}', f'contas a {lado}')} {usam} categoria deste"
             " tipo.",
             409,
         )

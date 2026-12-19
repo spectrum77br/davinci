@@ -35,8 +35,9 @@ Financeiro › Contas (M-727) ainda não tem a baixa da conta: quando tiver, a c
 
 M-1107 (Financeiro passo 3, 18/12/2026): a conta sai pela porta única (financeiro_lancar
 .criar_conta) com a empresa da loja do pedido (relido pelo número do sistema; sem pedido ou loja,
-a recusa; lojas de empresas diferentes, vazia), a categoria da Regra de lançamento (pagar = a de
-pagar, receber = a de receber), o centro do reembolso e a origem 'reembolso' + o id do reembolso.
+a recusa; lojas de empresas diferentes, vazia), o centro do reembolso e a origem 'reembolso' + o
+id do reembolso. M-1121 (19/12/2026): saiu a aba Regra de lançamento; a conta (a pagar e a receber)
+entra sem categoria (a Contas › Pagar cobra antes do Pago, M-1120).
 """
 
 from __future__ import annotations
@@ -65,7 +66,7 @@ from app.models.financeiro_contas import FinanceiroAgente, FinanceiroConta
 from app.models.pedido_situacao import SITUACOES_DA_CARGA
 from app.models.reembolso import ORIGEM_MIGRADO, Reembolso, ReembolsoTipo, ReembolsoVirada
 from app.services import financeiro_agentes as cadastro
-from app.services import financeiro_juncoes, financeiro_lancar
+from app.services import financeiro_lancar
 from app.services import pedido_manutencao as pm
 from app.services.nfse.texto import cnpj_valido, normalizar_documento
 from app.services.reembolso_sync import muda_a_conta, sync_reembolso_for_pedido
@@ -74,8 +75,7 @@ logger = structlog.get_logger()
 
 BRT = ZoneInfo("America/Sao_Paulo")
 CENTAVO = Decimal("0.01")
-# M-1107: a junção da Regra de lançamento e a origem da conta gerada (origem_id = o reembolso).
-JUNCAO = "reembolsos"
+# M-1107: a origem da conta gerada (origem_id = o reembolso).
 ORIGEM_CONTA = "reembolso"
 VALOR_MAX = Decimal("999999999.99")
 VALOR_INVALIDO = "Valor inválido. Use o formato 1.500,00 ou -50,00."
@@ -991,10 +991,9 @@ async def gerar_conta(
                 "O pedido não tem plataforma (Amazon, Mercado Livre, Shopee ou TikTok Shop) em"
                 " Cadastros › Financeiro › Parceiro: não gera conta a receber.",
             )
-    # M-1107: pela porta única — a empresa da loja do pedido, a categoria da Regra de lançamento
-    # (pagar: a de pagar; receber: a de receber), o centro do reembolso e a origem = o reembolso.
+    # M-1107: pela porta única — a empresa da loja do pedido, o centro do reembolso e a origem = o
+    # reembolso. M-1121: sem categoria (saiu a Regra de lançamento).
     empresa = await empresa_do_pedido(session, r.pedido_interno)
-    regra = await financeiro_juncoes.da_juncao(session, JUNCAO)
     try:
         (conta,) = await financeiro_lancar.criar_conta(
             session,
@@ -1007,9 +1006,6 @@ async def gerar_conta(
             reembolso_id=r.id,
             emissao=hoje(),
             company_id=empresa,
-            categoria_id=(
-                regra.categoria_id if tipo_conta == "pagar" else regra.categoria_receber_id
-            ),
             centro_custo_id=r.centro_custo_id,
             user_id=user_id,
             chave=envio[0] if envio else None,

@@ -10,8 +10,8 @@
 - M-1115 (19/12/2026): o Grupo e o Tipo são cadastros próprios (routers/financeiro_categoria_
   cadastros); o escolhido agora tem que estar ativo. Nome único dentro do mesmo grupo (409).
 - Excluir só quando nada usa a categoria; o que não pode sair (a Categoria sugerida de um Parceiro
-  modelo e, desde a M-1101, a usada numa conta a pagar/receber ou numa Regra de lançamento) é
-  recusado com o motivo, e a tela oferece desativar. Sem uso, APAGA de vez.
+  modelo e, desde a M-1101, a usada numa conta a pagar/receber; a Regra de lançamento saiu na
+  M-1121) é recusado com o motivo, e a tela oferece desativar. Sem uso, APAGA de vez.
 
 Quem vê e mexe: só administrador (require_admin), a mesma permissão dos outros cadastros de
 Cadastros › Financeiro (Cliente, Fornecedor). A IA do Gerente lê, inclui com aviso e NÃO altera nem

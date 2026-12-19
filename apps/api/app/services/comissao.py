@@ -18,7 +18,10 @@ chama faz o commit.
 M-1107 (Financeiro passo 3, 18/12/2026): a conta sai pela porta única (financeiro_lancar
 .criar_conta) com a Empresa pagadora da equipe, a categoria e o centro da Regra de lançamento, o Mês
 de referência = o mês da comissão (sugestão: a equipe ajusta em Financeiro › Contas) e a origem
-'comissao' + o id da foto do mês (`comissao_pagamentos`)."""
+'comissao' + o id da foto do mês (`comissao_pagamentos`).
+
+M-1121 (19/12/2026): saiu a Regra de lançamento; a conta entra sem categoria e sem centro de custo
+(a Contas › Pagar cobra os dois antes do Pago, M-1120), com a Empresa pagadora da equipe."""
 
 from __future__ import annotations
 
@@ -38,7 +41,7 @@ from app.models import BlingOrder, StoreInfo, User
 from app.models.comissao import ComissaoPagamento, ComissaoPagamentoPedido, ComissaoPendencias
 from app.models.equipe import Equipe
 from app.models.financeiro_contas import FinanceiroAgente
-from app.services import financeiro_juncoes, financeiro_lancar
+from app.services import financeiro_lancar
 from app.services.equipes import chave_da_equipe
 from app.services.faturamento_pedidos import SITUACOES_FATURAVEIS, filtros_faturaveis
 from app.services.pedido_manutencao import brl
@@ -609,7 +612,6 @@ async def lancar(
     linhas = await calcular(session, admin, mes, [equipes[i] for i in vistos])
     valores = {x.equipe.id: _conferir(x, mes, vistos[x.equipe.id]) for x in linhas}
     pedidos = await _pedidos_do_mes(session, mes, vistos)
-    regra = await financeiro_juncoes.da_juncao(session, ORIGEM)
     contas = []
     for x in linhas:
         e, dela = x.equipe, pedidos.get(x.equipe.id, [])
@@ -618,8 +620,8 @@ async def lancar(
             raise _mudou(e.nome, valores[e.id], e.id)
         await _conferir_loja_de_outra_equipe(session, e, mes, dela)
         foto = await _gravar_foto(session, x, mes, dela, admin.id)
-        # M-1107: a Empresa pagadora da equipe, a categoria e o centro da Regra de lançamento, o
-        # Mês de referência = o mês da comissão e a origem = a foto do mês.
+        # M-1107: a Empresa pagadora da equipe, o Mês de referência = o mês da comissão e a origem
+        # = a foto do mês. M-1121: sem categoria e sem centro de custo (saiu a Regra de lançamento).
         (conta,) = await financeiro_lancar.criar_conta(
             session,
             tipo="pagar",
@@ -629,8 +631,6 @@ async def lancar(
             origem=ORIGEM,
             origem_id=foto.id,
             company_id=e.company_id,
-            categoria_id=regra.categoria_id,
-            centro_custo_id=regra.centro_custo_id,
             competencia=mes,
             user_id=admin.id,
             chave=f"{chave}:{e.id}",

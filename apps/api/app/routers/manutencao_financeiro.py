@@ -14,7 +14,9 @@ sem_peca, agente_invalido, vencimento, idempotency_key. A regra (GET/PUT) é a r
 /api/financeiro/regras/manutencao. O cálculo e as travas: services/manutencao_financeiro.
 
 M-1107 (Financeiro passo 3, 18/12/2026): a conta sai pela porta única (financeiro_lancar
-.criar_conta) com a empresa e a categoria da Regra de lançamento e o centro de custo das peças."""
+.criar_conta) com o centro de custo das peças. M-1121 (19/12/2026): saiu a aba Regra de lançamento;
+a conta entra sem empresa e sem categoria (a Contas › Pagar cobra antes do Pago, M-1120). O prazo e
+o R$ por peça continuam na janela Financeiro da Manutenção."""
 
 from datetime import date, datetime
 from decimal import Decimal
@@ -32,7 +34,7 @@ from app.deps.auth import require_admin
 from app.models import Devolution, User
 from app.models.financeiro_contas import FinanceiroConta
 from app.routers.pedido_manutencao import _pedidos
-from app.services import financeiro_juncoes, financeiro_regras, pedido_manutencao
+from app.services import financeiro_regras, pedido_manutencao
 from app.services import financeiro_lancar as lancar
 from app.services import manutencao_financeiro as svc
 
@@ -139,8 +141,7 @@ async def lancar_conta(
     lancar.conferir_total(corpo.total, total)
     centro = await svc.centro_das_pecas(session, pecas)
     n = len(pecas)
-    # M-1107: pela porta única — a empresa e a categoria da Regra de lançamento, o centro das peças.
-    regra_da_juncao = await financeiro_juncoes.da_juncao(session, svc.TABELA)
+    # M-1107: pela porta única, com o centro das peças. M-1121: sem empresa e sem categoria.
     (conta,) = await lancar.criar_conta(
         session,
         tipo="pagar",
@@ -150,8 +151,6 @@ async def lancar_conta(
             f"Manutenção · {n} {'peça' if n == 1 else 'peças'}", await _numeros(session, pecas)
         ),
         origem=svc.TABELA,
-        company_id=regra_da_juncao.empresa_padrao_id,
-        categoria_id=regra_da_juncao.categoria_id,
         centro_custo_id=centro.id if centro is not None else None,
         user_id=user_id,
         chave=chave,

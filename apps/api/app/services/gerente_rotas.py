@@ -602,12 +602,7 @@ CUIDADOS: dict[str, tuple[str, str]] = {
         "financeiro",
         "Muda o cadastro de quem recebe ou paga; confira se é a pessoa certa.",
     ),
-    # M-1105 (18/12/2026): a Regra de lançamento (Cadastros › Financeiro), o mesmo cuidado das rotas
-    # de regra de antes (PUT /api/financeiro/regras e a da Conferência).
-    "PATCH /api/financeiro/juncoes/{chave}": (
-        "financeiro",
-        "Muda como as próximas contas de uma junção são lançadas: o valor (Devolução, Manutenção, Conferência), a empresa, a categoria, o centro de custo ou o parceiro da DUIMP. Leia a junção antes (GET /api/financeiro/juncoes) e anote como estava.",
-    ),
+    # (M-1105: a Regra de lançamento, PATCH /api/financeiro/juncoes/{chave}, saiu na M-1121.)
     "PATCH /api/financeiro/parceiros/{id_}": (
         "financeiro",
         "Muda o cadastro do parceiro (quem recebe ou paga); confira se é a pessoa certa. Pix e conta bancária só o Eduardo.",

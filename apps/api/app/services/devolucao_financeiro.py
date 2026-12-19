@@ -28,6 +28,10 @@ O LANÇAMENTO (`lancar`): é dinheiro, um pedido nunca entra em duas contas. As 
 contrato com a Manutenção (financeiro_lancar): a chave da tela, o pedido (`devolucao_pecas._lock`,
 os números de A a Z), as linhas; só então lê tudo de novo e confere. A chave única da tabela é a
 última defesa. Tudo ou nada, com um commit só.
+
+M-1121 (19/12/2026): saiu a aba Regra de lançamento. A conta entra sem empresa, sem categoria e sem
+centro de custo (a Contas › Pagar cobra os três antes do Pago, M-1120). O valor por pedido continua
+na janela Financeiro da Devolução (financeiro_regras).
 """
 
 from __future__ import annotations
@@ -53,7 +57,6 @@ from app.models.financeiro_contas import FinanceiroConta
 from app.services import (
     devolucao_pecas,
     erp_acesso,
-    financeiro_juncoes,
     financeiro_lancar,
     financeiro_regras,
 )
@@ -526,8 +529,8 @@ async def lancar(
     valor: Decimal = (await financeiro_regras.ler(session, TABELA))["valor_pedido"]
     soma = valor * len(prontos)
     financeiro_lancar.conferir_total(total, soma)
-    # M-1107: pela porta única, com a empresa, a categoria e o centro da Regra de lançamento.
-    regra = await financeiro_juncoes.da_juncao(session, TABELA)
+    # M-1107: pela porta única. M-1121: sem empresa, categoria e centro de custo (saiu a Regra de
+    # lançamento; a Contas › Pagar cobra antes do Pago).
     (conta,) = await financeiro_lancar.criar_conta(
         session,
         tipo="pagar",
@@ -535,9 +538,6 @@ async def lancar(
         parcelas=[(vencimento, soma)],
         observacao=observacao_da_conta(prontos),
         origem=TABELA,
-        company_id=regra.empresa_padrao_id,
-        categoria_id=regra.categoria_id,
-        centro_custo_id=regra.centro_custo_id,
         user_id=user_id,
         chave=chave,
         assinatura=assinatura,

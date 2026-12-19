@@ -42,6 +42,10 @@ M-1108/M-1109 (18/12/2026): o pagamento da DUIMP (janela "Pagamento da DUIMP") l
 Contas › Pagar pela mesma porta, no nome do parceiro escolhido na janela (a linha DUIMP da Regra de
 lançamento só sugere): `parcelas_da_duimp` monta as parcelas, `previa_da_duimp` o que a janela
 mostra e `lancar_duimp` lança (origem 'duimp' + o id do lote).
+
+M-1121 (19/12/2026): saiu a Regra de lançamento. As contas do Fechar lote e da DUIMP entram sem
+categoria (a Contas › Pagar cobra antes do Pago, M-1120), com a Empresa compradora e o centro do
+lote; a janela da DUIMP abre com o Parceiro vazio (segue obrigatório) e sem a linha Categoria.
 """
 
 from __future__ import annotations
@@ -61,7 +65,7 @@ from app.models.centro_custo import CentroCusto
 from app.models.financeiro_contas import FinanceiroAgente, FinanceiroConta
 from app.schemas.financeiro_contas import PARCELAS_MAX, Parcelamento, Repeticao
 from app.services import financeiro_contas as contas
-from app.services import financeiro_juncoes, financeiro_lancar
+from app.services import financeiro_lancar
 from app.services.importacao_fechar import RecusaError
 
 FRETE, CONTAS = "frete", "contas"
@@ -416,12 +420,11 @@ async def gravar(
     transação só).
 
     M-1107: as contas saem pela porta única (financeiro_lancar.criar_conta) com a Empresa
-    compradora do lote, a categoria da Regra de lançamento, o centro do lote, a emissão = o dia do
-    fechamento e a origem 'compras' + o id do lote. Uma recusa da porta vira a do Fechar (400)."""
+    compradora do lote, o centro do lote, a emissão = o dia do fechamento e a origem 'compras' + o
+    id do lote (M-1121: sem categoria). Uma recusa da porta vira a do Fechar (400)."""
     novas: list[FinanceiroConta] = []
     if plano.lista:
         assert plano.pagamento.fornecedor_id is not None
-        regra = await financeiro_juncoes.da_juncao(session, ORIGEM)
         try:
             novas = await financeiro_lancar.criar_conta(
                 session,
@@ -434,7 +437,6 @@ async def gravar(
                 origem_id=lote.id,
                 emissao=fechamento,
                 company_id=lote.company_id,
-                categoria_id=regra.categoria_id,
                 centro_custo_id=plano.centro_id,
                 user_id=user_id,
             )
@@ -480,20 +482,13 @@ async def duimp_lancada(session: AsyncSession, lote_id: UUID) -> bool:
 
 
 async def previa_da_duimp(session: AsyncSession, lote: ImportLote) -> dict[str, Any]:
-    """O que a janela "Pagamento da DUIMP" mostra (M-1109): o parceiro sugerido (o da linha DUIMP
-    da Regra de lançamento; vazio sem ele), a Empresa compradora do lote, a categoria da linha
-    DUIMP, o centro do lote, o Nº do documento (o nome do lote) e a Origem. Só lê."""
-    regra = await financeiro_juncoes.da_juncao(session, ORIGEM_DUIMP)
+    """O que a janela "Pagamento da DUIMP" mostra (M-1109): a Empresa compradora do lote, o centro
+    do lote, o Nº do documento (o nome do lote) e a Origem. Só lê. M-1121: sem o parceiro sugerido
+    (a janela abre com o Parceiro vazio) e sem a categoria (a conta entra sem ela)."""
     centro = await centro_do_lote(session, lote.categoria)
-    categorias = await contas.categorias_com_grupo(
-        session, {regra.categoria_id} if regra.categoria_id else set()
-    )
     empresas = await nomes_das_empresas(session, {lote.company_id} if lote.company_id else set())
     return {
-        "parceiro_id": str(regra.parceiro_id) if regra.parceiro_id else None,
-        "parceiro": await nome_do_fornecedor(session, regra.parceiro_id),
         "empresa": empresas.get(lote.company_id) if lote.company_id else None,
-        "categoria": categorias.get(regra.categoria_id) if regra.categoria_id else None,
         "centro_custo": centro.nome if centro is not None else None,
         "numero_documento": lote.nome,
         "origem": origem_da_duimp(lote),
@@ -515,11 +510,10 @@ async def lancar_duimp(
 ) -> list[FinanceiroConta]:
     """As contas da DUIMP em Contas › Pagar, pela porta única (sem commit; o lote já vem travado
     e conferido pela rota): o parceiro escolhido (existe; inativo aceito), a Empresa compradora do
-    lote (vazia sem ela), a categoria da linha DUIMP da Regra de lançamento, o centro do lote (vazio
-    se não achar), o Nº do documento como no Bling ("EL06" numa só; "EL06/1", "EL06/2"…
-    parcelado), a observação "DUIMP <nº> · lote <nome>", a emissão de hoje (Brasília), o Mês de
-    referência = o mês da emissão e a origem 'duimp' + o id do lote."""
-    regra = await financeiro_juncoes.da_juncao(session, ORIGEM_DUIMP)
+    lote (vazia sem ela), sem categoria (M-1121), o centro do lote (vazio se não achar), o Nº do
+    documento como no Bling ("EL06" numa só; "EL06/1", "EL06/2"… parcelado), a observação
+    "DUIMP <nº> · lote <nome>", a emissão de hoje (Brasília), o Mês de referência = o mês da
+    emissão e a origem 'duimp' + o id do lote."""
     centro = await centro_do_lote(session, lote.categoria)
     return await financeiro_lancar.criar_conta(
         session,
@@ -530,7 +524,6 @@ async def lancar_duimp(
         origem=ORIGEM_DUIMP,
         origem_id=lote.id,
         company_id=lote.company_id,
-        categoria_id=regra.categoria_id,
         centro_custo_id=centro.id if centro is not None else None,
         numero_documento=lote.nome,
         user_id=user_id,

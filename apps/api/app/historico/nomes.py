@@ -132,7 +132,9 @@ PAGINAS: dict[str, str] = {
     # Parceiro (a categoria de parceiro; o nome de antes, em TELAS_RENOMEADAS). A subaba Parceiro
     # segue "Cadastros › Financeiro › Parceiro" (o nome não repete).
     "/cadastros/financeiro-parceiro-modelo": "Cadastros › Financeiro › Parceiro › Categoria",
-    # M-1106 (Financeiro fase 3, 18/12/2026): a aba Regra de lançamento (as 7 junções).
+    # M-1106 (Financeiro fase 3, 18/12/2026): a aba Regra de lançamento (as 7 junções). M-1121
+    # (19/12/2026): a aba saiu (o endereço leva a Cadastros › Financeiro); fica para os registros
+    # antigos.
     "/cadastros/financeiro-regra-lancamento": "Cadastros › Financeiro › Regra de lançamento",
     "/cadastros/lojas-celular": "Cadastros › Contas › Celular",
     "/cadastros/lojas-email": "Cadastros › Contas › E-mail",
@@ -350,7 +352,8 @@ API: dict[str, str] = {
     # nomes de antes, para os eventos antigos).
     "/api/financeiro/parceiros": "Cadastros › Financeiro › Parceiro",
     "/api/financeiro/parceiro-modelos": "Cadastros › Financeiro › Parceiro › Categoria",
-    # M-1105 (18/12/2026): Cadastros › Financeiro › Regra de lançamento.
+    # M-1105 (18/12/2026): Cadastros › Financeiro › Regra de lançamento. M-1121: a rota saiu; fica
+    # para os registros antigos.
     "/api/financeiro/juncoes": "Cadastros › Financeiro › Regra de lançamento",
     # M-1118 (19/12/2026): os cadastros Banco e Categoria da conta financeira.
     "/api/financeiro/contas-financeiras/bancos": (
@@ -954,7 +957,8 @@ FRASES: dict[tuple[str, str], str] = {
         "/api/financeiro/categoria-tipos/excluir-varios",
     ): "excluiu tipos de categoria financeira (vários de uma vez)",
     # M-1105 (18/12/2026): a Regra de lançamento. Só a frase: o antes e o depois vêm do gatilho
-    # (migration 0703, linhas de `financeiro_juncoes`); o PATCH que não muda nada não fica.
+    # (migration 0703, linhas de `financeiro_juncoes`); o PATCH que não muda nada não fica. M-1121
+    # (19/12/2026): a rota saiu; a frase fica para os registros antigos.
     (
         "PATCH",
         "/api/financeiro/juncoes/{chave}",

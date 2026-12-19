@@ -19,8 +19,12 @@ tem as 7 linhas fixas (a migration 0703 cria e faz a carga; nada inclui nem excl
 
 A regra do valor da Devolução, da Manutenção e da Conferência é lida e gravada AQUI
 (services/financeiro_regras e services/conferencia_financeiro, pelas rotas de antes).
-M-1107 (18/12): as junções lançam com a empresa, a categoria e o centro daqui
-(services/financeiro_juncoes.da_juncao); na DUIMP (M-1109) o parceiro é só a sugestão da janela.
+M-1107 (18/12): as junções lançavam com a empresa, a categoria e o centro daqui; na DUIMP (M-1109)
+o parceiro era a sugestão da janela.
+M-1121 (19/12/2026): saiu a aba Regra de lançamento e as junções não leem mais daqui a empresa, as
+categorias, o centro nem o parceiro. A tabela e a coluna `regra` FICAM (a fonte dos valores); as
+colunas `empresa_padrao_id`, `categoria_id`, `categoria_receber_id`, `centro_custo_id` e
+`parceiro_id` ficam, vazias (a migration 0713 esvaziou; nada mais grava nelas).
 O Histórico grava pelo gatilho.
 """
 

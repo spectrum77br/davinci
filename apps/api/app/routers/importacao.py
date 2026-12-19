@@ -1878,9 +1878,9 @@ async def previa_di_pagamento(
     session: Annotated[AsyncSession, Depends(get_session)],
     _u: Annotated[User, Depends(require_permission("importacao", "view"))],
 ) -> DiPagamentoPreviaOut:
-    """M-1109 (18/12/2026): o que a janela "Pagamento da DUIMP" mostra — o parceiro sugerido (o
-    da linha DUIMP da Regra de lançamento, só o id e o nome), a Empresa compradora do lote, a
-    Categoria da linha DUIMP, o centro do lote, o Nº do documento e a Origem. Só lê."""
+    """M-1109 (18/12/2026): o que a janela "Pagamento da DUIMP" mostra — a Empresa compradora do
+    lote, o centro do lote, o Nº do documento e a Origem. Só lê. M-1121 (19/12/2026): sem o
+    parceiro sugerido e sem a Categoria (saiu a Regra de lançamento)."""
     lote = await _lote_or_404(session, lote_id)
     return DiPagamentoPreviaOut(**await importacao_pagamento.previa_da_duimp(session, lote))
 

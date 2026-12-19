@@ -8,8 +8,8 @@ cadastros próprios (antes, o grupo era outra categoria e o tipo uma lista fixa 
 - Nome único sem diferenciar maiúscula (409).
 - Em uso (com categoria) não sai: recusa com o motivo ("Em uso em 4 categorias.") e a tela oferece
   desativar. Inativo some das listas de escolha; quem já tem continua.
-- Tipo: mudar o "Aparece em" recusa se tirar o lado (Pagar ou Receber) em que já existe conta ou
-  Regra de lançamento com categoria dele, dizendo quantas (409).
+- Tipo: mudar o "Aparece em" recusa se tirar o lado (Pagar ou Receber) em que já existe conta com
+  categoria dele, dizendo quantas (409). (A Regra de lançamento também contava até a M-1121.)
 
 Quem vê e mexe: só administrador (require_admin), como a Categoria. A IA do Gerente lê, inclui com
 aviso e NÃO altera nem exclui (services/gerente_rotas.py, BLOQUEADAS). O Histórico grava pelo

@@ -17,9 +17,12 @@ mudado o Valor dela em Financeiro › Contas. Conta excluída lá = a chave fica
 
 M-1107 (Financeiro passo 3, 18/12/2026): `criar_conta` é a PORTA ÚNICA das junções — Comissão,
 Conferência, Devolução, Manutenção, Compras (Fechar lote), Reembolsos e (M-1108/M-1109) a DUIMP —
-com a empresa, a categoria e o centro da Regra de lançamento (services/financeiro_juncoes
-.da_juncao) e a origem + `origem_id` (o id do que gerou a conta; o 2º lançamento do mesmo par é
-recusado). A chave da tela fica opcional: Conferência, Compras e DUIMP não têm.
+com a empresa, a categoria e o centro que cada uma manda e a origem + `origem_id` (o id do que
+gerou a conta; o 2º lançamento do mesmo par é recusado). A chave da tela fica opcional:
+Conferência, Compras e DUIMP não têm. M-1121 (19/12/2026): saiu a Regra de lançamento (de onde
+vinham a categoria, o centro e a empresa das junções); as 7 lançam sem categoria, e a empresa e o
+centro só onde a origem tem (a equipe, o lote, a tag de envio, a loja do pedido, as peças, o
+reembolso).
 """
 
 from __future__ import annotations
