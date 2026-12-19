@@ -137,7 +137,7 @@ async def test_banco_caixa_e_carteira(client, db, admin, empresas):
             json={"tipo": "caixa", "nome": "y", "company_id": empresas["atlas"], "plataforma": "X"},
         ),
         400,
-        "Plataforma e conta de marketplace só na carteira",
+        "Conta de marketplace só na carteira",
     )
     # Banco continua pedindo banco, agência e conta; tipo fora da lista não entra.
     await _recusa(
@@ -150,7 +150,7 @@ async def test_banco_caixa_e_carteira(client, db, admin, empresas):
     await _recusa(
         await client.post(BASE, json={"tipo": "poupança", "nome": "z"}),
         400,
-        "Escolha o tipo: banco, caixa ou carteira",
+        "Escolha a categoria: banco, caixa ou carteira",
     )
     # A lista: as três, com os campos novos; a lista de escolha do Consórcio só com banco.
     lista = (await client.get(BASE)).json()
@@ -179,7 +179,7 @@ async def test_tipo_do_banco_em_uso_nao_muda(client, db, admin, empresas):
     await _recusa(
         await client.patch(f"{BASE}/{banco['id']}", json={"tipo": "caixa"}),
         409,
-        "Conta financeira em uso em 1 cota do Consórcio; o tipo não pode mudar",
+        "Conta financeira em uso em 1 cota do Consórcio; a categoria não pode mudar",
     )
 
 
@@ -209,7 +209,7 @@ async def test_saindo_da_carteira_e_as_listas_de_escolha(client, db, admin, empr
     await _recusa(
         await client.patch(f"{BASE}/{ligada['id']}", json={"tipo": "caixa"}),
         409,
-        "Carteira ligada a uma conta de marketplace; o tipo não pode mudar",
+        "Carteira ligada a uma conta de marketplace; a categoria não pode mudar",
     )
     # As listas de escolha (Contas e Consórcio): só o tipo banco, mesmo com o banco guardado.
     banco = await _criar(
@@ -232,7 +232,7 @@ async def test_saindo_da_carteira_e_as_listas_de_escolha(client, db, admin, empr
     # E o Consórcio não aceita caixa nem carteira como banco da cota.
     for outro in (virou["id"], ligada["id"]):
         r = await client.post("/api/financeiro/consorcio", json={"emp": "x", "banco_id": outro})
-        await _recusa(r, 400, "Esse banco não está cadastrado na aba Banco")
+        await _recusa(r, 400, "Esse banco não está cadastrado em Conta financeira")
     r = await client.post("/api/financeiro/consorcio", json={"emp": "x", "banco_id": banco["id"]})
     assert r.status_code == 201, r.text
 

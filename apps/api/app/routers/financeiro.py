@@ -145,8 +145,9 @@ async def _gravar_consorcio(
 ) -> ConsorcioOut:
     # M-1067: só conta financeira do tipo banco (caixa e carteira não são banco da cota).
     escolhido = await bancos.prender(session, body.banco_id) if body.banco_id else None
+    # M-1119: o aviso diz "em Conta financeira" (a aba Banco de antes).
     if body.banco_id and getattr(escolhido, "tipo", None) != "banco":
-        raise HTTPException(400, "Esse banco não está cadastrado na aba Banco")
+        raise HTTPException(400, "Esse banco não está cadastrado em Conta financeira")
     for k, v in body.model_dump(exclude_unset=True).items():
         setattr(row, k, v)
     session.add(row)

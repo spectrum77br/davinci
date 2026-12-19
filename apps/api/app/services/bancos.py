@@ -75,18 +75,20 @@ MSG_COMPRIDO = f"Banco, agência e conta: use até {LIMITE} letras em cada"
 MSG_REPETIDO = "Esse banco já está cadastrado para essa empresa"
 MSG_OUTRO_CNPJ = "Esse banco não é da empresa do CNPJ desta conta"
 MSG_TROCA_CNPJ = "Tire o banco desta conta antes de trocar o CNPJ"
-# M-1067
-MSG_TIPO = "Escolha o tipo: banco, caixa ou carteira"
+# M-1067. M-1119 (19/12/2026): a tela diz "Categoria" e "Banco" (não mais "Tipo" e
+# "plataforma"): as recusas também. Na carteira, a plataforma é o banco do cadastro; a conta de
+# marketplace segue só na carteira.
+MSG_TIPO = "Escolha a categoria: banco, caixa ou carteira"
 MSG_NOME = "Preencha o nome"
-MSG_NOME_COMPRIDO = f"Nome e plataforma: use até {LIMITE} letras"
+MSG_NOME_COMPRIDO = f"Nome e banco: use até {LIMITE} letras"
 MSG_SALDO = "Saldo inicial: use um número com até 2 casas (ex.: 1500,00)"
 MSG_DATA = "Data do saldo: use uma data válida"
 MSG_ATIVA = "Ativa: escolha sim ou não"
-MSG_SO_CARTEIRA = "Plataforma e conta de marketplace só na carteira"
+MSG_SO_CARTEIRA = "Conta de marketplace só na carteira"
 MSG_CONCILIACAO_SEM_SALDO = "A carteira lida pela Conciliação não tem saldo inicial digitado"
 MSG_CONTA_MKT = "Escolha uma conta de Cadastros › Contas"
 MSG_CONTA_MKT_REPETIDA = "Essa conta de marketplace já tem carteira"
-MSG_CARTEIRA_DA_CONTA = "Carteira ligada a uma conta de marketplace; o tipo não pode mudar"
+MSG_CARTEIRA_DA_CONTA = "Carteira ligada a uma conta de marketplace; a categoria não pode mudar"
 # M-1118
 MSG_CATEGORIA = "Escolha uma categoria do cadastro"
 MSG_CATEGORIA_INATIVA = "Essa categoria está inativa: escolha outra"
@@ -570,7 +572,9 @@ async def gravar(
     if not novo and banco.tipo == "banco" and tipo != "banco":
         onde = await _onde_em_uso(session, banco.id)
         if onde:
-            raise HTTPException(409, f"Conta financeira em uso em {onde}; o tipo não pode mudar")
+            raise HTTPException(
+                409, f"Conta financeira em uso em {onde}; a categoria não pode mudar"
+            )
 
     saldo_antes = None if novo else banco.saldo_inicial
     data_antes = None if novo else banco.data_saldo

@@ -13,7 +13,7 @@ from app.models import Banco, Company, FinanceiroConsorcio, UserRole
 from tests.cadastro_conta_financeira import ligacoes
 
 BASE = "/api/financeiro/consorcio"
-SEM_CADASTRO = {"detail": "Esse banco não está cadastrado na aba Banco"}
+SEM_CADASTRO = {"detail": "Esse banco não está cadastrado em Conta financeira"}
 NENHUM = (None, None, None)
 
 

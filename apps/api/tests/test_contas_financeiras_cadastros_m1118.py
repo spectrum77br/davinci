@@ -1112,7 +1112,7 @@ async def test_consorcio_e_contas_seguem_com_a_conta_do_tipo_banco(client, db, a
             f"{CONTAS}/{banco['id']}", json={"categoria_id": str((await categoria(db, "caixa")).id)}
         ),
         409,
-        "Conta financeira em uso em 1 conta e 1 cota do Consórcio; o tipo não pode mudar",
+        "Conta financeira em uso em 1 conta e 1 cota do Consórcio; a categoria não pode mudar",
     )
     assert (
         await db.get(FinanceiroConsorcio, (await db.scalar(select(FinanceiroConsorcio.id))))
