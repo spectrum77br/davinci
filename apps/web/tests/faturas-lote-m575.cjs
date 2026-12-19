@@ -179,7 +179,8 @@ function mundo({ user, recusar = [], rotaRecusa = null, n = 24 } = {}) {
     if (url === '/api/financeiro/contas/opcoes' && metodo === 'GET') {
       return {
         empresas: [{ id: 'emp-1', nome: 'empresa falsa' }],
-        categorias: [{ id: 'cat-1', nome: 'Despesa falsa', grupo_id: null, tipo: 'despesa' }],
+        // M-1116: a aba escolhe pelo "Aparece em" do tipo da categoria (vem do servidor).
+        categorias: [{ id: 'cat-1', nome: 'Despesa falsa', grupo_id: null, aparece_em: 'pagar' }],
         contas_financeiras: [],
         parceiros: ['hostinguer', ...TESTES].map((nome) => ({ id: `ag-${nome}`, nome, modelo_categoria_id: null })),
       }

@@ -70,7 +70,9 @@ for (const [url, nome] of [
   ['/cadastros/categoria-venda', 'Cadastros › Venda › Categoria'],
   ['/cadastros/lojas-celular', 'Cadastros › Contas › Celular'],
   ['/cadastros/financeiro-conta-financeira', 'Cadastros › Financeiro › Conta financeira'], // M-1068: era /bancos (Cadastros › Banco)
-  ['/cadastros/financeiro-categoria', 'Cadastros › Financeiro › Categoria'], // M-1094
+  ['/cadastros/financeiro-categoria', 'Cadastros › Financeiro › Contas › Categoria'], // M-1094, M-1116
+  ['/cadastros/financeiro-categoria-grupo', 'Cadastros › Financeiro › Contas › Grupo'], // M-1116
+  ['/cadastros/financeiro-categoria-tipo', 'Cadastros › Financeiro › Contas › Tipo'], // M-1116
   ['/envios-threema', 'Cadastros › Threema'],
   ['/envios-threema?aba=grupos', 'Cadastros › Threema › Grupos'],
   ['/threema-envios?chave=x', 'Cadastros › Threema › Envios'],

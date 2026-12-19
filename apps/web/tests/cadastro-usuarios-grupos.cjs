@@ -1121,7 +1121,9 @@ const celula = (linha, i) => linha[i]
     conferir('Cadastros', nav.TABS_CADASTROS)
     conferir('Cadastros › Contas', nav.TABS_CADASTROS_CONTAS)
     conferir('Cadastros › Integrações', nav.TABS_INTEGRACOES.filter((t) => t.soComChave !== 'historico')) // esse é da lista própria dele
-    for (const grupo of nav.TABS_CADASTROS_GRUPO) for (const t of grupo.abas) {
+    // M-1116 (19/12/2026): a aba com subabas (Financeiro › Contas) conta pelas subabas, com o caminho ("Contas › Grupo").
+    const folhasDo = (grupo) => grupo.abas.flatMap((t) => (t.abas ? t.abas.map((d) => ({ ...d, label: `${t.label} › ${d.label}` })) : [t]))
+    for (const grupo of nav.TABS_CADASTROS_GRUPO) for (const t of folhasDo(grupo)) {
       const l = daLinha(`Cadastros › Cadastros › ${grupo.label} › ${t.label}`) ?? daLinha(`Cadastros › Cadastros › ${grupo.label}`)
       if (t.resource) assert.equal(l.chave, t.resource, `${grupo.label} › ${t.label}`)
       else assert.ok(t.adminOnly || t.soComChave === 'atendimento', `${grupo.label} › ${t.label}: sem chave de grupo`)
@@ -1129,7 +1131,7 @@ const celula = (linha, i) => linha[i]
     // 16/12/2026: o texto cinza diz as abas da última fileira, as que o grupo abre (no Financeiro, que é só do administrador, todas).
     for (const grupo of nav.TABS_CADASTROS_GRUPO.filter((g) => g.label !== 'Marketing')) {
       const l = daLinha(`Cadastros › Cadastros › ${grupo.label}`)
-      assert.deepEqual((l.inclui ?? '').split(', '), grupo.abas.filter((t) => l.soAdmin || !t.adminOnly).map((t) => t.label), l.id)
+      assert.deepEqual((l.inclui ?? '').split(', '), folhasDo(grupo).filter((t) => l.soAdmin || !t.adminOnly).map((t) => t.label), l.id)
     }
 
     // Toda chave tem linha ou está nesta lista, de propósito ("chaves de dentro … não aparecem e ficam como estão", e a

@@ -162,10 +162,11 @@ async function montar({ admin = true, estado = { modelos: MODELOS() } } = {}) {
 // ═══════════════════════════════════════════════ 1) as abas, a página e o servidor
 {
   const g = nav.TABS_CADASTROS_GRUPO.find((t) => t.label === 'Financeiro')
-  // M-1103: Categoria | Conta financeira | Parceiro | Parceiro modelo, todas só administrador.
+  // M-1103: Categoria | Conta financeira | Parceiro | Parceiro modelo, todas só administrador. M-1116: a Categoria
+  // virou a aba Contas (as subabas Categoria | Grupo | Tipo, só administrador).
   assert.deepEqual(g.abas.map((t) => [t.label, t.to, t.adminOnly, t.resource]), [
-    ['Categoria', '/cadastros/financeiro-categoria', true, undefined], // M-1094
     ['Conta financeira', '/cadastros/financeiro-conta-financeira', true, undefined], // M-1068
+    ['Contas', '/cadastros/financeiro-categoria', undefined, undefined], // M-1094, M-1116
     ['Parceiro', '/cadastros/financeiro-parceiro', true, undefined],
     ['Parceiro modelo', '/cadastros/financeiro-parceiro-modelo', true, undefined],
     ['Regra de lançamento', '/cadastros/financeiro-regra-lancamento', true, undefined], // M-1106
@@ -228,7 +229,7 @@ async function montar({ admin = true, estado = { modelos: MODELOS() } } = {}) {
     const f = fileiras(h)
     assert.equal(f.length, 3, 'três fileiras')
     assert.ok(f[1].includes('*Financeiro'), f[1].join())
-    assert.deepEqual(f[2], ['Categoria', 'Conta financeira', 'Parceiro', '*Parceiro modelo', 'Regra de lançamento'])
+    assert.deepEqual(f[2], ['Conta financeira', 'Contas', 'Parceiro', '*Parceiro modelo', 'Regra de lançamento'])
     const barra = h.slice(h.indexOf('data-cadastros-barra'), h.indexOf('<table'))
     assert.deepEqual([...barra.matchAll(/data-acao="([^"]+)"/g)].map((m) => m[1]).filter((a) => !/^nome-/.test(a)),
       ['layout', 'excel', 'atualizar', 'incluir', 'selecionar-todos', 'excluir-selecionados'])

@@ -175,6 +175,15 @@ export function textoDoPagamento(p: Pagamento | null | undefined): string {
 
 export const VAZIO = '—'
 
+// M-1116 (Prévia 201, 19/12/2026): a categoria aparece na aba (Pagar ou Receber) pelo "Aparece em" do tipo dela, do
+// cadastro Cadastros › Financeiro › Contas › Tipo (M-1115): 'pagar', 'receber' ou 'ambos' (as duas). Era uma lista
+// fixa de tipos aqui; o servidor confere de novo (services/financeiro_contas.conferir_categoria). Também a Regra de
+// lançamento (pages/cadastro-financeiro-regra-lancamento.vue).
+export type LadoDaConta = 'pagar' | 'receber'
+export function apareceNa(apareceEm: string | null | undefined, lado: LadoDaConta): boolean {
+  return apareceEm === lado || apareceEm === 'ambos'
+}
+
 // O que muda de uma aba para a outra.
 export const ABAS: Record<TipoConta, {
   aba: string
@@ -185,8 +194,8 @@ export const ABAS: Record<TipoConta, {
   // (Fornecedor e Cliente viraram o Parceiro). M-1102: a lista do campo vem da /opcoes (o `papel` saiu).
   agente: string // a coluna e o campo
   incluir: string
-  // M-1102: as categorias que a aba aceita (o servidor confere de novo: services/financeiro_contas.TIPOS_DA_CATEGORIA).
-  tiposCategoria: ReadonlyArray<string>
+  // M-1102: as categorias que a aba aceita. M-1116 (19/12/2026): saiu a lista fixa de tipos daqui; vale o "Aparece
+  // em" do tipo da categoria (apareceNa, abaixo).
   editar: string
   cadastro: string // onde se cadastra o Parceiro
 }> = {
@@ -195,7 +204,6 @@ export const ABAS: Record<TipoConta, {
     chave: 'financeiro_pagar',
     agente: 'Parceiro',
     incluir: 'Incluir conta a pagar',
-    tiposCategoria: ['despesa', 'fora_resultado'],
     editar: 'Editar conta a pagar',
     cadastro: '/cadastros/financeiro-parceiro',
   },
@@ -204,7 +212,6 @@ export const ABAS: Record<TipoConta, {
     chave: 'financeiro_receber',
     agente: 'Parceiro',
     incluir: 'Incluir conta a receber',
-    tiposCategoria: ['receita', 'fora_resultado'],
     editar: 'Editar conta a receber',
     cadastro: '/cadastros/financeiro-parceiro',
   },

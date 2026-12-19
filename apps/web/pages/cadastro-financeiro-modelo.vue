@@ -20,7 +20,7 @@
 // redirecionam, middleware financeiro-parceiro.global.ts), pelas rotas /api/financeiro/parceiro-modelos
 // (M-1100: sem papel, nome único na tabela, com a Categoria sugerida). Colunas: Nome | Categoria
 // sugerida ("Compras › IMPORTADO"; "—" sem). Janela: Nome * e Categoria sugerida (as categorias ATIVAS
-// de Cadastros › Financeiro › Categoria, A–Z, opcional; a já gravada e depois desativada segue no
+// de Cadastros › Financeiro › Contas › Categoria, A–Z, opcional; a já gravada e depois desativada segue no
 // campo). Excel: Nome | Categoria sugerida | Em uso, arquivo parceiro-modelo-AAAA-MM-DD.csv.
 import { computed, ref } from 'vue'
 import { AlertCircle, ChevronDown, Download, Loader2, Plus, RefreshCw, X } from 'lucide-vue-next'
@@ -52,7 +52,7 @@ useAjuda({
       titulo: 'Como ler a tabela',
       itens: [
         { termo: palavras.titulo, texto: `os modelos que cada ${quem.singular} de Cadastros › Financeiro › ${quem.titulo} pode ter, em A–Z.` },
-        { termo: 'Categoria sugerida', texto: 'a categoria de Cadastros › Financeiro › Categoria que a conta do parceiro deste modelo já traz preenchida. Opcional ("—" = sem).' },
+        { termo: 'Categoria sugerida', texto: 'a categoria de Cadastros › Financeiro › Contas › Categoria que a conta do parceiro deste modelo já traz preenchida. Opcional ("—" = sem).' },
         { termo: 'Editar', texto: `clique na linha. Muda o nome e a categoria do modelo em todos os ${quem.plural} dele.` },
       ],
     },
@@ -78,7 +78,7 @@ const lido = ref(false)
 const carregando = ref(false)
 const erro = ref<string | null>(null)
 
-// M-1103: as categorias da lista da janela (Cadastros › Financeiro › Categoria). Se a leitura falhar,
+// M-1103: as categorias da lista da janela (Cadastros › Financeiro › Contas › Categoria). Se a leitura falhar,
 // a lista fica só com "—" e a categoria que o modelo aberto já tem: a tabela continua.
 const categorias = ref<Categoria[]>([])
 async function carregarCategorias() {

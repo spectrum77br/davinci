@@ -666,11 +666,13 @@ async def test_so_administrador(client, make_user, auth_as):
 
 
 async def test_historico_por_acao(client, db, make_user):
-    assert nomes.tela_da_api(ROTA) == "Cadastros › Financeiro › Categoria"
-    assert nomes.tela_da_api(f"{ROTA}/excluir-varios") == "Cadastros › Financeiro › Categoria"
-    assert nomes.tela_da_pagina("/cadastros/financeiro-categoria") == (
-        "Cadastros › Financeiro › Categoria"
-    )
+    # M-1116 (19/12/2026): a aba virou a subaba Categoria de Cadastros › Financeiro › Contas; o nome
+    # de antes, nos registros antigos, sai com o de hoje (TELAS_RENOMEADAS).
+    tela = "Cadastros › Financeiro › Contas › Categoria"
+    assert nomes.tela_de_hoje("Cadastros › Financeiro › Categoria") == tela
+    assert nomes.tela_da_api(ROTA) == tela
+    assert nomes.tela_da_api(f"{ROTA}/excluir-varios") == tela
+    assert nomes.tela_da_pagina("/cadastros/financeiro-categoria") == tela
     assert nomes.tela_da_pagina("/cadastros/financeiro-cliente") == (
         "Cadastros › Financeiro › Cliente"
     )
@@ -715,10 +717,10 @@ async def test_historico_por_acao(client, db, make_user):
         )
     ).all()
     assert [(e[0], e[1], str(e[2])) for e in eventos] == [
-        ("cadastrou uma categoria financeira", "Cadastros › Financeiro › Categoria", str(eu.id)),
-        ("cadastrou uma categoria financeira", "Cadastros › Financeiro › Categoria", str(eu.id)),
-        ("alterou uma categoria financeira", "Cadastros › Financeiro › Categoria", str(eu.id)),
-        ("excluiu uma categoria financeira", "Cadastros › Financeiro › Categoria", str(eu.id)),
+        ("cadastrou uma categoria financeira", tela, str(eu.id)),
+        ("cadastrou uma categoria financeira", tela, str(eu.id)),
+        ("alterou uma categoria financeira", tela, str(eu.id)),
+        ("excluiu uma categoria financeira", tela, str(eu.id)),
     ]
     gravadas = (
         await db.execute(

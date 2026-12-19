@@ -212,8 +212,17 @@ export const TABS_CADASTROS_GRUPO: RouteTab[] = [...abasEmOrdemAZ([
   // A–Z: Categoria | Conta financeira | Parceiro | Parceiro modelo; o grupo abre no Parceiro.
   // M-1106 (Financeiro passo 4, 18/12/2026): a aba Regra de lançamento (pages/cadastro-financeiro-regra-lancamento.vue),
   // as 7 junções que lançam contas (M-1105). Só administrador, como as outras; entra no A–Z.
+  // M-1116 (Prévia 201, 19/12/2026): a aba Categoria virou "Contas", com as subabas Categoria, Grupo e Tipo
+  // (a QUARTA fileira, components/CadastrosSubAbas.vue), em A–Z; abre na Categoria (a tela de antes, no mesmo
+  // endereço). Grupo e Tipo: pages/cadastro-financeiro-grupo-tipo.vue, os cadastros da M-1115. Só
+  // administrador, como as outras. A–Z da terceira fileira: Conta financeira | Contas | Parceiro | Parceiro
+  // modelo | Regra de lançamento. A aba Contas da PRIMEIRA fileira (TABS_CADASTROS_CONTAS) é outra e não muda.
   { to: '/cadastros/financeiro-parceiro', label: 'Financeiro', abas: abasEmOrdemAZ([
-    { to: '/cadastros/financeiro-categoria', label: 'Categoria', adminOnly: true },
+    { to: '/cadastros/financeiro-categoria', label: 'Contas', abas: abasEmOrdemAZ([
+      { to: '/cadastros/financeiro-categoria', label: 'Categoria', adminOnly: true },
+      { to: '/cadastros/financeiro-categoria-grupo', label: 'Grupo', adminOnly: true },
+      { to: '/cadastros/financeiro-categoria-tipo', label: 'Tipo', adminOnly: true },
+    ]) },
     { to: '/cadastros/financeiro-conta-financeira', label: 'Conta financeira', adminOnly: true },
     { to: '/cadastros/financeiro-parceiro', label: 'Parceiro', adminOnly: true, entrada: true },
     { to: '/cadastros/financeiro-parceiro-modelo', label: 'Parceiro modelo', adminOnly: true },

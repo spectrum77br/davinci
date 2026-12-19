@@ -17,6 +17,7 @@ import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { AlertCircle, ChevronDown, Loader2, RefreshCw, X } from 'lucide-vue-next'
 import { PopoverContent, PopoverPortal, PopoverRoot, PopoverTrigger } from 'reka-ui'
 import { useOrdemColunas } from '~/composables/useOrdemColunas'
+import { apareceNa, type LadoDaConta } from '~/lib/financeiroContas'
 
 definePageMeta({
   path: '/cadastros/financeiro-regra-lancamento',
@@ -34,7 +35,7 @@ useAjuda({
         { termo: 'Tela', texto: 'onde a conta é lançada.' },
         { termo: 'Valor', texto: 'de onde sai o valor da conta. Na Devolução e na Manutenção, o valor desta regra.' },
         { termo: 'Empresa', texto: 'a empresa da conta. Na Devolução e na Manutenção, a escolhida aqui ("Escolher empresa" em cinza: nenhuma ainda).' },
-        { termo: 'Categoria', texto: 'de Cadastros › Financeiro › Categoria. Nos Reembolsos, a da conta a pagar e a da conta a receber.' },
+        { termo: 'Categoria', texto: 'de Cadastros › Financeiro › Contas › Categoria. Nos Reembolsos, a da conta a pagar e a da conta a receber.' },
         { termo: 'Centro de custo', texto: 'na Comissão, na Conferência e na Devolução, o escolhido aqui; nas outras, o que vem da própria tela.' },
         { termo: 'Editar', texto: 'clique na linha (ou Enter). Só aparecem os campos que aquela junção usa; vale para as próximas contas.' },
       ],
@@ -72,7 +73,8 @@ type Juncao = {
   parceiro?: string | null
 }
 type Opcao = { id: string; nome: string }
-type Categoria = { id: string; nome: string; parent_id: string | null; tipo: string; ativa: boolean }
+// M-1116: o grupo (o nome) e o "Aparece em" do tipo vêm do servidor (M-1115), não de uma lista fixa daqui.
+type Categoria = { id: string; nome: string; grupo: string | null; aparece_em: string; ativa: boolean }
 
 // O que cada junção mostra como texto (não se escolhe aqui) e o que se escolhe na janela.
 const TELA: Record<string, string> = {
@@ -109,9 +111,6 @@ const COM_EMPRESA = ['devolucao', 'manutencao']
 const COM_CENTRO = ['comissao', 'conferencia', 'devolucao']
 const COM_PARCEIRO = ['duimp']
 const COM_RECEBER = ['reembolsos']
-// As categorias que cada lado aceita (o servidor confere de novo: services/financeiro_contas.TIPOS_DA_CATEGORIA).
-const TIPOS_PAGAR = ['despesa', 'fora_resultado']
-const TIPOS_RECEBER = ['receita', 'fora_resultado']
 
 const az = (a: string, b: string) => a.localeCompare(b, 'pt-BR', { sensitivity: 'base', numeric: true })
 function msgErro(e: any): string {
@@ -257,16 +256,16 @@ function comAtual(lista: Opcao[], id: string | null | undefined, nome: string | 
   if (id && !saida.some((o) => o.id === id)) saida.push({ id, nome: `${nome || VAZIO}${inativo}` })
   return saida.sort((a, b) => az(a.nome, b.nome))
 }
-// As categorias ATIVAS do lado (pagar ou receber), "Grupo › Nome", A–Z.
-function categoriasDo(tipos: string[]): Opcao[] {
-  const nomes = new Map(categorias.value.map((c) => [c.id, c.nome]))
+// As categorias ATIVAS do lado (pagar ou receber), "Grupo › Nome", A–Z. M-1116: o lado vem do "Aparece em" do
+// tipo da categoria (o servidor confere de novo: services/financeiro_contas.conferir_categoria).
+function categoriasDo(lado: LadoDaConta): Opcao[] {
   return categorias.value
-    .filter((c) => c.ativa && tipos.includes(c.tipo))
-    .map((c) => ({ id: c.id, nome: c.parent_id && nomes.get(c.parent_id) ? `${nomes.get(c.parent_id)} › ${c.nome}` : c.nome }))
+    .filter((c) => c.ativa && apareceNa(c.aparece_em, lado))
+    .map((c) => ({ id: c.id, nome: c.grupo ? `${c.grupo} › ${c.nome}` : c.nome }))
 }
 const opcoesEmpresa = computed(() => comAtual(empresas.value, aberta.value?.empresa_padrao_id, aberta.value?.empresa_padrao))
-const opcoesCategoria = computed(() => comAtual(categoriasDo(TIPOS_PAGAR), aberta.value?.categoria_id, aberta.value?.categoria, ' (inativa)'))
-const opcoesReceber = computed(() => comAtual(categoriasDo(TIPOS_RECEBER), aberta.value?.categoria_receber_id, aberta.value?.categoria_receber, ' (inativa)'))
+const opcoesCategoria = computed(() => comAtual(categoriasDo('pagar'), aberta.value?.categoria_id, aberta.value?.categoria, ' (inativa)'))
+const opcoesReceber = computed(() => comAtual(categoriasDo('receber'), aberta.value?.categoria_receber_id, aberta.value?.categoria_receber, ' (inativa)'))
 const opcoesCentro = computed(() => comAtual(centros.value, aberta.value?.centro_custo_id, aberta.value?.centro_custo))
 const opcoesParceiro = computed(() => comAtual(parceiros.value, aberta.value?.parceiro_id, aberta.value?.parceiro, ' (inativo)'))
 

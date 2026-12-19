@@ -114,7 +114,11 @@ PAGINAS: dict[str, str] = {
     # financeira do grupo Financeiro.
     "/cadastros/financeiro-conta-financeira": "Cadastros › Financeiro › Conta financeira",
     # M-1094 (Financeiro fase 2, 17/12/2026): a aba Categoria (a categoria financeira).
-    "/cadastros/financeiro-categoria": "Cadastros › Financeiro › Categoria",
+    # M-1116 (19/12/2026): virou a subaba Categoria de Cadastros › Financeiro › Contas, ao lado
+    # do Grupo e do Tipo (o nome de antes, em TELAS_RENOMEADAS).
+    "/cadastros/financeiro-categoria": "Cadastros › Financeiro › Contas › Categoria",
+    "/cadastros/financeiro-categoria-grupo": "Cadastros › Financeiro › Contas › Grupo",
+    "/cadastros/financeiro-categoria-tipo": "Cadastros › Financeiro › Contas › Tipo",
     # M-1103 (Financeiro passo 3, 18/12/2026): Fornecedor e Cliente viraram o Parceiro, e os modelos
     # o Parceiro modelo (as abas de cima ficam para os registros antigos; o casamento é por trecho
     # inteiro: o Parceiro não pega o Parceiro modelo).
@@ -326,9 +330,10 @@ API: dict[str, str] = {
     "/api/financeiro/agente-modelos/fornecedor": "Cadastros › Financeiro › Fornecedor modelo",
     "/api/financeiro/agente-modelos/cliente": "Cadastros › Financeiro › Cliente modelo",
     # M-1093 (Financeiro fase 2, 17/12/2026): Cadastros › Financeiro › Categoria.
-    "/api/financeiro/categorias": "Cadastros › Financeiro › Categoria",
-    # M-1115 (19/12/2026): o Grupo e o Tipo da categoria, cadastros próprios (as telas vêm na
-    # M-1116, como subabas de Cadastros › Financeiro › Contas).
+    # M-1116: Cadastros › Financeiro › Contas › Categoria.
+    "/api/financeiro/categorias": "Cadastros › Financeiro › Contas › Categoria",
+    # M-1115 (19/12/2026): o Grupo e o Tipo da categoria, cadastros próprios (as telas: M-1116, as
+    # subabas de Cadastros › Financeiro › Contas).
     "/api/financeiro/categoria-grupos": "Cadastros › Financeiro › Contas › Grupo",
     "/api/financeiro/categoria-tipos": "Cadastros › Financeiro › Contas › Tipo",
     # M-1099/M-1100 (18/12/2026): o Parceiro e o Parceiro modelo (as rotas de cima ficam, com os
@@ -464,6 +469,9 @@ TELAS_RENOMEADAS: dict[str, str] = {
     "Tarefas": "Cadastros › Usuários › Tarefas",
     "Tarefas › Conector do Claude": "Cadastros › Usuários › Tarefas › Conector do Claude",
     "Tarefas › Gerentes do OpenBot": "Cadastros › Usuários › Tarefas › Gerentes do OpenBot",
+    # M-1116 (19/12/2026): a aba Categoria do Financeiro virou a subaba Categoria de
+    # Financeiro › Contas.
+    "Cadastros › Financeiro › Categoria": "Cadastros › Financeiro › Contas › Categoria",
     # Nomes de telas que já tinham mudado antes, sem entrar aqui (estão nos registros antigos).
     "Admin › Celulares": "Celulares",
     "Admin › Faturas": "Financeiro › Contas › Pagar",

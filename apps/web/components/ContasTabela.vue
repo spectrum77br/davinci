@@ -52,6 +52,7 @@ import {
   FREQUENCIAS,
   NUMERO_DOCUMENTO_MAX,
   PARCELAS_MAX,
+  apareceNa,
   avisoLibera,
   avisoPagas,
   celula,
@@ -285,7 +286,7 @@ function abrirLinha(c: Conta) {
 
 // ── Incluir / editar ──────────────────────────────────────────────────────────────────────────
 type Opcao = { id: string; nome: string }
-type OpcaoCategoria = Opcao & { tipo: string; grupo_id: string | null }
+type OpcaoCategoria = Opcao & { aparece_em: string; grupo_id: string | null }
 type OpcaoContaFinanceira = Opcao & { company_id: string | null; empresa: string | null }
 type OpcaoParceiro = Opcao & { modelo_categoria_id: string | null }
 type Opcoes = { empresas?: Opcao[]; categorias?: OpcaoCategoria[]; contas_financeiras?: OpcaoContaFinanceira[]; parceiros?: OpcaoParceiro[] }
@@ -307,7 +308,7 @@ async function carregarCadastros() {
   if (o.status === 'fulfilled') {
     const v: Opcoes = o.value ?? {}
     empresas.value = v.empresas ?? []
-    categorias.value = (v.categorias ?? []).filter((x) => aba.tiposCategoria.includes(x.tipo))
+    categorias.value = (v.categorias ?? []).filter((x) => apareceNa(x.aparece_em, tipo))
     contasFinanceiras.value = v.contas_financeiras ?? []
     agentes.value = v.parceiros ?? []
   }
@@ -381,7 +382,7 @@ function comAtual<T extends Opcao>(lista: T[], id: string | null | undefined, no
 }
 const empresasDaJanela = computed(() => comAtual(empresas.value, editando.value?.company_id, editando.value?.empresa, {}))
 const agentesDaJanela = computed(() => comAtual(agentes.value, editando.value?.agente_id, editando.value?.agente, { modelo_categoria_id: null }))
-const categoriasDaJanela = computed(() => comAtual(categorias.value, editando.value?.categoria_id, editando.value?.categoria, { tipo: '', grupo_id: null }))
+const categoriasDaJanela = computed(() => comAtual(categorias.value, editando.value?.categoria_id, editando.value?.categoria, { aparece_em: '', grupo_id: null }))
 const contasDaEmpresa = computed(() => {
   const e = editando.value
   const lista = contasFinanceiras.value.filter((b) => !!form.company_id && b.company_id === form.company_id)
