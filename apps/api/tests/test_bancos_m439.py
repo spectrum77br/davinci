@@ -1,4 +1,9 @@
-"""Cadastros › Banco (M-439): /api/bancos e a lista de escolha das Contas e do Consórcio."""
+"""Cadastros › Banco (M-439): /api/bancos e a lista de escolha das Contas e do Consórcio.
+
+M-1118 (19/12/2026): o banco da conta financeira vem do cadastro Banco (o texto que chega tem de
+ser o nome de um banco de lá, sem diferenciar maiúscula; o gravado é o do cadastro, em minúsculas).
+O `_cadastro` abaixo põe lá os bancos que estes testes usam.
+"""
 
 from __future__ import annotations
 
@@ -17,6 +22,7 @@ from app.historico import sql as hsql
 from app.models import Banco, Company, FinanceiroConsorcio, StoreInfo, UserRole
 from app.services.bancos import bancos_do_cnpj
 from app.services.sentry import _sem_query_com_segredo
+from tests.cadastro_conta_financeira import ligacoes, no_cadastro
 from tests.test_historico import _liberar, _logar
 
 BASE = "/api/bancos"
@@ -24,6 +30,14 @@ CNPJ_A, CNPJ_B = "12345678000195", "98765432000198"
 SEM_EMPRESA = "Escolha uma empresa cadastrada"
 FALTA = "Preencha banco, agência e conta"
 REPETIDO = "Esse banco já está cadastrado para essa empresa"
+# M-1118: 100 letras de 4 bytes (o maior nome do cadastro Banco).
+MAIOR_BANCO = "".join(chr(0x20000 + (i * 7919) % 40000) for i in range(100))
+
+
+@pytest_asyncio.fixture(autouse=True)
+async def _cadastro(db):
+    """M-1118: os bancos destes testes no cadastro (a carga da 0712 já traz os outros)."""
+    await no_cadastro(db, "Itaú", "Ágora", "Bradesco", "Caixa", "Outro", "Itaú SA", MAIOR_BANCO)
 
 
 @pytest_asyncio.fixture
@@ -72,7 +86,8 @@ async def test_crud_em_ordem(client, db, admin, empresas):
         "id": item["id"],
         "company_id": empresas["alfa"],
         "empresa": "alfa",
-        "banco": "Itaú",
+        # M-1118: o nome do banco do cadastro (minúsculas), a categoria e o id do banco.
+        "banco": "itaú",
         "agencia": "0001",
         "conta": "12345-x",
         # M-1067: a conta financeira (sem nome no POST: o sugerido "empresa · banco").
@@ -85,14 +100,19 @@ async def test_crud_em_ordem(client, db, admin, empresas):
         "store_info_id": None,
         "saca_para": None,
         "contas_marketplace": [],
+        "categoria_id": item["categoria_id"],
+        "categoria": "banco",
+        "funciona_como": "banco",
+        "banco_cadastro_id": item["banco_cadastro_id"],
     }
+    assert item["categoria_id"] and item["banco_cadastro_id"]
     await _banco(client, empresas["beta"], "Ágora")
     await _banco(client, empresas["alfa"], "bradesco")
     lista = (await client.get(BASE)).json()
     assert [(x["empresa"], x["banco"]) for x in lista] == [
         ("alfa", "bradesco"),
-        ("alfa", "Itaú"),
-        ("Beta", "Ágora"),
+        ("alfa", "itaú"),
+        ("Beta", "ágora"),
     ]
     assert lista[1] == item
 
@@ -125,7 +145,7 @@ async def test_crud_so_administrador(client, db, admin, empresas, make_user, aut
     ):
         r = await client.request(metodo, rota, json=corpo)
         assert (r.status_code, r.json()["detail"]["code"]) == (403, "admin_only"), metodo
-    assert (await db.execute(select(Banco.banco))).scalars().all() == ["Itaú"]
+    assert (await db.execute(select(Banco.banco))).scalars().all() == ["itaú"]
 
 
 async def test_empresa_e_textos_obrigatorios(client, db, admin, empresas):
@@ -146,14 +166,21 @@ async def test_empresa_e_textos_obrigatorios(client, db, admin, empresas):
 
 async def test_texto_comprido_ou_com_unicode_partido(client, db, admin, empresas):
     """Antes, os dois davam 500 com a agência e a conta no texto do erro."""
-    # 200 letras de 4 bytes em cada campo: o maior texto aceito cabe na chave única.
-    maior = ["".join(chr(0x20000 + (i * 7919 + n) % 40000) for i in range(200)) for n in range(3)]
-    item = await _banco(client, empresas["alfa"], *maior)
+    # 200 letras de 4 bytes na agência e na conta (e o maior nome do cadastro Banco, 100, no
+    # banco, M-1118): o maior texto aceito cabe na chave única.
+    maior = ["".join(chr(0x20000 + (i * 7919 + n) % 40000) for i in range(200)) for n in (1, 2)]
+    item = await _banco(client, empresas["alfa"], MAIOR_BANCO, *maior)
+    assert item["banco"] == MAIOR_BANCO
     frase = "Banco, agência e conta: use até 200 letras em cada"
-    for campo in ("banco", "agencia", "conta"):
+    for campo in ("agencia", "conta"):
         troca = {campo: "x" * 201}
         await _recusa(await client.post(BASE, json=item | troca), 400, frase)
         await _recusa(await client.patch(f"{BASE}/{item['id']}", json=troca), 400, frase)
+    # M-1118: o banco com mais de 100 letras não está no cadastro.
+    troca = {"banco": "x" * 201}
+    fora = "Escolha um banco do cadastro"
+    await _recusa(await client.post(BASE, json=item | troca), 400, fora)
+    await _recusa(await client.patch(f"{BASE}/{item['id']}", json=troca), 400, fora)
     corpo = {"company_id": empresas["beta"], "banco": "Itaú", "agencia": "1\ud800", "conta": "2"}
     cabecalho = {"Content-Type": "application/json"}
     r = await client.post(BASE, content=json.dumps(corpo), headers=cabecalho)
@@ -162,8 +189,9 @@ async def test_texto_comprido_ou_com_unicode_partido(client, db, admin, empresas
 
 async def test_erro_tecnico_sem_agencia_e_conta(client, db, admin, empresas):
     """A conexão cai no meio da gravação: o erro que vai para o log não leva os dois números."""
-    dados = {"banco": "Itaú", "agencia": "AG-777", "conta": "CC-888"}
-    db.add(Banco(company_id=empresas["alfa"], nome="alfa · banco", **dados))
+    dados = {"banco": "itaú", "agencia": "AG-777", "conta": "CC-888"}
+    cadastro = await ligacoes(db, "itaú")  # M-1118
+    db.add(Banco(company_id=empresas["alfa"], nome="alfa · banco", **dados, **cadastro))
     await db.flush()
     pedido = client.post(BASE, json=dados | {"company_id": empresas["alfa"]})
     tarefa = asyncio.create_task(pedido)
@@ -208,10 +236,12 @@ async def test_historico_sem_agencia_e_conta(client, db, make_user, empresas):
     r = await client.get("/api/historico")
     assert not any(x in r.text for x in ("AG-777", "CC-888", "CC-999"))
     itens = r.json()["items"]
-    # M-1067: o evento leva o nome da conta financeira (nunca a agência e a conta).
+    # M-1067: o evento leva o nome da conta financeira (nunca a agência e a conta). M-1118: a frase
+    # e a tela dizem "conta financeira" ("banco" é o cadastro novo).
+    tela = "Cadastros › Financeiro › Conta financeira"
     assert [(i["acao"], i["itens"], i["tela"]) for i in itens if i["acao"]] == [
-        ("alterou um banco", "alfa · itaú", "Cadastros › Banco"),
-        ("cadastrou um banco", "alfa · itaú", "Cadastros › Banco"),
+        ("alterou uma conta financeira", "alfa · itaú", tela),
+        ("cadastrou uma conta financeira", "alfa · itaú", tela),
     ]
     [tirou, escolheu] = [a for i in itens for a in i["alteracoes"]]
     assert (escolheu["tabela"], escolheu["item"]) == ("store_info", "kia")
@@ -221,7 +251,8 @@ async def test_historico_sem_agencia_e_conta(client, db, make_user, empresas):
     assert tirou["campos"][0]["antes"] == "alfa · itaú"
 
     assert (await client.delete(rota)).status_code == 204
-    assert (await client.get("/api/historico")).json()["items"][0]["acao"] == "excluiu um banco"
+    excluiu = (await client.get("/api/historico")).json()["items"][0]["acao"]
+    assert excluiu == "excluiu uma conta financeira"
     assert hsql.a_cobrir(["bancos"]) == []
     assert hsql.a_descobrir(["bancos"]) == ["bancos"]
 
@@ -242,7 +273,7 @@ async def test_repetido_na_mesma_empresa(client, db, admin, empresas):
         await _recusa(r, 409, REPETIDO)
     # O próprio banco não é repetido dele mesmo.
     r = await client.patch(f"{BASE}/{outro['id']}", json={"banco": "BRADESCO"})
-    assert (r.status_code, r.json()["banco"]) == (200, "BRADESCO")
+    assert (r.status_code, r.json()["banco"]) == (200, "bradesco")  # M-1118: o do cadastro
 
 
 @pytest.mark.parametrize("editar", [False, True])
@@ -252,17 +283,19 @@ async def test_repetido_que_so_a_chave_unica_ve(client, db, admin, empresas, edi
     db.add(
         Banco(
             company_id=empresas["alfa"],
-            banco="Itaú",
+            banco="itaú",
             agencia="0001",
             conta="12345-x",
             nome="alfa · itaú",
+            **await ligacoes(db, "itaú"),
         )
     )
     await db.flush()
     if editar:
         pedido = client.patch(f"{BASE}/{outro['id']}", json={"banco": "itaú"})
     else:
-        pedido = client.post(BASE, json=outro | {"banco": "itaú"})
+        # M-1118: sem o id do banco do cadastro (com ele, o texto teria de ser o dele).
+        pedido = client.post(BASE, json=outro | {"banco": "itaú", "banco_cadastro_id": None})
     tarefa = asyncio.create_task(pedido)
     await asyncio.sleep(1)
     assert not tarefa.done()  # esperando na chave única
@@ -330,7 +363,7 @@ async def test_trocar_a_empresa_de_banco_em_uso(client, db, admin, empresas):
     assert len(lista[0]["contas_marketplace"]) == 1  # M-1067: a conta ligada
     # A mesma empresa, ou outro campo, continua passando.
     r = await client.patch(rota, json={"company_id": empresas["alfa"], "banco": "Itaú SA"})
-    assert (r.status_code, r.json()["banco"]) == (200, "Itaú SA")
+    assert (r.status_code, r.json()["banco"]) == (200, "itaú sa")
 
 
 async def test_opcoes_da_conta(client, db, admin, empresas):
@@ -369,7 +402,7 @@ async def test_opcoes_da_conta_pedem_lojas_info_e_a_equipe(
     await db.commit()
     auth_as(vendedor)
     r = await client.get(f"{BASE}/opcoes", params=da_101)
-    assert r.json() == [{"id": item["id"], "banco": "Itaú"}]
+    assert r.json() == [{"id": item["id"], "banco": "itaú"}]
     r = await client.get(f"{BASE}/opcoes", params=da_102)
     await _recusa(r, 404, "Conta não encontrada")
     r = await client.get(f"{BASE}/opcoes", params={"para": "consorcio"})

@@ -69,6 +69,7 @@ from app.routers import companies as companies_router
 from app.security.jwt import issue_session_token
 from app.services import financeiro_contas as regras
 from app.services import gerente_api, gerente_rotas
+from tests.cadastro_conta_financeira import ligacoes
 
 _RAIZ = Path(__file__).resolve().parent.parent
 _MIGRATION = _RAIZ / "alembic" / "versions" / "0702_financeiro_contas_campos.py"
@@ -141,6 +142,9 @@ async def _cena(db: AsyncSession) -> dict:
     db.add(centro)
     await db.flush()  # o id da Aluguel (do modelo abaixo) nasce no flush
 
+    ligado = await ligacoes(db, "001")  # M-1118: a categoria e o banco do cadastro
+    sem_banco = await ligacoes(db, tipo="caixa")
+
     def banco(empresa, nome, **mais):
         return Banco(
             company_id=empresa.id,
@@ -149,13 +153,14 @@ async def _cena(db: AsyncSession) -> dict:
             agencia=mais.pop("agencia", "0001"),
             conta=mais.pop("conta", nome),
             nome=nome,
+            **ligado,
             **mais,
         )
 
     b_um = banco(um, "conta falsa um")
     b_dois = banco(dois, "conta falsa dois")
     b_inativa = banco(um, "conta falsa inativa", ativa=False)
-    caixa = Banco(company_id=um.id, tipo="caixa", nome="caixa falso")
+    caixa = Banco(company_id=um.id, tipo="caixa", nome="caixa falso", **sem_banco)
     db.add_all([b_um, b_dois, b_inativa, caixa])
     modelo = FinanceiroAgenteModelo(nome=f"modelo m1101 {uuid4().hex[:4]}", categoria_id=aluguel.id)
     db.add(modelo)

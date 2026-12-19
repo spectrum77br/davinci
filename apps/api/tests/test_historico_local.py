@@ -135,7 +135,9 @@ def test_cabecalho_desconhecido_segue_a_regra_de_antes(valor):
         return
     assert locais.do_cabecalho(valor) is None
     assert locais.do_pedido(valor, "/alertas", "/api/x") == "Cadastros › Integrações › Alertas"
-    assert locais.do_pedido(valor, None, "/api/bancos/1") == "Cadastros › Banco"
+    # M-1118: /api/bancos é a conta financeira ("Banco" ficou para o cadastro novo).
+    conta_financeira = "Cadastros › Financeiro › Conta financeira"
+    assert locais.do_pedido(valor, None, "/api/bancos/1") == conta_financeira
 
 
 def test_o_endereco_completa_o_cabecalho_curto():

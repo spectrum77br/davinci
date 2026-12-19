@@ -10,6 +10,7 @@ import pytest_asyncio
 from sqlalchemy import func, select
 
 from app.models import Banco, Company, FinanceiroConsorcio, UserRole
+from tests.cadastro_conta_financeira import ligacoes
 
 BASE = "/api/financeiro/consorcio"
 SEM_CADASTRO = {"detail": "Esse banco não está cadastrado na aba Banco"}
@@ -22,10 +23,17 @@ async def c(db, make_user, auth_as):
     kia = Company(razao_social="Kia Ltda", apelido="KIA", cnpj="12345678000195")
     db.add(kia)
     await db.flush()
-    itau, inter = (
-        Banco(company_id=kia.id, banco=nome, agencia="ag-777", conta="cc-888", nome=nome)
+    itau, inter = [
+        Banco(
+            company_id=kia.id,
+            banco=nome,
+            agencia="ag-777",
+            conta="cc-888",
+            nome=nome,
+            **await ligacoes(db, nome),  # M-1118
+        )
         for nome in ("Itaú", "Inter")
-    )
+    ]
     db.add_all([itau, inter])
     await db.commit()
     return SimpleNamespace(kia=kia, itau=str(itau.id), inter=str(inter.id))

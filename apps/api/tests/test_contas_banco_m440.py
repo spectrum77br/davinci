@@ -20,6 +20,7 @@ from app.models import (
     StoreInfoFlex,
     UserRole,
 )
+from tests.cadastro_conta_financeira import ligacoes
 
 URL = "/api/pricing/store-info"
 CNPJ_X, CNPJ_Y = "12345678000195", "98765432000198"
@@ -41,7 +42,14 @@ async def c(db, make_user, auth_as):
     db.add_all(empresas)
     await db.flush()
     bancos = [
-        Banco(company_id=e.id, banco=b, agencia="ag-777", conta="cc-888", nome=b.lower())
+        Banco(
+            company_id=e.id,
+            banco=b,
+            agencia="ag-777",
+            conta="cc-888",
+            nome=b.lower(),
+            **await ligacoes(db, b),  # M-1118
+        )
         for e, b in zip(empresas, ("Itaú", "Bradesco", "Caixa"), strict=True)
     ]
     db.add_all(bancos)
@@ -111,7 +119,14 @@ async def test_escolhe_troca_e_tira(client, db, c):
     await _ok(client, conta, (c.itau, "Itaú"), banco_id=c.itau)
     await _ok(client, conta, (c.itau, "Itaú"), observation="sem banco_id não mexe")
     await _ok(client, conta, (c.itau, "Itaú"), banco_id=c.itau)
-    outro = Banco(company_id=c.empresa_x, banco="Inter", agencia="1", conta="2", nome="x · inter")
+    outro = Banco(
+        company_id=c.empresa_x,
+        banco="Inter",
+        agencia="1",
+        conta="2",
+        nome="x · inter",
+        **await ligacoes(db, "Inter"),
+    )
     db.add(outro)
     await db.commit()
     await _ok(client, conta, (str(outro.id), "Inter"), banco_id=str(outro.id))

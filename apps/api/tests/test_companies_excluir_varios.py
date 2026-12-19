@@ -33,6 +33,7 @@ from app.routers import companies as rota_empresas
 from app.security.cipher import encrypt_bytes
 from app.security.senha_extra import require_empresas_unlock
 from app.services.excluir_varios import LIMITE, MOTIVO_LIMITE, MOTIVO_SEM_CONFERENCIA
+from tests.cadastro_conta_financeira import ligacoes
 
 URL = "/api/companies/excluir-varios"
 
@@ -64,6 +65,7 @@ async def _banco(db, empresa: Company) -> None:
             agencia="0001",
             conta="12345-6",
             nome="teste · banco",
+            **await ligacoes(db, "Banco de teste"),  # M-1118
         )
     )
     await db.commit()
