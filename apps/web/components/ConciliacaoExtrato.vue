@@ -448,6 +448,8 @@ onMounted(() => {
 <template>
   <div class="space-y-3">
     <div class="flex flex-wrap items-center gap-2 text-xs">
+      <!-- M-1122 (19/12/2026): a página põe aqui os filtros Plataforma e Conta -->
+      <slot name="filtros" />
       <div class="inline-flex items-center gap-1 rounded-md border bg-card px-1 py-0.5">
         <button type="button" class="rounded px-1 py-0.5 hover:bg-muted disabled:opacity-40" title="dia anterior" :disabled="!!dados?.inicio && dia <= dados.inicio" @click="dia = somaDias(dia, -1)"><ChevronLeft class="size-3.5" /></button>
         <input v-model="dia" type="date" :min="dados?.inicio" class="bg-transparent outline-none" />

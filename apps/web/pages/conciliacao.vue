@@ -491,6 +491,10 @@ const marketplacesVisiveis = computed(() => {
   const doCadastro = new Set(abas.map((m) => m.key))
   return [...abas, ...[...comLoja].filter((c) => !doCadastro.has(c)).sort().map((c) => ({ key: c, label: c }))]
 })
+// M-1122 (19/12/2026, Prévia 196): o filtro Plataforma do Extrato do dia e dos Pedidos lista as
+// mesmas plataformas em A–Z pelo nome. É uma CÓPIA: a ordem de marketplacesVisiveis (a do
+// cadastro) continua decidindo a plataforma que vem escolhida ao abrir.
+const plataformasDoFiltro = computed(() => [...marketplacesVisiveis.value].sort((a, b) => a.label.localeCompare(b.label, 'pt-BR', { sensitivity: 'base' })))
 // "De" padrão com todas as lojas: o início mais antigo entre elas
 const inicioDaAba = computed(() => lojasDaAba.value.map((l) => l.inicio).filter(Boolean).sort()[0] || '')
 const inicioPadrao = computed(() => (loja.value === TODAS ? inicioDaAba.value : lojaAtual.value?.inicio || ''))
@@ -1051,16 +1055,11 @@ await carregar()
         <button v-if="visao === 'pedidos'" type="button" class="inline-flex items-center gap-1 rounded-md border px-2.5 py-1.5 font-semibold hover:bg-muted" :disabled="exportando" @click="exportar()">
           <Download class="size-3.5" /> Excel
         </button>
-        <!-- 16/10 (Vinicius, "no Extrato não consigo trocar a loja"): o seletor de loja fica
-             no cabeçalho quando a visão não tem o filtro próprio (Extrato) -->
-        <label v-if="visao === 'extrato' && lojasDaAba.length" class="inline-flex items-center gap-1 rounded-md border bg-card px-2 py-1">
-          <span class="font-semibold text-muted-foreground">Conta</span>
-          <select v-model="loja" class="bg-transparent outline-none">
-            <option v-for="l in lojasDaAba" :key="l.conta" :value="l.conta">{{ l.nome || l.conta }}</option>
-          </select>
-        </label>
-        <span v-else-if="!semMarketplace && loja === TODAS" class="text-muted-foreground"><b>{{ lojaRotulo }}</b></span>
-        <span v-else-if="!semMarketplace && lojaAtual" class="text-muted-foreground">conta <b>{{ nomeDaConta(loja) }}</b></span>
+        <!-- M-1122 (19/12/2026): o menu Conta do Extrato do dia saiu daqui e foi para a barra de
+             filtros dele (slot "filtros", junto do Plataforma). Os dois textos abaixo são só dos
+             Pedidos; o 1º é v-if (sem ele, viraria o v-else do botão Excel). -->
+        <span v-if="visao === 'pedidos' && loja === TODAS" class="text-muted-foreground"><b>{{ lojaRotulo }}</b></span>
+        <span v-else-if="visao === 'pedidos' && lojaAtual" class="text-muted-foreground">conta <b>{{ nomeDaConta(loja) }}</b></span>
         <button v-if="canEdit && tab === 'amazon' && visao !== 'gerente'" type="button" class="inline-flex items-center gap-1 rounded-md border px-2.5 py-1.5 font-semibold hover:bg-muted" title="Token do Melhor Envio (frete pago nos envios próprios)" @click="abrirTokenMe()">
           <KeyRound class="size-3.5" /> Melhor Envio
         </button>
@@ -1083,7 +1082,24 @@ await carregar()
 
     <ConciliacaoResumo v-if="visao === 'resumo'" :can-edit="canEdit" @abrir-extrato="abrirExtrato" @ver-pedidos="verPedidos" @sincronizar="sincronizarLoja" @buscar-transacoes="buscarTransacoes" />
 
-    <ConciliacaoExtrato v-if="visao === 'extrato'" v-model:dia="extratoDia" :loja="loja" :integration-id="lojaAtual?.integration_id" :plataforma="tab" :can-edit="canEdit" @ver-pedido="verPedido" />
+    <ConciliacaoExtrato v-if="visao === 'extrato'" v-model:dia="extratoDia" :loja="loja" :integration-id="lojaAtual?.integration_id" :plataforma="tab" :can-edit="canEdit" @ver-pedido="verPedido">
+      <!-- M-1122: Plataforma e Conta na barra de filtros do Extrato do dia. Uma conta por vez (sem
+           "Todas as contas"); trocar a plataforma escolhe a 1ª conta dela pelo watch(tab). -->
+      <template #filtros>
+        <label class="inline-flex items-center gap-1 rounded-md border bg-card px-2 py-1">
+          <span class="font-semibold text-muted-foreground">Plataforma</span>
+          <select v-model="tab" class="bg-transparent outline-none">
+            <option v-for="m in plataformasDoFiltro" :key="m.key" :value="m.key">{{ m.label }}</option>
+          </select>
+        </label>
+        <label v-if="lojasDaAba.length" class="inline-flex items-center gap-1 rounded-md border bg-card px-2 py-1">
+          <span class="font-semibold text-muted-foreground">Conta</span>
+          <select v-model="loja" class="bg-transparent outline-none">
+            <option v-for="l in lojasDaAba" :key="l.conta" :value="l.conta">{{ l.nome || l.conta }}</option>
+          </select>
+        </label>
+      </template>
+    </ConciliacaoExtrato>
 
     <ConciliacaoFechamento v-if="visao === 'fechamento'" v-model:loja="loja" :lojas="lojas" @abrir-extrato="abrirExtrato" />
 
@@ -1095,6 +1111,13 @@ await carregar()
     <template v-if="visao === 'pedidos'">
     <div v-if="avisoPedido" class="rounded-md border border-amber-300 bg-amber-50 px-3 py-2 text-xs text-amber-800 dark:bg-amber-950/20 dark:text-amber-300">{{ avisoPedido }}</div>
     <div class="flex flex-wrap items-center gap-2 text-xs">
+      <!-- M-1122: Plataforma antes de Conta (A–Z pelo nome); o watch(tab) escolhe a conta -->
+      <label class="inline-flex items-center gap-1 rounded-md border bg-card px-2 py-1">
+        <span class="font-semibold text-muted-foreground">Plataforma</span>
+        <select v-model="tab" class="bg-transparent outline-none">
+          <option v-for="m in plataformasDoFiltro" :key="m.key" :value="m.key">{{ m.label }}</option>
+        </select>
+      </label>
       <label class="inline-flex items-center gap-1 rounded-md border bg-card px-2 py-1">
         <span class="font-semibold text-muted-foreground">Conta</span>
         <select v-model="loja" class="bg-transparent outline-none">
