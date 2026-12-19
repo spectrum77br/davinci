@@ -66,7 +66,7 @@ Resolvo sozinho o que o playbook cobre. "Precisa de humano" é para: senha, cód
 - CAPTCHA: sigo a regra do manual dos gerentes (o que o Eduardo liberou em 07/12/2026 e nada além). Quebra-cabeça para a loja.
 - Fecho só o perfil que eu abri (`entrar.py --sair`).
 - A tela do Mac mini fica com o robô de anúncios dos 25 aos 35 minutos de cada hora: não uso a tela nesse intervalo.
-- Perfis que não se abrem: os da lista do `MANUAL-DO-GERENTE.md`. O 135 (KFA Amazon) o Marco liberou para chamados em 14/12/2026.
+- Perfis que não se abrem: os da lista do `MANUAL-DO-GERENTE.md`. O 135 (KFA Amazon) o Marco liberou para chamados em 14/12/2026, mas o manual dos gerentes de 18/12/2026 voltou a listar: não abro até ele ou o Eduardo dizer de novo.
 
 ## Relatório
 

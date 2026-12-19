@@ -114,7 +114,7 @@ Os números abaixo são o padrão. O Marco decidiu em 14/12/2026: **o limite val
 - Depois de decisão final: 1 recurso formal.
 - **Frete do Mercado Livre**: no máximo 3 consultas novas por conta por dia, nenhuma se a conta já tem consulta de frete aberta, e **uma por anúncio**, não uma por venda (ver playbook do ML).
 - Aceitar proposta parcial da plataforma: só quando ela cobre 70% ou mais do valor pedido, ou quando a escada já acabou. Abaixo disso, `humano`.
-- Não abrir perfil da lista "não mexer" do `MANUAL-DO-GERENTE.md` (o 135, KFA Amazon, está liberado para chamados desde 14/12/2026).
+- Não abrir perfil da lista "não mexer" do `MANUAL-DO-GERENTE.md` (o 135, KFA Amazon, está nela: o Marco liberou para chamados em 14/12/2026, mas o manual dos gerentes de 18/12/2026 voltou a listar; não abrir até ele ou o Eduardo dizer de novo).
 - Não usar a tela dos 25 aos 35 minutos de cada hora (robô de anúncios).
 - Parar na loja se ela pedir senha, código, rosto, termo, pagamento ou conta nova.
 

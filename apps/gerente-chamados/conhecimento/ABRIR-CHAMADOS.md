@@ -229,7 +229,7 @@ Quando o caso ou a tela mostrar "Envie evidências até DD-MM-AAAA… Upload Evi
 1. `python3 ferramentas/abrir.py provas --id <chamado_id>` e **olhe as fotos** em `tmp/<pedido>/`. Escolha até 3 que provem o caso: etiqueta da devolução (com o nº da solicitação), o que veio dentro, a tela bloqueada, o IMEI. Diferentes entre si e nítidas. Nenhuma prova o caso: `humano`, dizendo qual foto falta.
 2. Abra o perfil (`entrar.py`) e pegue o endereço com `ferramentas/tela <perfil> ws`.
 3. Olhar: `python3 ferramentas/evidencia.py conferir --ws <ws> --pedido <pedido_marketplace>` (diz se a prova está pendente e até quando).
-4. Ensaio: `python3 ferramentas/evidencia.py enviar --ws <ws> --pedido <pedido_marketplace> --arquivos a.jpg,b.jpg,c.jpg` (anexa, confere e sai por "Voltar", sem enviar). Precisa voltar `anexadas: 3`, `erro: null`.
+4. Ensaio: `python3 ferramentas/evidencia.py enviar --ws <ws> --pedido <pedido_marketplace> --arquivos a.jpg,b.jpg,c.jpg` (anexa, confere e sai por "Voltar", sem enviar). Precisa voltar `anexadas: 3`, `erro: null`. **Com vídeo na lista ele desiste** ("as fotos não subiram todas"), porque só conta miniatura de foto (visto em 18/12/2026): até o conserto, anexar pela tela e conferir no print.
 5. De verdade: o mesmo com `--de-verdade --print tmp/<pedido>/enviado.png`. Só vale se voltar `enviado: true` e `depois.pendente: false`.
 6. `trabalho.py decidir` com `esperar` ("evidência enviada: <quais fotos>; em análise até dd/mm") e fechar o perfil.
 
