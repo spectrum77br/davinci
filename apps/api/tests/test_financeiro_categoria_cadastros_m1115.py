@@ -42,6 +42,7 @@ from app.erp_local import bling_categories
 from app.historico import nomes
 from app.historico import sql as historico_sql
 from app.models import Base, Company, GerenteAgente, HistoricoAlteracao, HistoricoEvento, UserRole
+from app.models.centro_custo import CentroCusto
 from app.models.financeiro_contas import (
     TIPO_ANTIGO,
     FinanceiroAgente,
@@ -675,19 +676,22 @@ async def test_inativo_nao_se_escolhe_e_quem_ja_tem_continua(client, db, make_us
         assert (r.status_code, r.json()["detail"]["code"]) == (422, code)
 
 
-async def _parceiro_e_empresa(db: AsyncSession) -> tuple[str, str]:
+async def _parceiro_e_empresa(db: AsyncSession) -> tuple[str, str, str]:
+    """O parceiro, a empresa e o centro de custo (a Pagar pede o centro desde a M-1120)."""
     empresa = Company(razao_social="EMPRESA FALSA M1115 LTDA", apelido=f"m1115-{uuid4().hex[:4]}")
     parceiro = FinanceiroAgente(nome="parceiro m1115")
-    db.add_all([empresa, parceiro])
+    centro = CentroCusto(nome="Centro m1115")
+    db.add_all([empresa, parceiro, centro])
     await db.commit()
-    return str(parceiro.id), str(empresa.id)
+    return str(parceiro.id), str(empresa.id), str(centro.id)
 
 
-def _conta(parceiro: str, empresa: str, categoria: str) -> dict:
+def _conta(parceiro: str, empresa: str, categoria: str, centro: str) -> dict:
     return {
         "agente_id": parceiro,
         "company_id": empresa,
         "categoria_id": categoria,
+        "centro_custo_id": centro,
         "vencimento": "2027-01-10",
         "valor": "100.00",
     }
@@ -698,7 +702,7 @@ async def test_aparece_em_decide_a_aba_e_a_recusa_diz_os_tipos(client, db, make_
     duas; a recusa lista os tipos ativos do cadastro (os da aba antes, os das duas depois, A–Z)."""
     await _admin(make_user, auth_as)
     tipos = await _tipos_da_carga(db)
-    parceiro, empresa = await _parceiro_e_empresa(db)
+    parceiro, empresa, centro = await _parceiro_e_empresa(db)
 
     async def categoria(nome: str, tipo_id: str) -> str:
         r = await client.post(CATEGORIAS, json={"nome": nome, "tipo_id": tipo_id})
@@ -708,7 +712,7 @@ async def test_aparece_em_decide_a_aba_e_a_recusa_diz_os_tipos(client, db, make_
     vendas = await categoria("Vendas em marketplace", tipos["receita"])
     aluguel = await categoria("Aluguel", tipos["despesa"])
     # Com os três da carga, as frases de antes.
-    r = await client.post(PAGAR, json=_conta(parceiro, empresa, vendas))
+    r = await client.post(PAGAR, json=_conta(parceiro, empresa, vendas, centro))
     assert (r.status_code, r.json()["detail"]) == (
         422,
         {
@@ -716,7 +720,7 @@ async def test_aparece_em_decide_a_aba_e_a_recusa_diz_os_tipos(client, db, make_
             "mensagem": "Na conta a pagar, escolha uma categoria de despesa ou fora do resultado.",
         },
     )
-    r = await client.post(RECEBER, json=_conta(parceiro, empresa, aluguel))
+    r = await client.post(RECEBER, json=_conta(parceiro, empresa, aluguel, centro))
     assert r.json()["detail"]["mensagem"] == (
         "Na conta a receber, escolha uma categoria de receita ou fora do resultado."
     )
@@ -728,17 +732,18 @@ async def test_aparece_em_decide_a_aba_e_a_recusa_diz_os_tipos(client, db, make_
     ).json()
     cdb = await categoria("CDB", inv["id"])
     for rota in (PAGAR, RECEBER):
-        r = await client.post(rota, json=_conta(parceiro, empresa, cdb))
+        r = await client.post(rota, json=_conta(parceiro, empresa, cdb, centro))
         assert r.status_code == 201, (rota, r.text)
-    r = await client.post(PAGAR, json=_conta(parceiro, empresa, vendas))
+    r = await client.post(PAGAR, json=_conta(parceiro, empresa, vendas, centro))
     assert r.json()["detail"]["mensagem"] == (
         "Na conta a pagar, escolha uma categoria de despesa, fora do resultado ou investimento."
     )
     # O inativo sai da frase (a categoria dele continua valendo).
     await client.patch(f"{TIPOS}/{inv['id']}", json={"ativo": False})
-    r = await client.post(PAGAR, json=_conta(parceiro, empresa, vendas))
+    r = await client.post(PAGAR, json=_conta(parceiro, empresa, vendas, centro))
     assert r.json()["detail"]["mensagem"].endswith("de despesa ou fora do resultado.")
-    assert (await client.post(PAGAR, json=_conta(parceiro, empresa, cdb))).status_code == 201
+    r = await client.post(PAGAR, json=_conta(parceiro, empresa, cdb, centro))
+    assert r.status_code == 201, r.text
 
     # O /contas/opcoes e o GET da categoria: os campos novos e os de antes.
     o = {c["nome"]: c for c in (await client.get(OPCOES)).json()["categorias"]}
