@@ -22,11 +22,13 @@ for f in MANUAL-DO-GERENTE-DE-MARKETING.md LINHA-CRIATIVA.md JUIZ-DE-VIDEO.md PR
          PAPEL-RADAR.md PAPEL-ROTEIRO.md PAPEL-IMAGEM.md PAPEL-VIDEO.md PAPEL-PUBLICACAO.md \
          PAPEL-METRICAS.md PAPEL-JUIZ.md base/titulos.txt base/ESTUDO-2026-12-16.md base/roteiros-que-renderam.txt \
          ferramentas/portal.py ferramentas/fase.py ferramentas/creditos.py ferramentas/criar_senha.py \
-         ferramentas/olhar_video.py ferramentas/olhar_video_mac.swift ferramentas/teste_plantao.py; do
+         ferramentas/olhar_video.py ferramentas/olhar_video_mac.swift ferramentas/teste_plantao.py \
+         ferramentas/ouvir_video.py ferramentas/ouvir_video_mac.swift ferramentas/teste_ouvir.py; do
   [ -s "$P/$f" ] || { echo "faltou $f no pacote" >&2; exit 1; }
 done
 python3 "$P/ferramentas/teste_ferramentas.py" >/dev/null || { echo "o teste das ferramentas falhou" >&2; exit 1; }
 python3 "$P/ferramentas/teste_plantao.py" >/dev/null || { echo "o teste do plantão falhou" >&2; exit 1; }
+python3 "$P/ferramentas/teste_ouvir.py" >/dev/null || { echo "o teste da transcrição da fala falhou" >&2; exit 1; }
 rm -rf "$P/estado" "$P/plantao" "$P/dados"   # o que os testes possam ter deixado; o pacote não leva estado
 find "$P" -name "__pycache__" -type d -prune -exec rm -rf {} +
 (cd "$P" && find . -type f ! -name SHA256.txt | sort | xargs shasum -a 256 > SHA256.txt)

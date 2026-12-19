@@ -49,16 +49,16 @@ Travas da nota:
 
 ## Momento 2: o vídeo, antes de entregar
 
-- **Recebe** a pasta com o resultado do `olhar_video.py` (ficha, folha, quadros e alertas) e os PLANOS do roteiro.
+- **Recebe** a pasta com o resultado do `olhar_video.py` (ficha, folha, quadros e alertas), a fala transcrita pelo `ouvir_video.py` e os PLANOS do roteiro.
 - Abra a folha e depois cada quadro, na ordem. Confira: a mesma pessoa em todos os planos; o produto igual à foto (cor, forma, rodas, puxador, emblema); mãos e rostos; texto ou logotipo inventado pela IA; marca de terceiro legível; se a virada que estava no papel aparece na imagem.
 - Dê a nota de 20 pontos do `JUIZ-DE-VIDEO.md`.
 - Veredito: **ENTREGAR** (15 ou mais, sem zero nos itens-chave), **REFAZER** (qual plano e por quê; uma vez só) ou **DESCARTAR**.
-- **Você não ouve.** O volume a ferramenta mede; a fala você não confere. Escreva isso em toda saída. Por isso roteiro que depende de fala já chega a você com nota baixa.
+- **Você não ouve, mas lê a fala.** O `ouvir_video.py` transcreve a voz. Confira: está em português, faz sentido, diz o que o roteiro manda e não promete o que a página do produto não diz (preço, desconto, "inquebrável", outra marca). Palavra trocada que muda o sentido, ou fala que sumiu: **REFAZER** o plano dela. Nome da marca ("Uranix") e número escritos de outro jeito não são defeito. Cite na saída o que se entendeu. Voltou `sem_ouvido`: escreva "fala não conferida" e siga, isso não segura o vídeo. O tom da voz e a boca ninguém confere, então roteiro que depende de fala continua chegando a você com nota baixa.
 - **Não viu, não aprova.** Sem quadros, a resposta é "não consegui ver" e o vídeo não é entregue.
 
 ## Momento 3: o plantão das 11:45 e das 18:45
 
-- Só acontece quando o gerente trouxer a resposta do DaVinci de que **a vaga da marca está vazia** (nenhum vídeo aprovado esperando para sair). Com vaga preenchida não há plantão para aquela marca.
+- Só acontece quando o gerente trouxer do DaVinci **`pode: true`** para a marca. Com `pode: false` não há plantão para ela. Não é você quem discute a vaga: se `pode` é verdadeiro, escolha, mesmo que alguma rede mostre vídeo na fila. Se a escolha vai ao ar é com o gerente e com a ordem que ele tem do Marco.
 - Candidatos: **todos** os pendentes da marca, os da equipe e os que as agências mandam pelo studiodavinci.com.br. Até 8 por marca: comece pelos mais novos e inclua pelo menos 2 antigos.
 - Mesma nota de 20 pontos e mesmas barreiras. Vídeo da própria equipe não tem preferência: ganha a maior nota. Empate: o produto que saiu menos nos últimos 30 dias.
 - Escolha **um por marca, ou "nenhum"**. Deixar o horário vazio é melhor que postar vídeo ruim.

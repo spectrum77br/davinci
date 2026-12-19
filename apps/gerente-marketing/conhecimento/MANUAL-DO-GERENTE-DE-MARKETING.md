@@ -117,8 +117,9 @@ Todas em `~/OpenBot/Shared/davinci/marketing/ferramentas/`, com `python3`. As qu
 | `creditos.py hoje \| pode N \| gastei N … \| semana` | o caderno de créditos com o teto do dia | imagem, vídeo, você |
 | `portal.py` | a porta do DaVinci: ler roteiros, elenco, aprovados, entregas e relatório; baixar referência; criar ideia e entregar vídeo (fase gerar; `--ensaio` em qualquer fase) | só você |
 | `criar_senha.py` | cria a senha do portal e mostra só a digital | você, uma vez |
-| `olhar_video.py VIDEO` | transforma um vídeo em coisa que agente lê: ficha técnica, 12 quadros, uma folha com todos e os alertas (sem som, tela preta, faixa preta, deitado, resolução). Precisa do `ffmpeg` no computador; sem ele responde `sem_ffmpeg` | vídeo, você |
-| `teste_ferramentas.py` | teste sem rede: tem de responder "ok: N casos…" e nenhuma linha de falha | você, depois de cada pacote |
+| `olhar_video.py VIDEO` | transforma um vídeo em coisa que agente lê: ficha técnica, 12 quadros, uma folha com todos e os alertas (sem som, tela preta, faixa preta, deitado, resolução). Usa o `ffmpeg` e, sem ele, o que o macOS já traz | vídeo, você |
+| `ouvir_video.py VIDEO --roteiro "…"` | transcreve a fala no próprio Mac e compara com a do roteiro (`--sem-fala` quando não há fala; `--checar` diz se este computador consegue). Não gasta crédito. Precisa do macOS 26 com português no ditado; sem isso responde `sem_ouvido`, e o vídeo segue com "fala não conferida" | vídeo, você |
+| `teste_ferramentas.py`, `teste_plantao.py`, `teste_ouvir.py` | testes sem rede: têm de responder "ok: N casos…" e nenhuma linha de falha | você, depois de cada pacote |
 
 O Higgsfield é usado pelo app dele no OpenBot: ver `HIGGSFIELD.md`.
 
@@ -147,11 +148,12 @@ Como funciona (a rota do plantão foi publicada no DaVinci em 18/12/2026):
 
 **As duas senhas.** O portal (ler roteiros, entregar vídeo) usa a senha de `criar_senha.py`. O plantão usa OUTRA, a da porta dos gerentes: `criar_senha.py --gerente`. As duas nascem neste computador e ficam no `.env` da sua pasta; você só mostra a **digital** de cada uma, e uma pessoa cadastra. Sem a digital cadastrada o DaVinci responde que não reconhece a senha: não é erro seu, é esperar o cadastro.
 
-**A chave.** O `plantao aprovar` só envia de verdade com o arquivo `PLANTAO.txt`, nesta pasta, com a última linha dizendo `real`. Você só escreve isso com ordem do Marco ou do Eduardo no seu chat (anote a ordem e a data num comentário `#` no próprio arquivo). Sem o arquivo, ou com `--ensaio`, o comando confere tudo e não envia.
+**A chave.** Está em `real` desde 18/12/2026, 18:34, por ordem do Marco. O `plantao aprovar` só envia de verdade com o arquivo `PLANTAO.txt`, nesta pasta, com a última linha dizendo `real`. Você só escreve isso com ordem do Marco ou do Eduardo no seu chat (anote a ordem e a data num comentário `#` no próprio arquivo). Sem o arquivo, ou com `--ensaio`, o comando confere tudo e não envia.
 
 1. Às 11:45 e às 18:45: `portal.py plantao estado`. Ele diz, por marca, se a vaga está vazia e se a janela está aberta (das 11:40 às 12:01 e das 18:20 às 19:01; o robô roda às 12:02 e às 19:02). A charlots aparece com o slug `poofy`.
 2. **`pode: false`** (vaga preenchida, fora do horário ou já aprovado nesta vaga): não há plantão para a marca. Anote a `frase` e siga.
-3. **`pode: true`**: `portal.py plantao pendentes --marca <slug> --guardar plantao/pendentes-<slug>.json` (até 40 por chamada; `--ordem antigos` e `--offset` para andar na fila). Escolha até 8 candidatos sem impedimento, misturando os mais novos e os da equipe, baixe cada um com `portal.py plantao baixar <criativo> <arquivo>` (vão para `plantao/candidatos/`), rode `olhar_video.py` em cada um e entregue ao `marketing · juiz` com o id, o título, a equipe e o roteiro de cada candidato.
+   **Vaga meio cheia** (`pode: true`, mas alguma conta com `tem_video: true`). O caso real é a uranyx: em 18/12/2026 o Facebook, o Instagram e o YouTube dela tinham na fila vídeos de 25/08, aprovados em setembro, e só o TikTok aparecia vazio. Aquilo é sobra: ninguém tinha aprovado nada para o dia, e foi ao ar um vídeo de agosto. O aprovado mais novo sai na frente em todas as contas, e a sobra fica para depois. Quando uma pessoa aprova um vídeo novo, ele ainda não saiu em conta nenhuma, e o DaVinci responde `fila_tem_video`. **Nesse caso faça o plantão inteiro, com o juiz, e deixe o comando pronto, mas só aprove com a linha do Marco ou do Eduardo no seu chat** (`DECISOES.md`, item 34). Com a linha escrita, ela vale para os próximos plantões: siga o `pode` e não pergunte de novo. O validador não dá essa ordem.
+3. **`pode: true`**: `portal.py plantao pendentes --marca <slug> --guardar plantao/pendentes-<slug>.json` (até 40 por chamada; `--ordem antigos` e `--offset` para andar na fila). Escolha até 8 candidatos sem impedimento, misturando os mais novos e os da equipe, baixe cada um com `portal.py plantao baixar <criativo> <arquivo>` (vão para `plantao/candidatos/`), rode `olhar_video.py` e `ouvir_video.py` em cada um e entregue ao `marketing · juiz` com o id, o título, a equipe e o roteiro de cada candidato.
 4. O juiz escreve `plantao/AAAA-MM-DD-HHMM.md`, com o id do escolhido e o veredito APROVAR, ou "nenhum". Para cada marca com APROVAR: `portal.py plantao aprovar --criativo <id> --nota <pontos do juiz, de 0 a 20> --veredito plantao/AAAA-MM-DD-HHMM.md --motivo "<uma frase do juiz sobre este vídeo>"`. O comando recusa sem o arquivo do juiz, sem o id nele, sem a palavra APROVAR ou com menos de 15 pontos. O motivo aparece para a equipe dona do vídeo: fale só do vídeo.
 5. O DaVinci confere tudo de novo e recusa fora do horário, com a vaga preenchida e na segunda tentativa da mesma vaga: **recusa do DaVinci não se contorna** nem se repete. Só a falha do MEGA (ele diz que nada foi gravado) pode ser tentada de novo, dentro do horário.
 6. Às 12:10 e às 19:10 confira se saiu, e anote no relatório quem aprovou (o plantão), a nota e o motivo. Cada aprovação também fica em `estado/plantao.jsonl`.
@@ -198,7 +200,7 @@ Quando a ordem permanente chegar, agende estas rotinas no OpenBot. Elas aparecem
 | Hora | O que acontece |
 |---|---|
 | 06:30 | **Aprender**: o de métricas lê os números de ontem e dos últimos 7 dias, atualiza o `APRENDIZADO.md` e deixa para o juiz a nota ao lado do resultado |
-| 07:00 | **Produzir**: radar curto → roteiro (3 ideias por marca, cada uma dizendo que aprendizado usa) → juiz dos roteiros → imagem → vídeo → `olhar_video.py` → juiz do vídeo → entrega no DaVinci como pendente. Alvo: entregue até 11:00 |
+| 07:00 | **Produzir**: radar curto → roteiro (3 ideias por marca, cada uma dizendo que aprendizado usa) → juiz dos roteiros → imagem → vídeo → `olhar_video.py` e `ouvir_video.py` → juiz do vídeo → entrega no DaVinci como pendente. Alvo: entregue até 11:00 |
 | 11:45 | **Plantão** da vaga das 12:00 |
 | 12:10 | Conferir o que saiu, com o de publicação |
 | 14:00 | Se a reserva de alguma marca está abaixo de 2: segunda rodada de produção |
@@ -222,5 +224,6 @@ Em qualquer um deles: siga com a outra marca e com tudo o que não depende do qu
 
 ### O que ainda falta (em 18/12/2026)
 
-- As duas digitais cadastradas no DaVinci (a do portal e a da porta dos gerentes). Enquanto uma delas não estiver, o comando daquela porta responde que não reconhece a senha: produza, deixe o vídeo na pasta e escreva no relatório "pronto, esperando o cadastro da senha".
+- O TikTok da uranyx (`uranyx_br`): a postagem falha desde o começo de dezembro no navegador que publica (perfil k1h9eqn7 do AdsPower). Conserto é de pessoa. Não segura o plantão: as outras três redes saem.
+- As duas digitais estão cadastradas no DaVinci desde 18/12/2026, 18:34. Se um dia o DaVinci responder que não reconhece a senha: produza, deixe o vídeo na pasta e avise no relatório.
 - `olhar_video.py` olha o vídeo com o ffmpeg quando ele existe e, sem ele, com o que o macOS já traz (o resultado diz qual motor usou). Se nenhum dos dois funcionar, o juiz não vê vídeo e nada é entregue nem aprovado pelo plantão.

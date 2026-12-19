@@ -24,7 +24,7 @@ Leia também o `HIGGSFIELD.md`.
    - O personagem continua o mesmo do começo ao fim? O rosto não derrete, não troca?
    - O produto mantém forma, cor e marca? Não aparece peça inventada?
    - Mãos, objetos e fundo sem deformação visível?
-   - O movimento é o da ficha? A fala, se houver, está em português e bate com a boca?
+   - O movimento é o da ficha? A fala, se houver, está em português e bate com o roteiro? Rode `python3 ferramentas/ouvir_video.py <vídeo> --roteiro "<a fala da ficha>"` (ou `--sem-fala`) e leia o que se entendeu. Fala que saiu errada se conserta refazendo só o plano dela.
    - Nenhuma marca-d'água, logotipo de terceiro ou texto torto?
 6. Saiu errado: até **2 tentativas a mais** por cena, mudando o prompt ou o modelo (diga o que mudou). Na terceira, pare e devolva ao gerente.
 7. **Vídeo final.** Uma cena só: o arquivo dela é o `final.mp4`. Mais de uma: junte na ordem da ficha com a ferramenta de edição do Higgsfield, se o app tiver, ou com o `ffmpeg` deste computador, se existir. Não existe nenhum dos dois: entregue as cenas separadas e diga isso. Não instale programa.

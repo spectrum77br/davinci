@@ -10,8 +10,8 @@ que dá para ler:
   folha     uma imagem só com todos os quadros lado a lado, na ordem
   alertas   os defeitos que o computador mede sozinho (lista abaixo)
 
-O que ela NÃO faz: não ouve a fala (não transcreve), não diz se a história faz sentido
-e não reconhece rosto nem produto. Isso é de quem lê os quadros, um por um.
+O que ela NÃO faz: não ouve a fala (quem transcreve é a ouvir_video.py), não diz se a
+história faz sentido e não reconhece rosto nem produto. Isso é de quem lê os quadros, um por um.
 
 Para olhar, ela usa um de dois motores, e a resposta diz qual foi na chave "motor":
 
@@ -319,7 +319,12 @@ def escolher_motor() -> str:
 
 
 def _olho_compilado() -> Path | None:
-    """O olhar_video_mac.swift compilado, guardado em <pacote>/estado/cache/.
+    """O olhar_video_mac.swift compilado (ver compilar)."""
+    return compilar(OLHO_DO_MAC)
+
+
+def compilar(fonte: Path) -> Path | None:
+    """Um .swift do pacote compilado, guardado em <pacote>/estado/cache/ (o ouvir_video.py também usa).
 
     Compila na primeira vez (e de novo quando o .swift ou o macOS mudam). Compilado ele responde
     em 1 segundo; rodado direto com "swift" leva vários. Se não der para compilar ou guardar,
@@ -331,15 +336,15 @@ def _olho_compilado() -> Path | None:
     if not swiftc:
         return None
     try:
-        marca = hashlib.sha256(OLHO_DO_MAC.read_bytes()).hexdigest()[:12]
+        marca = hashlib.sha256(fonte.read_bytes()).hexdigest()[:12]
         pasta = porteiro.pasta_pacote() / "estado" / "cache"
-        deste_mac = f"olhar_video_mac-{platform.machine()}-"
+        deste_mac = f"{fonte.stem}-{platform.machine()}-"
         pronto = pasta / f"{deste_mac}{platform.mac_ver()[0]}-{marca}"
         if pronto.is_file() and os.access(pronto, os.X_OK):
             return pronto
         pasta.mkdir(parents=True, exist_ok=True)
         provisorio = pasta / f".{pronto.name}.{os.getpid()}"
-        r = _roda([swiftc, "-O", "-o", str(provisorio), str(OLHO_DO_MAC)], 900)
+        r = _roda([swiftc, "-O", "-o", str(provisorio), str(fonte)], 900)
         if r.returncode != 0 or not provisorio.is_file():
             if provisorio.exists():
                 provisorio.unlink()
@@ -518,7 +523,7 @@ def olhar(arquivo: Path, saida: Path | None, quantos: int) -> dict:
         },
         "quadros": quadros,
         "folha": folha,
-        "falta_voce": "Ler cada quadro e a folha. Esta ferramenta não ouve a fala nem julga a história.",
+        "falta_voce": "Ler cada quadro e a folha. Esta ferramenta não julga a história nem ouve a fala: para a fala, rode a ouvir_video.py.",
     }
     if not quadros:
         resultado["alertas"].append("nao_consegui_tirar_quadros")
