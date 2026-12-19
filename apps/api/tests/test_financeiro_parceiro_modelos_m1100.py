@@ -41,6 +41,7 @@ from app.models.financeiro_contas import (
     FinanceiroCategoria,
 )
 from app.services import gerente_rotas
+from tests import financeiro_categoria_apoio as cat_apoio
 
 _RAIZ = Path(__file__).resolve().parent.parent
 _MIGRATION = _RAIZ / "alembic" / "versions" / "0701_financeiro_parceiro_modelos.py"
@@ -59,7 +60,7 @@ async def _limpar(db: AsyncSession) -> None:
     await db.execute(update(FinanceiroAgente).values(modelo_id=None))
     await db.execute(delete(FinanceiroAgente))
     await db.execute(delete(FinanceiroAgenteModelo))
-    await db.execute(delete(FinanceiroCategoria).where(FinanceiroCategoria.parent_id.is_not(None)))
+    await db.execute(delete(FinanceiroCategoria).where(FinanceiroCategoria.grupo_id.is_not(None)))
     await db.execute(delete(FinanceiroCategoria))
     await db.commit()
 
@@ -166,6 +167,8 @@ async def _rascunho_de_antes(db: AsyncSession, modelo: str, r: str) -> None:
         await db.execute(
             text(f'CREATE TABLE "{r}".{tabela} (LIKE "{modelo}".{tabela} INCLUDING ALL)')
         )
+    # M-1115: a categoria como era antes da 0711 (o grupo = outra categoria, o tipo da lista fixa).
+    await cat_apoio.categorias_de_antes_da_0711(db, r)
     mo = f'"{r}".financeiro_agente_modelos'
     for (indice,) in (
         await db.execute(
@@ -378,12 +381,16 @@ async def test_0701_junta_reaponta_carga_e_fica_igual_ao_model(db: AsyncSession,
 
 
 async def _categorias(db: AsyncSession) -> dict[str, str]:
-    compras = FinanceiroCategoria(nome="Compras", tipo="despesa")
-    outros = FinanceiroCategoria(nome="Outros", tipo="despesa", ativa=False)
+    despesa = await cat_apoio.tipo_id(db, "despesa")
+    compras = FinanceiroCategoria(nome="Compras", tipo_id=despesa)
+    outros = FinanceiroCategoria(nome="Outros", tipo_id=despesa, ativa=False)
     db.add_all([compras, outros])
     await db.flush()
-    importado = FinanceiroCategoria(nome="IMPORTADO", tipo="despesa", parent_id=compras.id)
-    frete = FinanceiroCategoria(nome="Frete", tipo="despesa")
+    # M-1115: o grupo é o cadastro do Grupo (antes, a categoria Compras).
+    importado = FinanceiroCategoria(
+        nome="IMPORTADO", tipo_id=despesa, grupo_id=await cat_apoio.grupo_id(db, "Compras")
+    )
+    frete = FinanceiroCategoria(nome="Frete", tipo_id=despesa)
     db.add_all([importado, frete])
     await db.commit()
     return {

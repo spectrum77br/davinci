@@ -33,9 +33,15 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.historico import nomes
 from app.models import Company, GerenteAgente, ImportLote, UserRole
 from app.models.centro_custo import CentroCusto
-from app.models.financeiro_contas import FinanceiroAgente, FinanceiroCategoria, FinanceiroConta
+from app.models.financeiro_contas import (
+    FinanceiroAgente,
+    FinanceiroCategoria,
+    FinanceiroCategoriaGrupo,
+    FinanceiroConta,
+)
 from app.models.financeiro_juncoes import FinanceiroJuncao
 from app.services import financeiro_lancar, gerente_api, gerente_regras, gerente_rotas
+from tests import financeiro_categoria_apoio as cat_apoio
 
 pytestmark = pytest.mark.asyncio
 
@@ -51,9 +57,12 @@ async def _limpar(db: AsyncSession) -> None:
     await db.execute(delete(FinanceiroConta))
     teste = FinanceiroCategoria.nome.startswith(PREFIXO)
     await db.execute(
-        delete(FinanceiroCategoria).where(teste, FinanceiroCategoria.parent_id.is_not(None))
+        delete(FinanceiroCategoria).where(teste, FinanceiroCategoria.grupo_id.is_not(None))
     )
     await db.execute(delete(FinanceiroCategoria).where(teste))
+    await db.execute(
+        delete(FinanceiroCategoriaGrupo).where(FinanceiroCategoriaGrupo.nome.startswith(PREFIXO))
+    )
     await db.commit()
 
 
@@ -83,10 +92,13 @@ async def cena(db: AsyncSession, make_user) -> dict:
     """A empresa compradora, a categoria Compras › IMPORTADO, o centro Mala, o parceiro sugerido
     (o da linha DUIMP), o escolhido, um inativo e o lote mala04 com o nº da DUIMP."""
     empresa = Company(razao_social="EMPRESA FALSA M1108 LTDA", apelido=f"m1108-{uuid4().hex[:4]}")
-    grupo = FinanceiroCategoria(nome=f"{PREFIXO}Compras", tipo="despesa")
+    # M-1115: o grupo Compras é o cadastro do Grupo (antes, uma categoria).
+    grupo = FinanceiroCategoriaGrupo(nome=f"{PREFIXO}Compras")
     db.add_all([empresa, grupo])
     await db.flush()
-    importado = FinanceiroCategoria(nome=f"{PREFIXO}IMPORTADO", tipo="despesa", parent_id=grupo.id)
+    importado = FinanceiroCategoria(
+        nome=f"{PREFIXO}IMPORTADO", tipo_id=await cat_apoio.tipo_id(db), grupo_id=grupo.id
+    )
     centro = CentroCusto(nome="Mala")
     sugerido = FinanceiroAgente(nome="parceiro sugerido")
     escolhido = FinanceiroAgente(nome="parceiro escolhido")

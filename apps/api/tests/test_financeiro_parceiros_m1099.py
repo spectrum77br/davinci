@@ -50,6 +50,7 @@ from app.models.company import Company
 from app.models.financeiro_contas import FinanceiroAgente, FinanceiroCategoria, FinanceiroConta
 from app.routers import companies as companies_router
 from app.services import erp_acesso, gerente_api, gerente_regras, gerente_rotas
+from tests import financeiro_categoria_apoio as cat_apoio
 
 _RAIZ = Path(__file__).resolve().parent.parent
 _MIGRATION = _RAIZ / "alembic" / "versions" / "0700_financeiro_parceiros.py"
@@ -738,7 +739,9 @@ async def test_inativo_some_das_listas_e_a_conta_a_mao_recusa(
     assert "Beto" not in nomes_ and {"Alfa", "zeca"} <= set(nomes_)
     # A conta incluída à mão: o inativo não; o ativo (de qualquer papel) sim. M-1102: com Empresa e
     # Categoria.
-    categoria = FinanceiroCategoria(nome="Teste M1099", tipo="fora_resultado")
+    categoria = FinanceiroCategoria(
+        nome="Teste M1099", tipo_id=await cat_apoio.tipo_id(db, "fora_resultado")
+    )
     db.add(categoria)
     await db.commit()
     corpo = {

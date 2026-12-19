@@ -21,6 +21,7 @@ from app.config import get_settings
 from app.models import GerenteAgente, HistoricoEvento, Segment, User, UserRole, UserStatus
 from app.security.jwt import issue_session_token
 from app.services import gerente_api, gerente_regras
+from tests import financeiro_categoria_apoio as cat_apoio
 
 SENHA = "t" * 64
 MOTIVO = "O Eduardo pediu no chat de hoje"
@@ -323,7 +324,7 @@ async def test_nao_le_pix_nem_conta_de_banco(client, db, make_user, gerentao):
 
     await db.execute(delete(FinanceiroCategoria).where(FinanceiroCategoria.nome == "Teste IA"))
     empresa = Company(razao_social="EMPRESA TESTE LTDA", apelido=f"ia-{uuid4().hex[:6]}")
-    categoria = FinanceiroCategoria(nome="Teste IA", tipo="despesa")
+    categoria = FinanceiroCategoria(nome="Teste IA", tipo_id=await cat_apoio.tipo_id(db, "despesa"))
     db.add_all([empresa, categoria])
     await db.commit()
     conta = {

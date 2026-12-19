@@ -45,6 +45,7 @@ from app.models.financeiro_contas import FinanceiroAgente, FinanceiroCategoria, 
 from app.models.financeiro_juncoes import FinanceiroJuncao
 from app.services import comissao as svc
 from app.services import comissao_pendencias, financeiro_lancar
+from tests import financeiro_categoria_apoio as cat_apoio
 
 ROTA = "/api/comissao"
 LANCAR = f"{ROTA}/financeiro/lancar"
@@ -480,7 +481,9 @@ async def test_m1107_pela_porta_com_a_empresa_da_equipe_e_a_regra(client, db, ce
     e o centro da Regra de lançamento, o Mês de referência = o mês da comissão e a origem = a foto
     do mês. A equipe sem empresa grava vazia; o 2º lançamento da mesma foto é recusado."""
     empresa = Company(razao_social="EMPRESA FALSA M1107 LTDA", apelido=f"m1107-{uuid4().hex[:4]}")
-    categoria = FinanceiroCategoria(nome=f"m1107 comissão {uuid4().hex[:4]}", tipo="despesa")
+    categoria = FinanceiroCategoria(
+        nome=f"m1107 comissão {uuid4().hex[:4]}", tipo_id=await cat_apoio.tipo_id(db, "despesa")
+    )
     centro = CentroCusto(nome=f"Centro M1107 {uuid4().hex[:4]}")
     db.add_all([empresa, categoria, centro])
     await db.flush()

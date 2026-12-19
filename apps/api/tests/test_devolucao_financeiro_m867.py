@@ -52,6 +52,7 @@ from app.services import chamados_cobranca, erp_acesso, financeiro_lancar, finan
 from app.services import devolucao_financeiro as regras
 from app.services.manutencao_finalizar import MARCA_DAVINCI
 from app.services.pricing import linhas_do_cadastro_leitura as leitura
+from tests import financeiro_categoria_apoio as cat_apoio
 
 ROTA = "/api/pedidos-venda/devolucoes"
 PREVIA = f"{ROTA}/financeiro/previa"
@@ -773,7 +774,9 @@ async def test_m1107_pela_porta_com_a_empresa_a_categoria_e_o_centro_da_regra(
     lançamento, a emissão de hoje e o Mês de referência dela; sem origem_id (segue pela
     devolucao_pedido_financeiro)."""
     empresa = Company(razao_social="EMPRESA FALSA M1107 LTDA", apelido="m1107-dev")
-    categoria = FinanceiroCategoria(nome="m1107 devolução", tipo="despesa")
+    categoria = FinanceiroCategoria(
+        nome="m1107 devolução", tipo_id=await cat_apoio.tipo_id(db, "despesa")
+    )
     centro = CentroCusto(nome="Centro M1107 dev")
     db.add_all([empresa, categoria, centro])
     await db.flush()

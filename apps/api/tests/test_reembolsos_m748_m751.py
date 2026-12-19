@@ -28,6 +28,7 @@ from app.models.financeiro_juncoes import FinanceiroJuncao
 from app.models.reembolso import Reembolso, ReembolsoTipo, ReembolsoVirada
 from app.services import erp_acesso
 from app.services import reembolsos as regras
+from tests import financeiro_categoria_apoio as cat_apoio
 
 _RAIZ = Path(__file__).resolve().parent.parent
 _MIGRATION = _RAIZ / "alembic/versions/0615_reembolsos.py"
@@ -691,8 +692,12 @@ async def test_m1107_empresa_da_loja_categoria_da_regra_e_origem(client, db, har
     empresas diferentes no mesmo pedido: vazia), a categoria da Regra de lançamento (pagar: a de
     pagar; receber: a de receber), o centro do reembolso e a origem = o reembolso. Estornar solta
     a origem: gera de novo."""
-    pagar = FinanceiroCategoria(nome="m1107 reembolso cliente", tipo="despesa")
-    receber = FinanceiroCategoria(nome="m1107 vendas em marketplace", tipo="receita")
+    pagar = FinanceiroCategoria(
+        nome="m1107 reembolso cliente", tipo_id=await cat_apoio.tipo_id(db, "despesa")
+    )
+    receber = FinanceiroCategoria(
+        nome="m1107 vendas em marketplace", tipo_id=await cat_apoio.tipo_id(db, "receita")
+    )
     outra = Company(razao_social="EMPRESA FALSA DOIS M1107 LTDA", apelido="m1107-dois")
     db.add_all([pagar, receber, outra])
     await db.flush()

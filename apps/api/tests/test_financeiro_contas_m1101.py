@@ -63,12 +63,14 @@ from app.models.financeiro_contas import (
     FinanceiroAgente,
     FinanceiroAgenteModelo,
     FinanceiroCategoria,
+    FinanceiroCategoriaGrupo,
     FinanceiroConta,
 )
 from app.routers import companies as companies_router
 from app.security.jwt import issue_session_token
 from app.services import financeiro_contas as regras
 from app.services import gerente_api, gerente_rotas
+from tests import financeiro_categoria_apoio as cat_apoio
 
 _RAIZ = Path(__file__).resolve().parent.parent
 _MIGRATION = _RAIZ / "alembic" / "versions" / "0702_financeiro_contas_campos.py"
@@ -94,9 +96,12 @@ async def _limpar(db: AsyncSession) -> None:
     await db.execute(delete(FinanceiroAgenteModelo))
     teste = FinanceiroCategoria.nome.startswith(PREFIXO)
     await db.execute(
-        delete(FinanceiroCategoria).where(teste, FinanceiroCategoria.parent_id.is_not(None))
+        delete(FinanceiroCategoria).where(teste, FinanceiroCategoria.grupo_id.is_not(None))
     )
     await db.execute(delete(FinanceiroCategoria).where(teste))
+    await db.execute(
+        delete(FinanceiroCategoriaGrupo).where(FinanceiroCategoriaGrupo.nome.startswith(PREFIXO))
+    )
     await db.commit()
 
 
@@ -121,21 +126,26 @@ async def _admin(make_user, auth_as):
     return u
 
 
-def _cat(nome: str, tipo: str = "despesa", **mais) -> FinanceiroCategoria:
-    return FinanceiroCategoria(nome=f"{PREFIXO}{nome}", tipo=tipo, **mais)
+async def _cat(db: AsyncSession, nome: str, tipo: str = "despesa", **mais) -> FinanceiroCategoria:
+    # M-1115: o tipo é o do cadastro (o da carga para o tipo da lista fixa de antes).
+    return FinanceiroCategoria(
+        nome=f"{PREFIXO}{nome}", tipo_id=await cat_apoio.tipo_id(db, tipo), **mais
+    )
 
 
 async def _cena(db: AsyncSession) -> dict:
     um = Company(razao_social="EMPRESA FALSA UM LTDA", apelido=f"falsa-um-{uuid4().hex[:4]}")
     dois = Company(razao_social="EMPRESA FALSA DOIS LTDA", apelido=f"falsa-dois-{uuid4().hex[:4]}")
     db.add_all([um, dois])
-    grupo = _cat("Grupo")
-    receita = _cat("Receita", "receita")
-    fora = _cat("Fora", "fora_resultado")
-    inativa = _cat("Inativa", ativa=False)
+    grupo = await _cat(db, "Grupo")
+    receita = await _cat(db, "Receita", "receita")
+    fora = await _cat(db, "Fora", "fora_resultado")
+    inativa = await _cat(db, "Inativa", ativa=False)
     db.add_all([grupo, receita, fora, inativa])
     await db.flush()
-    aluguel = _cat("Aluguel", parent_id=grupo.id)
+    # M-1115: o grupo é o cadastro do Grupo, com o nome da categoria que era o grupo.
+    grupo_cad = await cat_apoio.grupo_id(db, grupo.nome)
+    aluguel = await _cat(db, "Aluguel", grupo_id=grupo_cad)
     db.add(aluguel)
     centro = CentroCusto(nome=f"Centro M1101 {uuid4().hex[:4]}")
     db.add(centro)
@@ -171,6 +181,7 @@ async def _cena(db: AsyncSession) -> dict:
         "um": um,
         "dois": dois,
         "grupo": grupo,
+        "grupo_cad": grupo_cad,
         "aluguel": aluguel,
         "receita": receita,
         "fora": fora,
@@ -730,7 +741,14 @@ async def test_opcoes_listas_az_so_ativos_sem_pix(client, db, make_user, auth_as
         ("M1101 Receita", "receita"),
     ]
     aluguel = next(x for x in minhas if x["id"] == str(c["aluguel"].id))
-    assert aluguel["grupo_id"] == str(c["grupo"].id)
+    # M-1115: o grupo e o tipo dos cadastros, com o "Aparece em".
+    assert aluguel["grupo_id"] == str(c["grupo_cad"])
+    assert (aluguel["grupo"], aluguel["tipo_nome"], aluguel["aparece_em"]) == (
+        "M1101 Grupo",
+        "Despesa",
+        "pagar",
+    )
+    assert aluguel["tipo_id"] == str(c["aluguel"].tipo_id)
     # Só as ativas do tipo banco (nem o caixa nem a inativa), com a empresa.
     assert {(x["nome"], x["empresa"], x["company_id"]) for x in o["contas_financeiras"]} == {
         ("conta falsa um", c["um"].apelido, str(c["um"].id)),

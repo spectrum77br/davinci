@@ -20,6 +20,7 @@ from app.models import Alert, Company, ContaAReceber, Fatura, UserRole, UserStat
 from app.models.centro_custo import CentroCusto
 from app.models.financeiro_contas import FinanceiroAgente, FinanceiroCategoria, FinanceiroConta
 from app.services import contas_acesso
+from tests import financeiro_categoria_apoio as cat_apoio
 
 PAGAR = "/api/financeiro/contas/pagar"
 RECEBER = "/api/financeiro/contas/receber"
@@ -40,7 +41,9 @@ async def _base(db) -> dict:
     centro = CentroCusto(nome=f"Centro M973 {uuid4().hex[:6]}")
     # M-1102: a conta incluída à mão pede Empresa e Categoria ("fora do resultado": as duas abas).
     empresa = Company(razao_social="EMPRESA TESTE M973 LTDA", apelido=f"m973-{uuid4().hex[:6]}")
-    categoria = FinanceiroCategoria(nome="Teste M973", tipo="fora_resultado")
+    categoria = FinanceiroCategoria(
+        nome="Teste M973", tipo_id=await cat_apoio.tipo_id(db, "fora_resultado")
+    )
     db.add_all([forn, cli, centro, empresa, categoria])
     await db.commit()
     return {
