@@ -315,16 +315,18 @@ async def test_nao_le_pix_nem_conta_de_banco(client, db, make_user, gerentao):
 
     # a Contas a pagar mostra como pagar (15/12/2026): o dono vê o PIX, a IA não
     pagar = "/api/financeiro/contas/pagar"
-    # M-1102: a conta incluída à mão pede Empresa e Categoria.
+    # M-1102: a conta incluída à mão pede Empresa e Categoria; M-1120: e o Centro de custo.
     from sqlalchemy import delete
 
     from app.models import Company
+    from app.models.centro_custo import CentroCusto
     from app.models.financeiro_contas import FinanceiroCategoria
 
     await db.execute(delete(FinanceiroCategoria).where(FinanceiroCategoria.nome == "Teste IA"))
     empresa = Company(razao_social="EMPRESA TESTE LTDA", apelido=f"ia-{uuid4().hex[:6]}")
     categoria = FinanceiroCategoria(nome="Teste IA", tipo="despesa")
-    db.add_all([empresa, categoria])
+    centro = CentroCusto(nome=f"Centro IA {uuid4().hex[:6]}")
+    db.add_all([empresa, categoria, centro])
     await db.commit()
     conta = {
         "observacao": "Peça",
@@ -332,6 +334,7 @@ async def test_nao_le_pix_nem_conta_de_banco(client, db, make_user, gerentao):
         "valor": "10.00",
         "company_id": str(empresa.id),
         "categoria_id": str(categoria.id),
+        "centro_custo_id": str(centro.id),
     }
     r = await client.post(pagar, json={**conta, "agente_id": visto["id"]}, cookies=cookies)
     assert r.status_code == 201, r.text

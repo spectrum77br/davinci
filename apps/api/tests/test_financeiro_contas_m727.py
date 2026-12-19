@@ -34,7 +34,7 @@ async def _limpar(db) -> None:
 
 async def _base(db) -> dict:
     """Um fornecedor, um cliente e um centro de custo de teste; `o` = a Empresa e a Categoria que a
-    conta incluída à mão pede (M-1102)."""
+    conta incluída à mão pede (M-1102) e o Centro de custo que a Pagar também pede (M-1120)."""
     await _limpar(db)
     forn = FinanceiroAgente(papel="fornecedor", nome="hostinguer")
     cli = FinanceiroAgente(papel="cliente", nome="Loja Teste")
@@ -47,7 +47,11 @@ async def _base(db) -> dict:
         "forn": str(forn.id),
         "cli": str(cli.id),
         "centro": str(centro.id),
-        "o": {"company_id": str(empresa.id), "categoria_id": str(categoria.id)},
+        "o": {
+            "company_id": str(empresa.id),
+            "categoria_id": str(categoria.id),
+            "centro_custo_id": str(centro.id),
+        },
     }
 
 

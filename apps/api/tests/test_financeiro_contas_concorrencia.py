@@ -10,6 +10,7 @@ import pytest
 from sqlalchemy import delete, select, text
 
 from app.models import Company, UserRole
+from app.models.centro_custo import CentroCusto
 from app.models.financeiro_contas import FinanceiroAgente, FinanceiroCategoria, FinanceiroConta
 
 
@@ -42,10 +43,11 @@ async def test_editar_excluir_e_repetir_exclusao(db, client, auth_as, make_user,
         delete(FinanceiroCategoria).where(FinanceiroCategoria.nome == "Teste concorrência")
     )
     agente = FinanceiroAgente(papel=papel, nome="Agente teste")
-    # M-1102: a conta incluída à mão pede Empresa e Categoria.
+    # M-1102: a conta incluída à mão pede Empresa e Categoria; M-1120: a Pagar, o Centro de custo.
     empresa = Company(razao_social="EMPRESA TESTE LTDA", apelido=f"conc-{uuid4().hex[:6]}")
     categoria = FinanceiroCategoria(nome="Teste concorrência", tipo="fora_resultado")
-    db.add_all([agente, empresa, categoria])
+    centro = CentroCusto(nome=f"Centro concorrência {uuid4().hex[:6]}")
+    db.add_all([agente, empresa, categoria, centro])
     await db.commit()
     rota = f"/api/financeiro/contas/{tipo}"
     modelo = FinanceiroConta
@@ -53,6 +55,7 @@ async def test_editar_excluir_e_repetir_exclusao(db, client, auth_as, make_user,
         "agente_id": str(agente.id),
         "company_id": str(empresa.id),
         "categoria_id": str(categoria.id),
+        "centro_custo_id": str(centro.id),
         "vencimento": "2030-01-01",
         "valor": "2.09",
     }

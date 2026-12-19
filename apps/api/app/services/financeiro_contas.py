@@ -319,6 +319,8 @@ MSG_BANCO_OUTRA_EMPRESA = "A conta financeira prevista tem que ser da empresa da
 # M-1102 (6): a conta incluída à mão pede Empresa e Categoria.
 MSG_EMPRESA_OBRIGATORIA = "Escolha a empresa."
 MSG_CATEGORIA_OBRIGATORIA = "Escolha a categoria."
+# M-1120 (6): a conta a PAGAR incluída à mão também pede o Centro de custo (a Receber, não).
+MSG_CENTRO_OBRIGATORIO = "Escolha o centro de custo."
 
 
 async def conferir_empresa(session: AsyncSession, company_id: UUID | None) -> None:
@@ -491,6 +493,37 @@ async def conferir_por_pagar(session: AsyncSession, conta: FinanceiroConta) -> N
         f"Esta conta já foi paga em {conta.pago_em:%d/%m/%Y}{por}. Não pague de novo.",
         409,
     )
+
+
+# M-1120 (Prévia 204, 19/12/2026, dono: "Se o contas a pagar chegar no financeiro sem centro de
+# custo e sem categoria, o sistema barra o pagamento até acusar a inserção desses itens"): a conta a
+# PAGAR só se paga com Empresa, Categoria e Centro de custo, SEMPRE nesta ordem (a mesma da tela:
+# lib/financeiroContas.ts, OBRIGATORIOS_PARA_PAGAR). A conta continua ENTRANDO sem eles (as telas de
+# origem e o Editar não recusam); quem cobra é o Pago (e a baixa do passo 4, que vai substituí-lo,
+# chama a mesma conferência). A Receber não muda.
+OBRIGATORIOS_PARA_PAGAR = (
+    ("company_id", "empresa"),
+    ("categoria_id", "categoria"),
+    ("centro_custo_id", "centro de custo"),
+)
+
+
+def faltam_para_pagar(conta: FinanceiroConta) -> list[str]:
+    """Os nomes do que falta para pagar ("empresa", "categoria", "centro de custo"), na ordem."""
+    return [nome for campo, nome in OBRIGATORIOS_PARA_PAGAR if getattr(conta, campo) is None]
+
+
+def _em_lista(nomes: list[str]) -> str:
+    """'a', 'a e b', 'a, b e c'."""
+    return nomes[0] if len(nomes) == 1 else f"{', '.join(nomes[:-1])} e {nomes[-1]}"
+
+
+def conferir_obrigatorios(conta: FinanceiroConta) -> None:
+    """A recusa do Pago da conta sem Empresa, Categoria ou Centro de custo (só os que faltam):
+    "Para pagar, preencha: empresa, categoria e centro de custo." Quem chama já travou a conta."""
+    faltam = faltam_para_pagar(conta)
+    if faltam:
+        raise recusa("falta_obrigatorio", f"Para pagar, preencha: {_em_lista(faltam)}.")
 
 
 async def conferir_visto(session: AsyncSession, conta: FinanceiroConta, visto: VistoIn) -> None:

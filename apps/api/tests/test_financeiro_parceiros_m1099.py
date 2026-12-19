@@ -737,15 +737,19 @@ async def test_inativo_some_das_listas_e_a_conta_a_mao_recusa(
     nomes_ = [x["nome"] for x in r.json()["fornecedores"]]
     assert "Beto" not in nomes_ and {"Alfa", "zeca"} <= set(nomes_)
     # A conta incluída à mão: o inativo não; o ativo (de qualquer papel) sim. M-1102: com Empresa e
-    # Categoria.
+    # Categoria; M-1120: e com o Centro de custo (a Pagar pede).
+    from app.models.centro_custo import CentroCusto
+
     categoria = FinanceiroCategoria(nome="Teste M1099", tipo="fora_resultado")
-    db.add(categoria)
+    centro = CentroCusto(nome=f"Centro M1099 {uuid4().hex[:4]}")
+    db.add_all([categoria, centro])
     await db.commit()
     corpo = {
         "vencimento": "2027-01-01",
         "valor": "1",
         "company_id": str(c["empresa"].id),
         "categoria_id": str(categoria.id),
+        "centro_custo_id": str(centro.id),
     }
     r = await client.post(
         "/api/financeiro/contas/pagar", json={**corpo, "agente_id": str(c["beto"].id)}
