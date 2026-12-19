@@ -12,8 +12,9 @@ Manutenção e Conferência), a empresa, a categoria, o centro de custo e (só D
 - `listar` e `editar` são as rotas /api/financeiro/juncoes (só administrador, routers/financeiro_
   juncoes). Editar manda só o que mudou; a regra do valor vai inteira (as conferências de hoje:
   financeiro_regras e conferencia_financeiro.valor_de_envio). A empresa, o centro, a categoria
-  (inativa também; a de pagar despesa ou fora do resultado, a de receber receita ou fora do
-  resultado) e o parceiro (inativo também) precisam existir. Cada campo só vale onde a junção tem.
+  (inativa também; desde a M-1115, a de pagar de um tipo que aparece em Pagar, a de receber de um
+  tipo que aparece em Receber) e o parceiro (inativo também) precisam existir. Cada campo só vale
+  onde a junção tem.
 - A M-1105 não mudou as junções nem as rotas de regra de antes.
 - M-1107 (18/12/2026): as junções lançam pela porta única (services/financeiro_lancar
   .criar_conta) com o que `da_juncao` lê daqui: a categoria, o centro, a empresa (Devolução e
