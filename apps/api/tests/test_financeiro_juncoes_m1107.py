@@ -9,7 +9,7 @@ Cobre:
    vencimento, parcelas) sem gravar nada e o flush sem commit;
 2. não duplica: o 2º lançamento do mesmo origem + origem_id é recusado (as parcelas contam como um);
    sem origem_id não há trava; o índice único parcial do banco segura o que passar por fora;
-3. `financeiro_juncoes.da_juncao` (vazia sem a linha) e `tag_fornecedor.empresas_por_tag`;
+3. `tag_fornecedor.empresas_por_tag` (M-1121: `financeiro_juncoes.da_juncao` saiu);
 4. a migration 0704 num schema rascunho (carregada do arquivo): Compras antiga → 'compras' + o id
    do lote, reembolso → origem_id = reembolso_id, a torta fica, o índice igual ao do model, marcada
    "Sistema" no Histórico, PARA com chave repetida (nada muda) e desce devolvendo como era;
@@ -368,25 +368,10 @@ async def test_o_indice_do_banco_segura_o_que_passa_por_fora(db, cena):
 # ============================================================== 3. a regra e a empresa da tag
 
 
-async def test_da_juncao_e_empresas_por_tag(db, cena):
-    assert await financeiro_juncoes.da_juncao(db, "comissao") == financeiro_juncoes.Regra()
-    db.add(
-        FinanceiroJuncao(
-            chave="devolucao",
-            nome="Devolução",
-            regra={},
-            empresa_origem="escolher",
-            empresa_padrao_id=cena["empresa"],
-            categoria_id=cena["despesa"],
-            centro_custo_id=cena["centro"],
-        )
-    )
-    await db.commit()
-    assert await financeiro_juncoes.da_juncao(db, "devolucao") == financeiro_juncoes.Regra(
-        empresa_padrao_id=cena["empresa"],
-        categoria_id=cena["despesa"],
-        centro_custo_id=cena["centro"],
-    )
+async def test_sem_da_juncao_e_empresas_por_tag(db, cena):
+    # M-1121 (19/12/2026): a Regra de lançamento saiu e as junções não leem mais dela.
+    assert not hasattr(financeiro_juncoes, "da_juncao")
+    assert not hasattr(financeiro_juncoes, "Regra")
 
     tipo = ProdutoCadastroTipo(nome="Tag de envio", chave="tag_envio")
     outro_tipo = ProdutoCadastroTipo(nome="Marca M1107", chave="marca_m1107")

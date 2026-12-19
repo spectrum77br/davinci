@@ -378,10 +378,12 @@ async def test_lancar_um_dia_so_e_o_periodo_seguinte_nao_paga_de_novo(
     assert len(await _contas(db)) == 3
 
 
-async def test_m1107_pela_porta_com_a_empresa_da_tag_e_a_regra(client, auth_as, db, pronto, cena):
+async def test_m1107_pela_porta_com_a_empresa_da_tag(client, auth_as, db, pronto, cena):
     """M-1107: a conta de cada armazém sai pela porta única — a Empresa pagadora da Tag de envio
-    (a tag sem empresa grava vazia), a categoria e o centro da Regra de lançamento, a emissão de
-    hoje e o Mês de referência dela; sem origem_id (segue pela conferencia_pagamentos)."""
+    (a tag sem empresa grava vazia), a emissão de hoje e o Mês de referência dela; sem origem_id
+    (segue pela conferencia_pagamentos). M-1121 (19/12/2026): SEM categoria e SEM centro de custo,
+    mesmo com a linha antiga da Regra de lançamento ainda preenchida; o valor de envio é o da
+    janela."""
     auth_as(cena.admin)
     await _regra(client, {".pi": 4.5, ".ci": 3})
     empresa = Company(razao_social="EMPRESA FALSA M1107 LTDA", apelido="m1107-conf")
@@ -418,8 +420,8 @@ async def test_m1107_pela_porta_com_a_empresa_da_tag_e_a_regra(client, auth_as, 
             )
             for c in contas
         ] == [
-            (".ci", None, cat, cc, hoje, hoje.replace(day=1), "conferencia", None),
-            (".pi", emp, cat, cc, hoje, hoje.replace(day=1), "conferencia", None),
+            (".ci", None, None, None, hoje, hoje.replace(day=1), "conferencia", None),
+            (".pi", emp, None, None, hoje, hoje.replace(day=1), "conferencia", None),
         ]
     finally:
         await db.rollback()

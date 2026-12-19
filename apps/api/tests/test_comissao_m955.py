@@ -476,10 +476,11 @@ async def test_excluir_a_conta_libera_o_mes(client, db, cena):
     assert await db.scalar(select(func.count(ComissaoPagamentoPedido.id))) == 4
 
 
-async def test_m1107_pela_porta_com_a_empresa_da_equipe_e_a_regra(client, db, cena):
-    """M-1107: a conta da Comissão sai pela porta única — a Empresa pagadora da Equipe, a categoria
-    e o centro da Regra de lançamento, o Mês de referência = o mês da comissão e a origem = a foto
-    do mês. A equipe sem empresa grava vazia; o 2º lançamento da mesma foto é recusado."""
+async def test_m1107_pela_porta_com_a_empresa_da_equipe_sem_categoria_nem_centro(client, db, cena):
+    """M-1107: a conta da Comissão sai pela porta única — a Empresa pagadora da Equipe, o Mês de
+    referência = o mês da comissão e a origem = a foto do mês. A equipe sem empresa grava vazia; o
+    2º lançamento da mesma foto é recusado. M-1121 (19/12/2026): a Regra de lançamento saiu — a
+    conta entra SEM categoria e SEM centro de custo, mesmo com a linha antiga ainda preenchida."""
     empresa = Company(razao_social="EMPRESA FALSA M1107 LTDA", apelido=f"m1107-{uuid4().hex[:4]}")
     categoria = FinanceiroCategoria(
         nome=f"m1107 comissão {uuid4().hex[:4]}", tipo_id=await cat_apoio.tipo_id(db, "despesa")
@@ -510,11 +511,7 @@ async def test_m1107_pela_porta_com_a_empresa_da_equipe_e_a_regra(client, db, ce
         contas = {c.id: c for c in (await db.scalars(select(FinanceiroConta))).all()}
         nov = contas[UUID(r.json()["contas"][0]["conta_id"])]
         dez = contas[UUID(dezembro[0]["conta_id"])]
-        assert (nov.company_id, nov.categoria_id, nov.centro_custo_id) == (
-            emp,
-            cat,
-            cc,
-        )
+        assert (nov.company_id, nov.categoria_id, nov.centro_custo_id) == (emp, None, None)
         assert (nov.emissao, nov.competencia, nov.origem, nov.origem_id) == (
             HOJE,
             date(2026, 11, 1),
@@ -523,7 +520,7 @@ async def test_m1107_pela_porta_com_a_empresa_da_equipe_e_a_regra(client, db, ce
         )
         assert (dez.company_id, dez.categoria_id, dez.competencia, dez.origem_id) == (
             None,
-            cat,
+            None,
             date(2026, 12, 1),
             fotos[102].id,
         )

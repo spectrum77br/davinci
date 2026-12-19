@@ -428,10 +428,11 @@ async def test_lanca_uma_conta_e_liga_as_pecas(client, admin, db, fornecedor):
     )
 
 
-async def test_m1107_pela_porta_com_a_empresa_e_a_categoria_da_regra(client, admin, db, fornecedor):
-    """M-1107: a conta sai pela porta única — a Empresa e a categoria da Regra de lançamento, o
-    centro o das peças (não o da regra), a emissão de hoje e o Mês de referência dela; sem
-    origem_id (segue pela devolutions)."""
+async def test_m1107_pela_porta_com_o_centro_das_pecas(client, admin, db, fornecedor):
+    """M-1107: a conta sai pela porta única — o centro o das peças (não o da regra), a emissão de
+    hoje e o Mês de referência dela; sem origem_id (segue pela devolutions). M-1121 (19/12/2026):
+    SEM empresa e SEM categoria, mesmo com a linha antiga da Regra de lançamento ainda
+    preenchida."""
     empresa = Company(razao_social="EMPRESA FALSA M1107 LTDA", apelido="m1107-manut")
     categoria = FinanceiroCategoria(
         nome="m1107 manutenção", tipo_id=await cat_apoio.tipo_id(db, "despesa")
@@ -459,7 +460,7 @@ async def test_m1107_pela_porta_com_a_empresa_e_a_categoria_da_regra(client, adm
         (conta,) = await _contas(db)
         hoje = datetime.now(BRT).date()
         centro = await db.get(CentroCusto, conta.centro_custo_id)
-        assert (conta.company_id, conta.categoria_id, centro.nome) == (emp, cat, "Celular")
+        assert (conta.company_id, conta.categoria_id, centro.nome) == (None, None, "Celular")
         assert (conta.emissao, conta.competencia, conta.origem, conta.origem_id) == (
             hoje,
             hoje.replace(day=1),

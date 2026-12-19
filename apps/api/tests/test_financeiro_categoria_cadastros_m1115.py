@@ -10,7 +10,8 @@ Cobre o texto do pedido:
 2. as rotas /api/financeiro/categoria-grupos e /categoria-tipos: A–Z, incluir, editar, excluir e a
    lixeira com o "só conferir"; nome único; em uso não sai ("Em uso em 4 categorias.") e desativa;
    inativo não se escolhe, quem já tem continua; mudar o "Aparece em" recusa tirar o lado em uso;
-3. a lista fixa saiu: conta a pagar recusa tipo que só aparece em Receber (e a Regra de lançamento);
+3. a lista fixa saiu: conta a pagar recusa tipo que só aparece em Receber (a Regra de lançamento
+   saiu na M-1121);
    tipo novo em "ambos" aparece nas duas; a recusa diz os tipos do cadastro; o GET da categoria e o
    /contas/opcoes com os campos novos e os de antes;
 4. só administrador; Histórico por ação e pelo gatilho; a IA do Gerente lê e inclui com aviso, mas
@@ -764,11 +765,8 @@ async def test_aparece_em_decide_a_aba_e_a_recusa_diz_os_tipos(client, db, make_
         "fora_resultado",
     )
 
-    # A Regra de lançamento confere do mesmo jeito (a de pagar não aceita a de Receber).
-    r = await client.patch(f"{JUNCOES}/compras", json={"categoria_id": vendas})
-    assert (r.status_code, r.json()["detail"]["code"]) == (422, "categoria_outro_tipo")
-    r = await client.patch(f"{JUNCOES}/compras", json={"categoria_id": cdb})
-    assert r.status_code == 200, r.text
+    # M-1121 (19/12/2026): a Regra de lançamento saiu (não há mais onde escolher categoria nela).
+    assert (await client.patch(f"{JUNCOES}/compras", json={"categoria_id": cdb})).status_code == 404
 
 
 async def test_mudar_aparece_em_recusa_tirar_o_lado_em_uso(client, db, make_user, auth_as):
@@ -794,6 +792,7 @@ async def test_mudar_aparece_em_recusa_tirar_o_lado_em_uso(client, db, make_user
                 valor=Decimal("5.00"),
                 categoria_id=cat.id,
             ),
+            # M-1121: a linha antiga da Regra de lançamento com a categoria não conta mais.
             FinanceiroJuncao(
                 chave="compras",
                 nome="Compras",
@@ -804,14 +803,13 @@ async def test_mudar_aparece_em_recusa_tirar_o_lado_em_uso(client, db, make_user
         ]
     )
     await db.commit()
-    # Tirar Pagar (ficar só Receber): há 3 contas a pagar e 1 regra de lançamento.
+    # Tirar Pagar (ficar só Receber): há 3 contas a pagar.
     r = await client.patch(f"{TIPOS}/{inv['id']}", json={"aparece_em": "receber"})
     assert (r.status_code, r.json()["detail"]) == (
         409,
         {
             "code": "tipo_em_uso_no_lado",
-            "mensagem": "Não dá para tirar Pagar: 3 contas a pagar e 1 regra de lançamento usam"
-            " categoria deste tipo.",
+            "mensagem": "Não dá para tirar Pagar: 3 contas a pagar usam categoria deste tipo.",
         },
     )
     # Tirar Receber: 1 conta a receber.

@@ -718,9 +718,10 @@ async def test_fornecedor_nao_muda_depois_das_contas_lancadas(client, auth_as, c
 
 
 async def test_m1107_pela_porta_e_cada_parcela_sai_sozinha(client, auth_as, cena, db):
-    """M-1107: as contas do Fechar lote saem pela porta única — a Empresa compradora do lote, a
-    categoria da Regra de lançamento, o centro do lote, o Mês de referência = o da emissão
-    (o fechamento) e a origem 'compras' + o id do lote. Excluir em Financeiro › Contas: cada
+    """M-1107: as contas do Fechar lote saem pela porta única — a Empresa compradora do lote, o
+    centro do lote, o Mês de referência = o da emissão (o fechamento) e a origem 'compras' + o id
+    do lote. M-1121 (19/12/2026): SEM categoria, mesmo com a linha antiga da Regra de lançamento
+    ainda preenchida. Excluir em Financeiro › Contas: cada
     parcela sai sozinha; com uma ainda lá, o lote segue lançado (o Fornecedor não muda); sem
     nenhuma, o Fornecedor volta a mudar. O 2º lançamento do mesmo lote é recusado pela porta."""
     empresa = Company(razao_social="EMPRESA FALSA M1107 LTDA", apelido="m1107-compras")
@@ -768,7 +769,7 @@ async def test_m1107_pela_porta_e_cada_parcela_sai_sozinha(client, auth_as, cena
         ] == [
             (
                 emp,
-                cat,
+                None,
                 cena.centros["Celular"].id,
                 date(2026, 12, 11),
                 date(2026, 12, 1),

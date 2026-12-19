@@ -5,13 +5,15 @@ Cobre:
 1. sem `parceiro_id` = 422 e nada gravado; o parceiro que não existe = recusa da porta; o valor
    com 3 casas = 422 e nada gravado (o total gravado no lote é sempre o das contas);
 2. o exemplo do texto: mala04, 30.000 em 3 mensais → mala04/1..3, no nome do parceiro escolhido
-   (não o sugerido), Empresa compradora, a categoria da linha DUIMP, o centro do lote, a observação
-   "DUIMP <nº> · lote <nome>", a emissão de hoje, o Mês de referência, a origem 'duimp' + o lote, o
-   `di_pagamento` (status ok, destino contas, ids) e a Origem "DUIMP · mala04" na Contas › Pagar;
+   (M-1121: nada sugerido), Empresa compradora, SEM categoria (M-1121), o centro do lote, a
+   observação "DUIMP <nº> · lote <nome>", a emissão de hoje, o Mês de referência, a origem
+   'duimp' + o lote, o `di_pagamento` (status ok, destino contas, ids) e a Origem
+   "DUIMP · mala04" na Contas › Pagar;
 3. o 2º clique recusado (pelo status e pela conta que já existe); o lote com "erro" de antes lança;
 4. sem compradora grava a empresa vazia; o parceiro inativo lança; semanal; uma parcela só;
 5. nada vai para fora (o Bling dublê nunca é chamado);
-6. a prévia da janela (GET): o parceiro sugerido, empresa, categoria, centro, nº e origem; só lê;
+6. a prévia da janela (GET): empresa, centro, nº e origem (M-1121: sem o parceiro sugerido nem a
+   categoria, mesmo com a linha antiga da Regra de lançamento ainda preenchida); só lê;
 7. as permissões (ver / editar Compras) e a IA do Gerente (lê; lança só com o aviso, "financeiro");
 8. a frase do Histórico.
 Só dados FALSOS; nada sai do DaVinci.
@@ -89,8 +91,9 @@ async def _limpa(db: AsyncSession):
 
 @pytest_asyncio.fixture
 async def cena(db: AsyncSession, make_user) -> dict:
-    """A empresa compradora, a categoria Compras › IMPORTADO, o centro Mala, o parceiro sugerido
-    (o da linha DUIMP), o escolhido, um inativo e o lote mala04 com o nº da DUIMP."""
+    """A empresa compradora, a categoria Compras › IMPORTADO, o centro Mala, o parceiro que a linha
+    DUIMP antiga sugeria (M-1121: não sugere mais), o escolhido, um inativo e o lote mala04 com o
+    nº da DUIMP."""
     empresa = Company(razao_social="EMPRESA FALSA M1108 LTDA", apelido=f"m1108-{uuid4().hex[:4]}")
     # M-1115: o grupo Compras é o cadastro do Grupo (antes, uma categoria).
     grupo = FinanceiroCategoriaGrupo(nome=f"{PREFIXO}Compras")
@@ -239,7 +242,7 @@ async def test_mala04_em_3_mensais_no_nome_do_escolhido(client, db, auth_as, cen
         )
         == (
             cena["empresa"],
-            cena["importado"],
+            None,
             cena["centro"],
             "DUIMP 26/0000001-0 · lote mala04",
             HOJE,
@@ -382,30 +385,22 @@ async def test_previa_da_janela_so_le(client, db, auth_as, cena):
     auth_as(cena["so_ve"])
     r = await client.get(_url(cena["lote"]))
     assert r.status_code == 200, r.text
+    # M-1121: sem o parceiro sugerido e sem a categoria (a linha DUIMP antiga é ignorada).
     assert r.json() == {
-        "parceiro_id": str(cena["sugerido"]),
-        "parceiro": "parceiro sugerido",
         "empresa": cena["apelido"],
-        "categoria": f"{cena['grupo_nome']} › {cena['importado_nome']}",
         "centro_custo": "Mala",
         "numero_documento": "mala04",
         "origem": "DUIMP · mala04",
         "lancado": False,
     }
     assert await _contas(db) == []
-    # Sem a linha DUIMP: tudo o que vem dela fica vazio.
-    await db.execute(delete(FinanceiroJuncao))
+    # Sem a Empresa compradora: vazia.
     await db.execute(
         update(ImportLote).where(ImportLote.id == cena["lote"]).values(company_id=None)
     )
     await db.commit()
     corpo = (await client.get(_url(cena["lote"]))).json()
-    assert (corpo["parceiro_id"], corpo["parceiro"], corpo["empresa"], corpo["categoria"]) == (
-        None,
-        None,
-        None,
-        None,
-    )
+    assert (corpo["empresa"], "parceiro_id" in corpo, "categoria" in corpo) == (None, False, False)
     auth_as(cena["compras"])
     assert (
         await client.post(_url(cena["lote"]), json=_corpo(cena["escolhido"]))

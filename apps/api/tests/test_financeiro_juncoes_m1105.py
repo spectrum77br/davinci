@@ -6,15 +6,10 @@ Cobre:
    `company_id` das três), a carga (a regra de `configuracoes_seguras` campo a campo, as categorias
    pelo nome, a que não achou fica vazia sem erro), marcada "Sistema" no Histórico, não desce com
    dado novo, desce sem ele e sobe de novo; os CHECKs no banco;
-2. GET /api/financeiro/juncoes: as 7, em A–Z; ler não grava;
-3. PATCH /api/financeiro/juncoes/{chave}: grava só o que mudou; cada campo só onde a junção tem; a
-   empresa, a categoria (inativa também; pagar despesa/fora, receber receita/fora), o centro e o
-   parceiro (inativo também) precisam existir; a recusa não grava nada;
+2, 3, 5 e 7. (as rotas GET/PATCH /api/financeiro/juncoes, quem pode e o "em uso" da regra saíram
+   na M-1121: test_financeiro_juncoes_m1121.py);
 4. as rotas de regra de antes respondem igual e gravam na junção; sem a tabela, como antes;
-5. só administrador (403 admin_only) e a IA do Gerente (lê; altera só com o aviso, nível
-   "financeiro");
-6. o Histórico (frase, tela, nomes, gatilho);
-7. "em uso": a categoria, o centro, o parceiro e a empresa de uma regra não saem;
+6. o Histórico (os nomes ficam para os registros antigos);
 8. a Empresa pagadora da Equipe e da Tag de envio e a Empresa compradora do lote (travada com a
    conta lançada, como o Fornecedor; a lista GET /api/importacao/empresas com a permissão da
    Compras).
@@ -24,13 +19,11 @@ Só dados FALSOS; nada sai do DaVinci.
 # ruff: noqa: S608
 from __future__ import annotations
 
-import hashlib
 import importlib.util
 import json
-from datetime import UTC, date, datetime
+from datetime import date
 from decimal import Decimal
 from pathlib import Path
-from urllib.parse import quote
 from uuid import UUID, uuid4
 
 import pytest
@@ -43,7 +36,6 @@ from sqlalchemy import delete, func, select, text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.config import get_settings
 from app.historico import nomes
 from app.historico import sql as historico_sql
 from app.models import (
@@ -51,9 +43,6 @@ from app.models import (
     Company,
     ConfiguracaoSegura,
     Equipe,
-    GerenteAgente,
-    HistoricoAlteracao,
-    HistoricoEvento,
     ImportLote,
     ProdutoCadastro,
     ProdutoCadastroTipo,
@@ -69,9 +58,7 @@ from app.models.financeiro_contas import (
 )
 from app.models.financeiro_juncoes import JUNCOES, FinanceiroJuncao
 from app.routers import companies as companies_router
-from app.security.jwt import issue_session_token
 from app.services import financeiro_juncoes as svc
-from app.services import gerente_api, gerente_regras, gerente_rotas
 from app.services import produto_cadastros as cadastros_svc
 from app.services.quem_fez import nome_do_usuario
 from tests import financeiro_categoria_apoio as cat_apoio
@@ -82,7 +69,6 @@ _RAIZ = Path(__file__).resolve().parent.parent
 _MIGRATION = _RAIZ / "alembic" / "versions" / "0703_financeiro_juncoes.py"
 ROTA = "/api/financeiro/juncoes"
 PREFIXO = "m1105 "
-EM_AZ = ["Comissão", "Compras", "Conferência", "Devolução", "DUIMP", "Manutenção", "Reembolsos"]
 CHAVES_REGRA = ("financeiro_regras:devolucao", "financeiro_regras:manutencao")
 CHAVE_CONF = "financeiro_regras:conferencia"
 
@@ -173,27 +159,8 @@ async def cena(db: AsyncSession) -> dict:
     }
 
 
-async def _lista(client) -> dict[str, dict]:
-    r = await client.get(ROTA)
-    assert r.status_code == 200, r.text
-    return {j["chave"]: j for j in r.json()}
-
-
-async def _patch(client, chave: str, corpo: dict, status: int = 200):
-    r = await client.patch(f"{ROTA}/{chave}", json=corpo)
-    assert r.status_code == status, r.text
-    return r.json()
-
-
 async def _linha(db: AsyncSession, chave: str) -> FinanceiroJuncao | None:
     return await db.get(FinanceiroJuncao, chave, populate_existing=True)
-
-
-async def _versao(db: AsyncSession, chave: str) -> str | None:
-    """Muda a cada UPDATE da linha: igual = nada foi gravado."""
-    return await db.scalar(
-        text("SELECT xmin::text FROM financeiro_juncoes WHERE chave = :c"), {"c": chave}
-    )
 
 
 # ============================================================== 1. a migration 0703
@@ -650,227 +617,8 @@ async def test_os_checks_no_banco(db: AsyncSession, cena):
 
 
 # ============================================================== 2 e 3. as rotas
-
-
-async def test_lista_as_7_em_az_e_ler_nao_grava(client, db, make_user, auth_as):
-    await _admin(make_user, auth_as)
-    r = await client.get(ROTA)
-    assert r.status_code == 200, r.text
-    corpo = r.json()
-    assert [j["nome"] for j in corpo] == EM_AZ
-    por = {j["chave"]: j for j in corpo}
-    assert {c: j["empresa_origem"] for c, j in por.items()} == {
-        c: o for c, (_n, o) in JUNCOES.items()
-    }
-    # Sem nada gravado: a regra que vale hoje (os padrões; o dinheiro como número).
-    assert por["devolucao"]["regra"] == {"valor_pedido": 12.0}
-    assert por["manutencao"]["regra"] == {"prazo_dias": 30, "no_prazo": 10.0, "fora_prazo": 10.0}
-    assert por["conferencia"]["regra"] == {}
-    for chave in ("comissao", "compras", "duimp", "reembolsos"):
-        assert por[chave]["regra"] == {}
-    campos = (
-        "empresa_padrao_id",
-        "empresa_padrao",
-        "categoria_id",
-        "categoria",
-        "categoria_receber_id",
-        "categoria_receber",
-        "centro_custo_id",
-        "centro_custo",
-        "parceiro_id",
-        "parceiro",
-        "atualizado_por",
-    )
-    assert all(j[c] is None for j in corpo for c in campos)
-    assert await db.scalar(select(func.count()).select_from(FinanceiroJuncao)) == 0
-
-
-async def test_editar_grava_so_o_que_mudou_e_cada_campo_onde_vale(
-    client, db, make_user, auth_as, cena
-):
-    admin = await _admin(make_user, auth_as)
-    # A regra do valor (inteira) e a empresa para escolher, na Devolução.
-    j = await _patch(
-        client, "devolucao", {"regra": {"valor_pedido": 13.5}, "empresa_padrao_id": str(cena["um"])}
-    )
-    assert (j["chave"], j["nome"], j["regra"]) == ("devolucao", "Devolução", {"valor_pedido": 13.5})
-    assert (j["empresa_padrao_id"], j["empresa_padrao"]) == (str(cena["um"]), cena["apelido_um"])
-    assert j["atualizado_por"] == nome_do_usuario(admin)
-    linha = await _linha(db, "devolucao")
-    assert (linha.regra, linha.empresa_padrao_id) == ({"valor_pedido": "13.50"}, cena["um"])
-    # A mesma coisa de novo não grava; ausente não mexe.
-    antes = await _versao(db, "devolucao")
-    for corpo in ({}, {"regra": {"valor_pedido": "13.50"}}, {"empresa_padrao_id": str(cena["um"])}):
-        await _patch(client, "devolucao", corpo)
-    assert await _versao(db, "devolucao") == antes
-    # null tira.
-    j = await _patch(client, "devolucao", {"empresa_padrao_id": None})
-    assert (j["empresa_padrao_id"], j["regra"]) == (None, {"valor_pedido": 13.5})
-
-    # A Manutenção: os três campos; R$ 0 vale (limites de hoje).
-    j = await _patch(
-        client, "manutencao", {"regra": {"prazo_dias": 15, "no_prazo": 0, "fora_prazo": "7.25"}}
-    )
-    assert j["regra"] == {"prazo_dias": 15, "no_prazo": 0.0, "fora_prazo": 7.25}
-
-    # A Conferência: o valor por armazém, inteiro (vazio tira o armazém).
-    j = await _patch(client, "conferencia", {"regra": {".pi": "4,50", ".cd": 3, ".sp": None}})
-    assert j["regra"] == {".cd": 3.0, ".pi": 4.5}
-    j = await _patch(
-        client, "conferencia", {"regra": {".cd": 3}, "centro_custo_id": str(cena["centro"])}
-    )
-    assert (j["regra"], j["centro_custo"]) == ({".cd": 3.0}, cena["centro_nome"])
-
-    # A categoria (de grupo, "Grupo › Nome"; a inativa também vale) e o centro.
-    j = await _patch(client, "compras", {"categoria_id": str(cena["importado"])})
-    assert j["categoria"] == f"{PREFIXO}Compras › {PREFIXO}IMPORTADO"
-    j = await _patch(client, "comissao", {"categoria_id": str(cena["inativa"])})
-    assert j["categoria"] == f"{PREFIXO}Antiga"
-    j = await _patch(client, "comissao", {"categoria_id": str(cena["fora"])})
-    assert j["categoria_id"] == str(cena["fora"])
-    # Reembolsos: a de pagar e a de receber.
-    j = await _patch(
-        client,
-        "reembolsos",
-        {"categoria_id": str(cena["grupo"]), "categoria_receber_id": str(cena["receita"])},
-    )
-    assert (j["categoria"], j["categoria_receber"]) == (f"{PREFIXO}Compras", f"{PREFIXO}Vendas")
-    # DUIMP: o parceiro (o inativo também vale; só o nome sai).
-    j = await _patch(client, "duimp", {"parceiro_id": str(cena["gama"])})
-    assert (j["parceiro_id"], j["parceiro"]) == (str(cena["gama"]), "Parceiro Gama")
-    assert set(j) == set(svc.JuncaoOut.model_fields)
-
-    lista = await _lista(client)
-    assert list(lista) == [
-        "comissao",
-        "compras",
-        "conferencia",
-        "devolucao",
-        "duimp",
-        "manutencao",
-        "reembolsos",
-    ]
-    assert lista["duimp"]["parceiro"] == "Parceiro Gama"
-    assert lista["compras"]["atualizado_por"] == nome_do_usuario(admin)
-
-
-@pytest.mark.parametrize(
-    ("chave", "corpo", "codigo", "mensagem"),
-    [
-        (
-            "comissao",
-            {"regra": {}},
-            "campo_fora_da_juncao",
-            "A junção Comissão não tem regra do valor.",
-        ),
-        (
-            "reembolsos",
-            {"empresa_padrao_id": None},
-            "campo_fora_da_juncao",
-            "A junção Reembolsos não tem empresa para escolher.",
-        ),
-        (
-            "compras",
-            {"categoria_receber_id": None},
-            "campo_fora_da_juncao",
-            "A junção Compras não tem categoria de receber.",
-        ),
-        (
-            "compras",
-            {"parceiro_id": None},
-            "campo_fora_da_juncao",
-            "A junção Compras não tem parceiro.",
-        ),
-        (
-            "manutencao",
-            {"regra": {"prazo_dias": 0, "no_prazo": 1, "fora_prazo": 1}},
-            "regra_invalida",
-            "Prazo (dias): digite um número inteiro de 1 a 3650.",
-        ),
-        (
-            "manutencao",
-            {"regra": {"prazo_dias": 5}},
-            "regra_invalida",
-            "Preencha: No prazo, Fora do prazo.",
-        ),
-        (
-            "devolucao",
-            {"regra": {"valor_pedido": -1}},
-            "regra_invalida",
-            "Valor por pedido: digite um valor em R$, zero ou mais.",
-        ),
-        (
-            "devolucao",
-            {"regra": {"valor_pedido": 1, "x": 2}},
-            "regra_invalida",
-            "Campo que não é desta regra: x.",
-        ),
-        (
-            "conferencia",
-            {"regra": {".pi": 0}},
-            "regra_invalida",
-            "Valor de envio inválido: use um valor maior que zero, com até 2 casas.",
-        ),
-        ("conferencia", {"regra": [1]}, "regra_invalida", "Mande os valores de envio por armazém."),
-        (
-            "devolucao",
-            {"empresa_padrao_id": "NOVO"},
-            "empresa_invalida",
-            "Empresa não encontrada. Atualize e escolha de novo.",
-        ),
-        (
-            "compras",
-            {"categoria_id": "NOVO"},
-            "categoria_invalida",
-            "Categoria não encontrada. Atualize e escolha de novo.",
-        ),
-        (
-            "compras",
-            {"categoria_id": "receita"},
-            "categoria_outro_tipo",
-            "Na conta a pagar, escolha uma categoria de despesa ou fora do resultado.",
-        ),
-        (
-            "reembolsos",
-            {"categoria_receber_id": "grupo"},
-            "categoria_outro_tipo",
-            "Na conta a receber, escolha uma categoria de receita ou fora do resultado.",
-        ),
-        (
-            "comissao",
-            {"centro_custo_id": "NOVO"},
-            "centro_invalido",
-            "Centro de custo não encontrado. Atualize e escolha de novo.",
-        ),
-        ("duimp", {"parceiro_id": "NOVO"}, "agente_invalido", None),
-    ],
-)
-async def test_recusas_nao_gravam_nada(
-    client, db, make_user, auth_as, cena, chave, corpo, codigo, mensagem
-):
-    await _admin(make_user, auth_as)
-    ids = {**{k: str(v) for k, v in cena.items()}, "NOVO": str(uuid4())}
-    corpo = {k: ids.get(v, v) if isinstance(v, str) else v for k, v in corpo.items()}
-    # Junto vai um campo bom (o centro, que vale em todas): também não grava.
-    r = await client.patch(
-        f"{ROTA}/{chave}", json={"centro_custo_id": str(cena["centro"]), **corpo}
-    )
-    assert r.status_code == 422, r.text
-    assert r.json()["detail"]["code"] == codigo
-    if mensagem:
-        assert r.json()["detail"]["mensagem"] == mensagem
-    assert await db.scalar(select(func.count()).select_from(FinanceiroJuncao)) == 0
-
-
-async def test_juncao_que_nao_existe_e_campo_a_mais(client, make_user, auth_as):
-    await _admin(make_user, auth_as)
-    r = await client.patch(f"{ROTA}/frete", json={})
-    assert (r.status_code, r.json()["detail"]) == (
-        404,
-        {"code": "juncao_nao_encontrada", "mensagem": "Regra de lançamento não encontrada."},
-    )
-    for corpo in ({"nome": "Outro"}, {"empresa_origem": "escolher"}, {"atualizado_por": "x"}):
-        assert (await client.patch(f"{ROTA}/compras", json=corpo)).status_code == 422
+# M-1121 (19/12/2026): GET e PATCH /api/financeiro/juncoes saíram (a aba Regra de lançamento);
+# o que fica da tabela está em test_financeiro_juncoes_m1121.py.
 
 
 # ============================================================== 4. as rotas de antes
@@ -891,11 +639,12 @@ async def test_as_rotas_de_regra_de_antes_gravam_na_juncao(client, db, make_user
         nome_do_usuario(admin),
     )
     assert await db.get(ConfiguracaoSegura, "financeiro_regras:devolucao") is None
-    assert (await _lista(client))["devolucao"]["regra"] == {"valor_pedido": 11.0}
-    # E o contrário: o que a Regra de lançamento grava, a janela de antes lê.
-    await _patch(
-        client, "manutencao", {"regra": {"prazo_dias": 20, "no_prazo": 5, "fora_prazo": 2}}
+    # E o contrário: o que está gravado na tabela, a janela lê (M-1121: a aba Regra de lançamento
+    # saiu; a gravação é a da janela, svc.gravar_regra).
+    await svc.gravar_regra(
+        db, "manutencao", {"prazo_dias": 20, "no_prazo": "5.00", "fora_prazo": "2.00"}, "teste"
     )
+    await db.commit()
     r = await client.get("/api/financeiro/regras/manutencao")
     assert r.json()["regra"] == {"prazo_dias": 20, "no_prazo": 5.0, "fora_prazo": 2.0}
 
@@ -906,8 +655,8 @@ async def test_as_rotas_de_regra_de_antes_gravam_na_juncao(client, db, make_user
     r = await client.put(url, json={"valores_envio": {".cd": 3}})
     assert r.json() == {"valores_envio": {".cd": 3.0, ".pi": 4.5}}
     assert (await _linha(db, "conferencia")).regra == {".cd": 3.0, ".pi": 4.5}
-    assert (await _lista(client))["conferencia"]["regra"] == {".cd": 3.0, ".pi": 4.5}
-    await _patch(client, "conferencia", {"regra": {".sp": 2}})
+    await svc.gravar_regra(db, "conferencia", {".sp": 2.0}, "teste")
+    await db.commit()
     assert (await client.get(url)).json() == {"valores_envio": {".sp": 2.0}}
     assert await db.get(ConfiguracaoSegura, CHAVE_CONF) is None
 
@@ -940,108 +689,17 @@ async def test_sem_a_tabela_as_rotas_de_antes_como_antes(
     assert (await client.get(url)).json() == {"valores_envio": {".pi": 4.5}}
     row = await db.get(ConfiguracaoSegura, CHAVE_CONF, populate_existing=True)
     assert row.detalhe == {".pi": 4.5}
-    # Nada mais conta a regra como "em uso" sem a tabela.
-    from app.services import financeiro_agentes, financeiro_categorias
-
-    assert await financeiro_categorias.juncoes_de(db, uuid4()) == 0
-    assert await financeiro_agentes.juncoes_do_agente(db, uuid4()) == 0
 
 
 # ============================================================== 5. quem pode
-
-
-async def test_so_administrador(client, make_user, auth_as):
-    tudo = {"view": True, "edit": True, "delete": True}
-    for permissoes in (
-        {"cadastro": tudo, "cadastro_produtos": tudo, "empresa": tudo},
-        {"financeiro_pagar": tudo, "financeiro_receber": tudo, "importacao": tudo},
-    ):
-        auth_as(await make_user(role=UserRole.USER, permissions=permissoes))
-        for metodo, url, corpo in (
-            ("GET", ROTA, None),
-            ("PATCH", f"{ROTA}/devolucao", {"regra": {"valor_pedido": 1}}),
-        ):
-            r = await client.request(metodo, url, json=corpo)
-            assert r.status_code == 403 and r.json()["detail"]["code"] == "admin_only", (
-                permissoes,
-                metodo,
-            )
-
-
-SENHA = "t" * 64
-
-
-@pytest.fixture
-def redis_falso(monkeypatch):
-    import app.redis_client as rc
-
-    class _Falso:
-        def __init__(self):
-            self.usados: set[str] = set()
-
-        async def set(self, chave, _valor, ex=None, nx=False):
-            if chave in self.usados:
-                return None
-            self.usados.add(chave)
-            return True
-
-    monkeypatch.setattr(rc, "redis", _Falso())
-
-
-@pytest_asyncio.fixture
-async def gerentao(db, redis_falso):
-    g = GerenteAgente(
-        id=uuid4(),
-        nome="Gerentão",
-        areas=["vendas"],
-        token_hash=hashlib.sha256(SENHA.encode()).hexdigest(),
-        api_toda=True,
-        last_used_at=datetime.now(UTC),
-    )
-    u = gerente_api.usuario_do_gerente(g)
-    db.add(u)
-    await db.flush()
-    g.user_id = u.id
-    db.add(g)
-    await db.commit()
-    return g
-
-
-async def test_ia_do_gerente_le_e_altera_so_com_o_aviso(client, db, gerentao):
-    patch = "PATCH /api/financeiro/juncoes/{chave}"
-    nivel, aviso_texto = gerente_rotas.CUIDADOS[patch]
-    assert nivel == "financeiro"
-    assert "GET /api/financeiro/juncoes" in aviso_texto and "anote como estava" in aviso_texto
-    assert patch not in gerente_rotas.BLOQUEADAS
-    assert "GET /api/financeiro/juncoes" not in gerente_rotas.BLOQUEADAS
-    assert not gerente_regras.bloqueio("PATCH", f"{ROTA}/devolucao")
-    h = {"X-Gerente-Token": SENHA}
-    # Lê.
-    r = await client.get(ROTA, headers=h)
-    assert r.status_code == 200 and [j["nome"] for j in r.json()] == EM_AZ
-    # Altera só depois do aviso e do código daquela ação.
-    corpo = {"regra": {"valor_pedido": 14}}
-    aviso = await client.patch(f"{ROTA}/devolucao", headers=h, json=corpo)
-    assert aviso.status_code == 428, aviso.text
-    assert await db.scalar(select(func.count()).select_from(FinanceiroJuncao)) == 0
-    codigo = aviso.json()["detail"]["confirmacao"]
-    r = await client.patch(
-        f"{ROTA}/devolucao",
-        headers={
-            **h,
-            "X-Gerente-Confirma": codigo,
-            "X-Gerente-Motivo": quote("O Eduardo pediu no chat de hoje"),
-        },
-        json=corpo,
-    )
-    assert r.status_code == 200, r.text
-    assert r.json()["regra"] == {"valor_pedido": 14.0}
+# M-1121: as rotas saíram (e a linha da IA do Gerente); test_financeiro_juncoes_m1121.py confere.
 
 
 # ============================================================== 6. o Histórico
 
 
-async def test_historico(client, db, make_user, cena):
+def test_historico():
+    # M-1121: a aba e as rotas saíram; os nomes ficam para os registros antigos (nada some).
     assert nomes.tela_da_api(ROTA) == "Cadastros › Financeiro › Regra de lançamento"
     assert nomes.tela_da_api(f"{ROTA}/devolucao") == "Cadastros › Financeiro › Regra de lançamento"
     assert nomes.tela_da_pagina("/cadastros/financeiro-regra-lancamento") == (
@@ -1065,102 +723,9 @@ async def test_historico(client, db, make_user, cena):
     assert nomes.nome_campo("company_id", "import_lotes") == "Empresa compradora"
     assert not historico_sql.EXCLUIDAS.search("financeiro_juncoes")
 
-    # Com o login de verdade: a ação vira um evento com a frase e o antes/depois do gatilho; ler
-    # não fica.
-    await db.execute(delete(HistoricoEvento))
-    await db.execute(
-        delete(HistoricoAlteracao).where(HistoricoAlteracao.tabela == "financeiro_juncoes")
-    )
-    await db.commit()
-    eu = await make_user(role=UserRole.ADMIN)
-    token, _exp, _jti = issue_session_token(sub=eu.open_id, role=eu.role.value)
-    client.cookies.set(get_settings().cookie_name, token)
-    assert (await client.get(ROTA)).status_code == 200
-    await _patch(client, "compras", {"categoria_id": str(cena["importado"])})
-    await _patch(client, "compras", {"categoria_id": str(cena["grupo"])})
-    await db.commit()
-    eventos = (
-        await db.execute(
-            select(HistoricoEvento.acao, HistoricoEvento.tela, HistoricoEvento.ator_id).order_by(
-                HistoricoEvento.id
-            )
-        )
-    ).all()
-    assert [(e[0], e[1], str(e[2])) for e in eventos] == [
-        (
-            "alterou uma regra de lançamento (Cadastros › Financeiro)",
-            "Cadastros › Financeiro › Regra de lançamento",
-            str(eu.id),
-        )
-    ] * 2
-    gravadas = (
-        await db.execute(
-            select(HistoricoAlteracao.operacao, HistoricoAlteracao.antes, HistoricoAlteracao.depois)
-            .where(HistoricoAlteracao.tabela == "financeiro_juncoes")
-            .order_by(HistoricoAlteracao.id)
-        )
-    ).all()
-    # A 1ª vez (o banco de teste começa vazio) cria a linha; depois, só o que mudou.
-    assert [g[0] for g in gravadas] == ["I", "U", "U"]
-    assert gravadas[1][2]["categoria_id"] == str(cena["importado"])
-    assert gravadas[2][1]["categoria_id"] == str(cena["importado"])
-    assert gravadas[2][2]["categoria_id"] == str(cena["grupo"])
-
 
 # ============================================================== 7. em uso
-
-
-async def test_o_que_a_regra_usa_nao_sai(client, db, make_user, auth_as, cena):
-    admin = await _admin(make_user, auth_as)
-    await _patch(client, "compras", {"categoria_id": str(cena["importado"])})
-    await _patch(client, "reembolsos", {"categoria_receber_id": str(cena["receita"])})
-    await _patch(client, "comissao", {"centro_custo_id": str(cena["centro"])})
-    await _patch(client, "duimp", {"parceiro_id": str(cena["alfa"])})
-    await _patch(client, "devolucao", {"empresa_padrao_id": str(cena["dois"])})
-
-    # A categoria: só desativa (a de pagar e a de receber).
-    for chave in ("importado", "receita"):
-        r = await client.delete(f"/api/financeiro/categorias/{cena[chave]}")
-        assert (r.status_code, r.json()["detail"]) == (
-            409,
-            {
-                "code": "categoria_em_uso",
-                "mensagem": "Está em 1 regra de lançamento; desative em vez de excluir.",
-            },
-        )
-    r = await client.post(
-        "/api/financeiro/categorias/excluir-varios",
-        json={"ids": [str(cena["importado"])], "so_conferir": True},
-    )
-    assert r.json()["detalhes"] == {str(cena["importado"]): "em 1 regra de lançamento"}
-    # Desativar pode (a regra continua com ela: a inativa vale).
-    r = await client.patch(f"/api/financeiro/categorias/{cena['importado']}", json={"ativa": False})
-    assert r.status_code == 200, r.text
-
-    # O centro de custo.
-    r = await client.delete(f"/api/centros-custo/{cena['centro']}")
-    assert r.status_code == 409 and r.json()["detail"]["code"] == "centro_em_uso"
-    assert "1 regra de lançamento do Financeiro" in r.json()["detail"]["mensagem"]
-
-    # O parceiro.
-    r = await client.delete(f"/api/financeiro/parceiros/{cena['alfa']}")
-    assert (r.status_code, r.json()["detail"]["code"]) == (409, "em_uso")
-    assert "1 regra de lançamento (Cadastros › Financeiro)" in r.json()["detail"]["mensagem"]
-
-    # A empresa: a trava da chave dá o motivo.
-    with pytest.raises(IntegrityError) as erro:
-        await db.execute(
-            delete(Company)
-            .where(Company.id == cena["dois"])
-            .execution_options(synchronize_session=False)
-        )
-    await db.rollback()
-    assert companies_router._motivo_presa(erro.value) == "É a empresa de uma regra de lançamento."
-    await db.refresh(admin)  # o rollback do teste expira a pessoa que o login de teste usa
-
-    # Tirados da regra, saem.
-    await _patch(client, "duimp", {"parceiro_id": None})
-    assert (await client.delete(f"/api/financeiro/parceiros/{cena['alfa']}")).status_code == 204
+# M-1121: a regra não segura mais nada (a 0713 esvaziou; test_financeiro_juncoes_m1121.py).
 
 
 # ============================================================== 8. a Empresa pagadora e compradora

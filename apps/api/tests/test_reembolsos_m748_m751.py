@@ -687,11 +687,11 @@ async def test_fornecedor_novo_e_conta_apagada_em_contas(client, db, harry, base
     assert itens[id_]["estado"] == "gerar"
 
 
-async def test_m1107_empresa_da_loja_categoria_da_regra_e_origem(client, db, harry, base):
+async def test_m1107_empresa_da_loja_sem_categoria_e_origem(client, db, harry, base):
     """M-1107: a conta do reembolso sai pela porta única — a empresa da loja do pedido (lojas de
-    empresas diferentes no mesmo pedido: vazia), a categoria da Regra de lançamento (pagar: a de
-    pagar; receber: a de receber), o centro do reembolso e a origem = o reembolso. Estornar solta
-    a origem: gera de novo."""
+    empresas diferentes no mesmo pedido: vazia), o centro do reembolso e a origem = o reembolso.
+    Estornar solta a origem: gera de novo. M-1121 (19/12/2026): SEM categoria (a de pagar e a de
+    receber), mesmo com a linha antiga da Regra de lançamento ainda preenchida."""
     pagar = FinanceiroCategoria(
         nome="m1107 reembolso cliente", tipo_id=await cat_apoio.tipo_id(db, "despesa")
     )
@@ -748,7 +748,7 @@ async def test_m1107_empresa_da_loja_categoria_da_regra_e_origem(client, db, har
         c1 = await conta_de(id1)
         assert (c1.company_id, c1.categoria_id, c1.centro_custo_id) == (
             base["empresa"],
-            cat_p,
+            None,
             base["centros"]["Celular"].id,
         )
         assert (c1.emissao, c1.competencia, c1.origem, str(c1.origem_id)) == (
@@ -779,9 +779,13 @@ async def test_m1107_empresa_da_loja_categoria_da_regra_e_origem(client, db, har
         )
         assert r.status_code == 201, r.text
         c2 = await conta_de(id2)
-        assert (c2.company_id, c2.categoria_id) == (None, cat_p)
+        assert (c2.company_id, c2.categoria_id, c2.centro_custo_id) == (
+            None,
+            None,
+            base["centros"]["Mala"].id,
+        )
 
-        # A receber: a categoria de receber da regra.
+        # A receber: também sem categoria (M-1121).
         positivo = Reembolso(
             valor=Decimal("30.00"),
             plataforma="Shopee",
@@ -798,7 +802,7 @@ async def test_m1107_empresa_da_loja_categoria_da_regra_e_origem(client, db, har
         assert (c3.tipo, c3.company_id, c3.categoria_id, str(c3.origem_id)) == (
             "receber",
             base["empresa"],
-            cat_r,
+            None,
             id3,
         )
     finally:
