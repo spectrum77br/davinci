@@ -41,9 +41,11 @@ const CONTAS = () => [
   { id: 'c3', tipo: 'pagar', centro_custo_id: null, centro_custo: null, agente_id: 'f3', agente: 'parceiro tres', observacao: null, emissao: null, vencimento: '2027-01-10', valor: null, parcela: 'Pagamento mensal · jan.27', parcela_tipo: 'frequencia', parcela_numero: 1, parcela_total: 12, frequencia: 'mensal', grupo_id: 'g2', origem: null, created_at: '', updated_at: '' },
 ]
 
-const PAGAR_COLUNAS = ['Empresa', 'Categoria', 'Centro de custo', 'Parceiro', 'PIX / conta', 'Histórico', 'Nº do documento', 'Emissão', 'Mês de referência', 'Vencimento', 'Valor', 'Parcela', 'Situação', 'Origem', 'Pago']
-const RECEBER_COLUNAS = PAGAR_COLUNAS.filter((c) => c !== 'PIX / conta' && c !== 'Pago')
-const O = { company_id: 'e1', categoria_id: 'k1' } // a Empresa e a Categoria (obrigatórias no Incluir, M-1102)
+// M-1120 (19/12/2026): a Pagar sem a coluna Categoria (a Receber fica com ela).
+const PAGAR_COLUNAS = ['Empresa', 'Centro de custo', 'Parceiro', 'PIX / conta', 'Histórico', 'Nº do documento', 'Emissão', 'Mês de referência', 'Vencimento', 'Valor', 'Parcela', 'Situação', 'Origem', 'Pago']
+const RECEBER_COLUNAS = ['Empresa', 'Categoria', 'Centro de custo', 'Parceiro', 'Histórico', 'Nº do documento', 'Emissão', 'Mês de referência', 'Vencimento', 'Valor', 'Parcela', 'Situação', 'Origem']
+// A Empresa e a Categoria (obrigatórias no Incluir, M-1102) e o Centro de custo (na Pagar, M-1120).
+const O = { company_id: 'e1', categoria_id: 'k1', centro_custo_id: 'cc1' }
 const SEM = { company_id: null, categoria_id: null, numero_documento: null, competencia: null, banco_id: null }
 
 // ─────────────── a lib: textos, Filtrar, Excel e o formulário
@@ -84,13 +86,18 @@ const SEM = { company_id: null, categoria_id: null, numero_documento: null, comp
   // Excel: datas como data, Valor como número, vazio = vazio.
   const ex = lib.linhasExcel([c1, c3], lib.colunasDa('pagar'))
   assert.deepEqual(ex[0], PAGAR_COLUNAS)
-  assert.deepEqual(ex[1], [null, null, 'Celular', 'parceiro um', null, 'site-falso.example', null, null, null, { data: '2026-12-18' }, 59.9, null, null, null, null])
-  assert.deepEqual(ex[2], [null, null, null, 'parceiro tres', null, null, null, null, null, { data: '2027-01-10' }, null, 'Pagamento mensal · jan.27', null, null, null])
+  assert.deepEqual(ex[1], [null, 'Celular', 'parceiro um', null, 'site-falso.example', null, null, null, { data: '2026-12-18' }, 59.9, null, null, null, null])
+  assert.deepEqual(ex[2], [null, null, 'parceiro tres', null, null, null, null, null, { data: '2027-01-10' }, null, 'Pagamento mensal · jan.27', null, null, null])
   assert.equal(lib.nomeArquivoExcel('receber', '2026-12-10'), 'contas-a-receber-2026-12-10.xlsx')
   assert.deepEqual(lib.totalDa(CONTAS()), { reais: 'R$ 1.212,80', semValor: 1 })
   // O formulário → o corpo.
   const f = { ...lib.formularioVazio(), ...O, agente_id: 'f1', vencimento: '2026-12-18', valor: '1.500,00', observacao: '  x  ' }
-  assert.deepEqual(lib.corpoDo(f, 'pagar'), { corpo: { ...SEM, ...O, centro_custo_id: null, agente_id: 'f1', emissao: null, vencimento: '2026-12-18', observacao: 'x', valor: '1500.00' } })
+  assert.deepEqual(lib.corpoDo(f, 'pagar'), { corpo: { ...SEM, ...O, agente_id: 'f1', emissao: null, vencimento: '2026-12-18', observacao: 'x', valor: '1500.00' } })
+  // M-1120 (6): sem Centro de custo, a Pagar recusa no Incluir (depois da Categoria); a Receber e o Editar, não.
+  assert.deepEqual(lib.corpoDo({ ...f, centro_custo_id: '' }, 'pagar'), { erro: 'Escolha o centro de custo.' })
+  assert.deepEqual(lib.corpoDo({ ...f, centro_custo_id: '', categoria_id: '' }, 'pagar'), { erro: 'Escolha a categoria.' })
+  assert.equal(lib.corpoDo({ ...f, centro_custo_id: '' }, 'receber').corpo.centro_custo_id, null)
+  assert.equal(lib.corpoDo({ ...f, centro_custo_id: '' }, 'pagar', { incluir: false }).corpo.centro_custo_id, null)
   assert.deepEqual(lib.corpoDo({ ...f, repeticao: 'frequencia', frequencia: 'semanal' }, 'pagar').corpo.repeticao, { frequencia: 'semanal' })
   assert.deepEqual(lib.corpoDo({ ...f, repeticao: 'parcelamento', parcelas: '3', valor_e: 'parcela' }, 'pagar').corpo.repeticao, { parcelamento: { parcelas: 3, intervalo: 'mensal', valor_e: 'parcela' } })
   assert.deepEqual(lib.corpoDo({ ...f, agente_id: '' }, 'receber'), { erro: 'Escolha o parceiro.' })
@@ -291,9 +298,9 @@ const linhas = (h) => [...tabelaDe(h).split('<tbody>')[1].matchAll(/<tr\b[\s\S]*
     assert.deepEqual(titulos(h), ['', ...PAGAR_COLUNAS])
     // As contas de antes (sem Empresa, Categoria, Nº do documento, Mês de referência nem origem com rótulo): "—".
     assert.deepEqual(linhas(h), [
-      ['—', '—', 'Celular', 'parceiro um', '—', 'site-falso.example', '—', '—', '—', '18/12/2026', '59,90', '—', '—', '—', 'Pago'],
-      ['—', '—', '—', 'parceiro dois', '—', 'endereço fiscal: rua falsa - tatuapé (SP) linha 2', '—', '01/12/2026', '—', '05/01/2027', '1.152,90', '1/12', '—', '—', 'Pago'],
-      ['—', '—', '—', 'parceiro tres', '—', '—', '—', '—', '—', '10/01/2027', '—', 'Pagamento mensal · jan.27', '—', '—', 'Pago'],
+      ['—', 'Celular', 'parceiro um', '—', 'site-falso.example', '—', '—', '—', '18/12/2026', '59,90', '—', '—', '—', 'Pago'],
+      ['—', '—', 'parceiro dois', '—', 'endereço fiscal: rua falsa - tatuapé (SP) linha 2', '—', '01/12/2026', '—', '05/01/2027', '1.152,90', '1/12', '—', '—', 'Pago'],
+      ['—', '—', 'parceiro tres', '—', '—', '—', '—', '—', '10/01/2027', '—', 'Pagamento mensal · jan.27', '—', '—', 'Pago'],
     ])
     assert.doesNotMatch(texto(tabelaDe(h)), /Status|dias/, 'Status (dias) saiu')
     // A barra, na ordem do pedido; à direita o contador.
@@ -405,9 +412,13 @@ const linhas = (h) => [...tabelaDe(h).split('<tbody>')[1].matchAll(/<tr\b[\s\S]*
     p.form.agente_id = 'f1'
     await p.atualizarPrevia()
     assert.equal(p.previaAviso, 'Escolha a categoria.')
+    // M-1120 (6): na Pagar, o Centro de custo também.
+    p.mudarCategoria('k1')
+    await p.atualizarPrevia()
+    assert.equal(p.previaAviso, 'Escolha o centro de custo.')
     assert.ok(!chamadas.slice(antes).some((c) => c[1].endsWith('/previa')))
     await p.salvar()
-    assert.equal(p.erroJanela, 'Escolha a categoria.')
+    assert.equal(p.erroJanela, 'Escolha o centro de custo.')
     p.fechar()
 
     // Editar: o PATCH só com o que mudou; a Repetição não aparece.
@@ -443,8 +454,15 @@ const linhas = (h) => [...tabelaDe(h).split('<tbody>')[1].matchAll(/<tr\b[\s\S]*
     assert.ok(chamadas.some((c) => c[1] === '/api/financeiro/contas/opcoes'))
     assert.ok(chamadas.some((c) => c[1] === '/api/centros-custo'))
     p.fechar()
-    p.abrirPago(CONTAS()[0])
+    // M-1120: a conta completa (Empresa, Categoria e Centro de custo) abre a janela do Pago; a que falta algo, o Editar.
+    const completa = { ...CONTAS()[0], company_id: 'e1', empresa: 'empresa um', categoria_id: 'k1', categoria: 'Grupo › Aluguel' }
+    p.abrirPago(completa)
     assert.equal(p.pagando?.id, CONTAS()[0].id)
+    p.pagando = null
+    p.abrirPago(CONTAS()[0])
+    assert.equal(p.pagando, null)
+    assert.equal(p.janela, true)
+    p.fechar()
     assert.match(await html(), /<button[^>]*disabled[^>]*title="Sem permissão"[^>]*data-acao="excluir-selecionados"|<button[^>]*data-acao="excluir-selecionados"[^>]*disabled[^>]*title="Sem permissão"/)
   }
   {
