@@ -297,8 +297,9 @@ await Promise.all([carregar(), carregarModelos(), carregarEmpresas()])
 
     <SelecaoLoteResultado :selecao="selecao" />
 
-    <!-- Moldura de três fileiras (CadastrosTopo): rola por dentro a partir de 1024px. -->
-    <div class="rounded border-[0.75px] overflow-x-auto lg:overflow-auto lg:max-h-[max(240px,calc(100vh-340px))]">
+    <!-- Moldura de quatro fileiras (CadastrosTopo; M-1117: a subaba Parceiro de Financeiro › Parceiro): rola por
+         dentro a partir de 1024px. -->
+    <div class="rounded border-[0.75px] overflow-x-auto lg:overflow-auto lg:max-h-[max(240px,calc(100vh-390px))]">
       <table class="tabela-padrao w-full text-sm border-collapse min-w-[1840px]" data-tabela-financeiro="parceiro">
         <thead class="sticky top-0 z-10">
           <tr>
@@ -368,7 +369,8 @@ await Promise.all([carregar(), carregarModelos(), carregarEmpresas()])
           <input :value="form.nome.toLowerCase()" type="text" maxlength="120" class="mt-1 w-full text-sm border rounded px-2 py-1 bg-background text-foreground" data-campo="nome" @input="digitarNome" />
           <span class="mt-1 block text-[11px] text-muted-foreground" data-nota-nome>Fica em letras minúsculas.</span>
         </label>
-        <!-- M-972: o modelo, logo abaixo do Nome. "—" = sem modelo. -->
+        <!-- M-972: o modelo, logo abaixo do Nome. "—" = sem modelo. M-1117: o campo se chama Categoria (a categoria
+             de parceiro, da subaba Categoria). -->
         <label class="block text-xs text-muted-foreground">
           {{ rotuloDoModelo }}
           <select v-model="form.modelo_id" class="mt-1 w-full text-sm border rounded px-2 py-1 bg-background text-foreground" data-campo="modelo_id">

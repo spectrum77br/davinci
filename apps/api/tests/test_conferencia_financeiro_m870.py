@@ -36,6 +36,7 @@ from app.services import conferencia_financeiro as cfin
 from tests.test_estoque_conferencia_m633 import DIA3, _cena_m633
 from tests.test_estoque_movimentacao import DIA, DIA2, SO_NO_ERP, VER
 from tests.test_estoque_movimentacao import cena, erp  # noqa: F401 (fixtures)
+from tests import financeiro_categoria_apoio as cat_apoio
 
 pytestmark = pytest.mark.asyncio
 
@@ -384,7 +385,9 @@ async def test_m1107_pela_porta_com_a_empresa_da_tag_e_a_regra(client, auth_as, 
     auth_as(cena.admin)
     await _regra(client, {".pi": 4.5, ".ci": 3})
     empresa = Company(razao_social="EMPRESA FALSA M1107 LTDA", apelido="m1107-conf")
-    categoria = FinanceiroCategoria(nome="m1107 conferência", tipo="despesa")
+    categoria = FinanceiroCategoria(
+        nome="m1107 conferência", tipo_id=await cat_apoio.tipo_id(db, "despesa")
+    )
     centro = CentroCusto(nome="Centro M1107 conf")
     db.add_all([empresa, categoria, centro])
     await db.flush()

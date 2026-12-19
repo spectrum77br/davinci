@@ -159,10 +159,11 @@ export const ARVORE: { secao: string, abas: Linha[] }[] = ([
     // As subabas e as chaves de lib/navGroups (TABS_CADASTROS). A que junta chaves diferentes abre mais uma fileira.
     { nome: 'Cadastros', dentro: [
       // M-1068 (17/12/2026): a Banco saiu da fileira; é a Conta financeira do grupo Financeiro (só administrador).
+      // M-1119 (19/12/2026): a Conta financeira com as subabas Banco, Categoria e Conta financeira.
       adm('Threema'),
       { nome: 'Cadastros', dentro: [
         // Prévia 176 (17/12/2026): caixinha própria, só Ver (Editar e Excluir com "—": na tela, só o administrador grava).
-        { nome: 'Atendimento', chave: 'cadastro_atendimento', soVer: true, inclui: 'Contas' }, { nome: 'Financeiro', soAdmin: true, inclui: 'Categoria, Conta financeira, Parceiro, Parceiro modelo, Regra de lançamento' },
+        { nome: 'Atendimento', chave: 'cadastro_atendimento', soVer: true, inclui: 'Contas' }, { nome: 'Financeiro', soAdmin: true, inclui: 'Conta financeira › Banco, Conta financeira › Categoria, Conta financeira › Conta financeira, Contas › Categoria, Contas › Grupo, Contas › Tipo, Parceiro › Categoria, Parceiro › Parceiro, Regra de lançamento' },
         { nome: 'Conciliação', chave: 'cadastro_produtos', inclui: 'Centro de custo' },
         { nome: 'Estoque', chave: 'cadastro_produtos', inclui: 'Categoria, Composição, Condições, Cor, Modelo, Tag de envio' },
         { nome: 'Pedidos', chave: 'cadastro_produtos', inclui: 'Serviços, Situação, Transições' },

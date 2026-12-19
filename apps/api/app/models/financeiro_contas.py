@@ -307,12 +307,93 @@ class FinanceiroConta(Base, TimestampMixin):
     origem_id: Mapped[UUID | None] = mapped_column(PG_UUID(as_uuid=True))
 
 
-# M-1093 (Financeiro fase 2, 17/12/2026): os tipos da categoria financeira. 'fora_resultado' = não
-# entra no resultado (compra de mercadoria, consórcio, financiamento, investimento, retirada…).
+# M-1093 (Financeiro fase 2, 17/12/2026): os tipos da categoria financeira, a lista fixa de antes.
+# M-1115 (19/12/2026): o Tipo virou cadastro (FinanceiroCategoriaTipo); a coluna `tipo` da categoria
+# ficou guardada, sem uso, para a migration 0711 poder voltar. 'fora_resultado' = não entra no
+# resultado (compra de mercadoria, consórcio, financiamento, investimento, retirada…).
 TIPOS_CATEGORIA = ("despesa", "receita", "fora_resultado")
 CATEGORIA_NOME_MAX = 100
 # A "falta de grupo" no índice único do nome: as categorias sem grupo disputam o nome entre si.
 SEM_GRUPO = "00000000-0000-0000-0000-000000000000"
+
+# M-1115: o "Aparece em" do Tipo (em que aba a categoria dele pode ser escolhida) e o efeito no
+# lucro (para o balancete que vem depois).
+APARECE_EM = ("pagar", "receber", "ambos")
+EFEITOS = ("aumenta", "diminui", "nao_entra")
+# Os lados (Pagar, Receber) de cada "Aparece em".
+LADOS = {"pagar": ("pagar",), "receber": ("receber",), "ambos": ("pagar", "receber")}
+# O tipo da lista fixa de antes que cada "Aparece em" quer dizer (a tela de antes agrupa e filtra
+# por ele, e o downgrade da 0711 volta por ele): só Pagar = despesa, só Receber = receita, os dois =
+# fora do resultado. Os três tipos da carga batem: Despesa (pagar), Receita (receber), Fora do
+# resultado (ambos).
+TIPO_ANTIGO = {"pagar": "despesa", "receber": "receita", "ambos": "fora_resultado"}
+
+
+class FinanceiroCategoriaGrupo(Base, TimestampMixin):
+    """M-1115 (Prévia 201, aprovada pelo dono em 19/12/2026): o Grupo da categoria financeira, um
+    cadastro próprio (antes era outra categoria, pelo `parent_id`).
+
+    - `nome`: obrigatório, até 100, único sem diferenciar maiúscula.
+    - `ativo`: padrão sim. O grupo em uso (com categoria) não sai: se desativa. O inativo some das
+      listas de escolha; a categoria que já tem continua com ele.
+
+    Carga (migration 0711): um grupo para cada categoria que tinha categorias dentro. O Histórico
+    grava pelo gatilho."""
+
+    __tablename__ = "financeiro_categoria_grupos"
+    __table_args__ = (
+        CheckConstraint("length(btrim(nome)) > 0", name="nome_preenchido"),
+        CheckConstraint(f"length(nome) <= {CATEGORIA_NOME_MAX}", name="nome_tamanho"),
+        Index("uq_financeiro_categoria_grupos_nome", text("lower(nome)"), unique=True),
+    )
+
+    id: Mapped[UUID] = mapped_column(
+        PG_UUID(as_uuid=True),
+        primary_key=True,
+        default=uuid4,
+        server_default=text("gen_random_uuid()"),
+    )
+    nome: Mapped[str] = mapped_column(Text, nullable=False)
+    ativo: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=True, server_default=text("true")
+    )
+
+
+class FinanceiroCategoriaTipo(Base, TimestampMixin):
+    """M-1115 (Prévia 201, aprovada pelo dono em 19/12/2026): o Tipo da categoria financeira, um
+    cadastro próprio (antes era a lista fixa 'despesa' | 'receita' | 'fora_resultado').
+
+    - `nome`: como o do Grupo (obrigatório, até 100, único sem diferenciar maiúscula).
+    - `aparece_em`: 'pagar' | 'receber' | 'ambos' (obrigatório): em que aba a categoria do tipo pode
+      ser escolhida (conta a pagar/receber e Regra de lançamento).
+    - `efeito`: 'aumenta' | 'diminui' | 'nao_entra' (obrigatório): o efeito no lucro, para o
+      balancete que vem depois.
+    - `ativo`: como o do Grupo.
+
+    Carga (migration 0711): Despesa (pagar, diminui), Fora do resultado (ambos, não entra) e Receita
+    (receber, aumenta). O Histórico grava pelo gatilho."""
+
+    __tablename__ = "financeiro_categoria_tipos"
+    __table_args__ = (
+        CheckConstraint("length(btrim(nome)) > 0", name="nome_preenchido"),
+        CheckConstraint(f"length(nome) <= {CATEGORIA_NOME_MAX}", name="nome_tamanho"),
+        CheckConstraint("aparece_em IN ('pagar', 'receber', 'ambos')", name="aparece_em_valido"),
+        CheckConstraint("efeito IN ('aumenta', 'diminui', 'nao_entra')", name="efeito_valido"),
+        Index("uq_financeiro_categoria_tipos_nome", text("lower(nome)"), unique=True),
+    )
+
+    id: Mapped[UUID] = mapped_column(
+        PG_UUID(as_uuid=True),
+        primary_key=True,
+        default=uuid4,
+        server_default=text("gen_random_uuid()"),
+    )
+    nome: Mapped[str] = mapped_column(Text, nullable=False)
+    aparece_em: Mapped[str] = mapped_column(Text, nullable=False)
+    efeito: Mapped[str] = mapped_column(Text, nullable=False)
+    ativo: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=True, server_default=text("true")
+    )
 
 
 class FinanceiroCategoria(Base, TimestampMixin):
@@ -321,13 +402,17 @@ class FinanceiroCategoria(Base, TimestampMixin):
 
     - `nome`: obrigatório, até 100; único dentro do mesmo grupo sem diferenciar maiúscula ("Frete"
       sem grupo e "FRETE" dentro de Transporte podem; dois "Frete" sem grupo, não).
-    - `parent_id`: o grupo = outra categoria SEM grupo (um nível só; a rota confere e trava as duas
-      linhas). RESTRICT: o grupo com categorias dentro não sai.
-    - `tipo`: 'despesa' | 'receita' | 'fora_resultado' (obrigatório; a filha não precisa ter o tipo
-      do grupo: IMOBILIZADO (ATIVO), dentro de Material, é fora do resultado).
+    - `grupo_id` (M-1115, migration 0711): o Grupo (FinanceiroCategoriaGrupo), opcional. RESTRICT:
+      o grupo em uso não sai.
+    - `tipo_id` (M-1115): o Tipo (FinanceiroCategoriaTipo), obrigatório. RESTRICT. A categoria não
+      precisa ter o tipo das outras do grupo (IMOBILIZADO (ATIVO), dentro de Material, é fora do
+      resultado).
     - `ativa`: padrão sim. A categoria que não pode sair (em uso) se desativa.
     - `bling_id`: o código da categoria no Bling (as 64 da carga única,
       scripts/financeiro_categorias_carga.py); opcional e único. A tela não mostra nem grava.
+    - `parent_id_antigo` e `tipo_antigo` (as colunas `parent_id` e `tipo`): o grupo (outra
+      categoria) e o tipo da lista fixa de ANTES da M-1115. Ficam guardados como estavam na
+      migration 0711, sem uso (nem FK) — o downgrade da 0711 os refaz a partir do grupo e do tipo.
 
     M-1101 (fase 3, migration 0702): a conta a pagar/receber aponta para ela (`categoria_id`,
     RESTRICT: a categoria em uso se desativa). O Histórico grava pelo gatilho (migration 0699)."""
@@ -340,7 +425,7 @@ class FinanceiroCategoria(Base, TimestampMixin):
         CheckConstraint("parent_id IS NULL OR parent_id <> id", name="grupo_outra"),
         Index(
             "uq_financeiro_categorias_grupo_nome",
-            text(f"coalesce(parent_id, '{SEM_GRUPO}'::uuid)"),
+            text(f"coalesce(grupo_id, '{SEM_GRUPO}'::uuid)"),
             text("lower(nome)"),
             unique=True,
         ),
@@ -351,6 +436,8 @@ class FinanceiroCategoria(Base, TimestampMixin):
             postgresql_where=text("bling_id IS NOT NULL"),
         ),
         Index("ix_financeiro_categorias_parent_id", "parent_id"),
+        Index("ix_financeiro_categorias_grupo_id", "grupo_id"),
+        Index("ix_financeiro_categorias_tipo_id", "tipo_id"),
     )
 
     id: Mapped[UUID] = mapped_column(
@@ -360,13 +447,22 @@ class FinanceiroCategoria(Base, TimestampMixin):
         server_default=text("gen_random_uuid()"),
     )
     nome: Mapped[str] = mapped_column(Text, nullable=False)
-    parent_id: Mapped[UUID | None] = mapped_column(
+    grupo_id: Mapped[UUID | None] = mapped_column(
         PG_UUID(as_uuid=True),
-        ForeignKey("financeiro_categorias.id", ondelete="RESTRICT"),
+        ForeignKey("financeiro_categoria_grupos.id", ondelete="RESTRICT"),
         nullable=True,
     )
-    tipo: Mapped[str] = mapped_column(Text, nullable=False)
+    tipo_id: Mapped[UUID] = mapped_column(
+        PG_UUID(as_uuid=True),
+        ForeignKey("financeiro_categoria_tipos.id", ondelete="RESTRICT"),
+        nullable=False,
+    )
     ativa: Mapped[bool] = mapped_column(
         Boolean, nullable=False, default=True, server_default=text("true")
     )
     bling_id: Mapped[str | None] = mapped_column(Text, nullable=True)
+    # Guardados da lista fixa de antes (sem uso; ver o docstring).
+    parent_id_antigo: Mapped[UUID | None] = mapped_column(
+        "parent_id", PG_UUID(as_uuid=True), nullable=True
+    )
+    tipo_antigo: Mapped[str | None] = mapped_column("tipo", Text, nullable=True)

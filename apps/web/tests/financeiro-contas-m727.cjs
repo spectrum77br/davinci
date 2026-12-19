@@ -233,7 +233,8 @@ async function tabela({ tipo = 'pagar', admin = true, contas = CONTAS(), permiss
     if (method === 'GET' && url === '/api/financeiro/contas/opcoes') {
       return {
         empresas: [{ id: 'e1', nome: 'empresa falsa' }],
-        categorias: [{ id: 'k1', nome: 'Grupo › Aluguel', grupo_id: 'k0', tipo: 'despesa' }, { id: 'k2', nome: 'Vendas', grupo_id: null, tipo: 'receita' }],
+        // M-1116: a aba escolhe pelo "Aparece em" do tipo da categoria (vem do servidor).
+        categorias: [{ id: 'k1', nome: 'Grupo › Aluguel', grupo_id: 'k0', aparece_em: 'pagar' }, { id: 'k2', nome: 'Vendas', grupo_id: null, aparece_em: 'receber' }],
         contas_financeiras: [],
         parceiros: [{ id: 'f1', nome: 'parceiro um', modelo_categoria_id: null }],
       }

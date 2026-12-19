@@ -1,6 +1,6 @@
 // Run from apps/web: node tests/bancos-selecao-m554.cjs
 // M-1068 (17/12/2026): a página virou Cadastros › Cadastros › Financeiro › Conta financeira
-// (pages/cadastro-conta-financeira.vue): o mesmo roteiro da M-554, com as linhas agrupadas por tipo
+// (pages/cadastro-conta-financeira.vue; M-1119: a Categoria e o Banco pelos cadastros): o mesmo roteiro da M-554, com as linhas agrupadas por tipo
 // (A–Z pelo Nome), o nome da conta financeira na janela ("7buyers · bmp"), "N contas financeiras · N
 // selecionadas" e Salvar e Cancelar na célula da Ativa. As regras novas da tela: tests/bancos-sfc.cjs.
 // M-554 (07/12/2026, pedido do dono): Cadastros › Banco inclui e exclui como Estoque › Produtos, com a
@@ -120,10 +120,14 @@ const pagina = (() => {
 
 // ---------------------------------------------------------------- o servidor de mentira
 const EMPRESAS = [['e1', 'KIA'], ['e2', '7buyers'], ['e3', 'atlas']].map(([id, apelido]) => ({ id, apelido }))
-// M-1067: a conta financeira (tipo banco, o nome "empresa · banco").
+// M-1067: a conta financeira (tipo banco, o nome "empresa · banco"). M-1119: a categoria "banco" e o
+// banco do cadastro (a M-1118), pelos ids.
+const CATEGORIAS = [{ id: 'k1', nome: 'banco', funciona_como: 'banco', ativa: true }]
+const BANCOS_CAD = ['BMP', 'Itaú', 'Bradesco', 'Inter', 'Nubank', 'TESTE PADRAO 1', 'TESTE PADRAO 2', 'TESTE PADRAO 3']
+  .map((nome) => ({ id: `cad-${nome}`, nome, categoria_id: 'k1', ativo: true }))
 const conta = (id, company_id, banco, agencia, conta) => {
   const apelido = EMPRESAS.find((e) => e.id === company_id).apelido
-  return { id, company_id, banco, agencia, conta, tipo: 'banco', nome: `${apelido} · ${banco}`.toLowerCase(), saldo_inicial: null, ativa: true, plataforma: null, store_info_id: null }
+  return { id, company_id, banco, agencia, conta, tipo: 'banco', nome: `${apelido} · ${banco}`.toLowerCase(), saldo_inicial: null, ativa: true, plataforma: null, store_info_id: null, categoria_id: 'k1', categoria: 'banco', funciona_como: 'banco', banco_cadastro_id: `cad-${banco}` }
 }
 const BANCOS = () => [
   conta('b1', 'e2', 'BMP', '0001', '1-1'),
@@ -172,6 +176,8 @@ function servidor({ admin = true, uso = { b2: { contas: 2 } }, extras = 0 } = {}
     const metodo = opts.method || 'GET'
     estado.calls.push({ url, metodo, body: opts.body ? JSON.parse(JSON.stringify(opts.body)) : undefined })
     if (url === '/api/companies') return structuredClone(EMPRESAS)
+    if (url === '/api/financeiro/contas-financeiras/categorias') return structuredClone(CATEGORIAS)
+    if (url === '/api/financeiro/contas-financeiras/bancos') return structuredClone(BANCOS_CAD)
     if (metodo !== 'GET' && !admin) throw recusa(403, { code: 'admin_only' })
     if (metodo === 'GET' && url === '/api/bancos') {
       return estado.bancos.map(saida).sort((a, b) => az(a.empresa, b.empresa) || az(a.banco, b.banco))
@@ -184,7 +190,9 @@ function servidor({ admin = true, uso = { b2: { contas: 2 } }, extras = 0 } = {}
     }
     if (metodo === 'POST' && url === '/api/bancos') {
       if (!apelido(opts.body.company_id)) throw recusa(400, 'Escolha uma empresa cadastrada')
-      const b = { id: `n${++estado.novo}`, ...opts.body }
+      // Como o servidor da M-1118: o tipo e o nome do banco vêm dos cadastros.
+      const cadastro = BANCOS_CAD.find((x) => x.id === opts.body.banco_cadastro_id)
+      const b = { id: `n${++estado.novo}`, ...opts.body, tipo: 'banco', categoria: 'banco', funciona_como: 'banco', banco: cadastro?.nome ?? null, plataforma: null }
       estado.bancos.push(b)
       return saida(b)
     }
@@ -270,15 +278,18 @@ async function montar({ role = 'admin', ocultas = null, ...opcoes } = {}) {
   }
 }
 
-// Cria um banco pela linha nova do "+ Incluir" (como a pessoa: o menu da Empresa e os 3 campos; o
-// Nome vem sugerido, "empresa · banco"; M-1068: Salvar na célula da Ativa).
+// Cria um banco pela linha nova do "+ Incluir" (como a pessoa: o menu da Empresa, o do Banco e os 2
+// campos; o Nome vem sugerido, "empresa · banco"; M-1068: Salvar na célula da Ativa). M-1119: o Banco é
+// escolhido no menu (os do cadastro da categoria), não digitado.
 async function criar(t, { empresa, banco, agencia, conta }) {
   await t.clicar('[data-acao="incluir"]')
   const nova = t.linha('novo')
-  await t.clicar(nova.querySelector('[data-celula="empresa"] [data-gatilho]'))
-  const op = [...document.querySelectorAll('[data-menu-empresa] label')].find((l) => texto(l) === empresa)
-  await t.clicar(op.querySelector('input'))
-  for (const [coluna, valor] of [['banco', banco], ['agencia', agencia], ['conta', conta]]) {
+  for (const [coluna, valor] of [['empresa', empresa], ['banco', banco]]) {
+    await t.clicar(nova.querySelector(`[data-celula="${coluna}"] [data-gatilho]`))
+    const op = [...document.querySelectorAll(`[data-menu-${coluna}] label`)].find((l) => texto(l) === valor)
+    await t.clicar(op.querySelector('input'))
+  }
+  for (const [coluna, valor] of [['agencia', agencia], ['conta', conta]]) {
     await t.digitar(nova.querySelector(`[data-celula="${coluna}"] input`), valor)
   }
   await t.clicar(nova.querySelector('[data-celula="ativa"] [data-acao="salvar"]'))
@@ -297,7 +308,7 @@ async function criar(t, { empresa, banco, agencia, conta }) {
   // ---------------------------------------------------------------- (a) sem lixeira por linha
   {
     const t = await montar()
-    assert.deepEqual(t.titulos(), ['', 'Nome', 'Tipo', 'Empresa', 'Banco / plataforma', 'Agência', 'Conta', 'Saldo inicial', 'Saca para', 'Contas de marketplace', 'Ativa'], 'a caixinha na 1ª; sem a coluna da lixeira')
+    assert.deepEqual(t.titulos(), ['', 'Nome', 'Categoria', 'Empresa', 'Banco', 'Agência', 'Conta', 'Saldo inicial', 'Saca para', 'Contas de marketplace', 'Ativa'], 'a caixinha na 1ª; sem a coluna da lixeira')
     assert.deepEqual(t.linhas(), ['b1', 'b4', 'b5', 'b3', 'b2'], 'M-1068: A–Z pelo Nome, no grupo Banco')
     assert.deepEqual([...t.el.querySelectorAll('tbody tr[data-grupo]')].map(texto), ['BANCO · 5 CONTAS'])
     for (const id of t.linhas()) {
@@ -338,9 +349,9 @@ async function criar(t, { empresa, banco, agencia, conta }) {
   {
     // (b) a Agência escondida no Layout: o + Incluir abre a linha com as 4 colunas.
     const t = await montar({ ocultas: 'agencia' })
-    assert.deepEqual(t.titulos(), ['', 'Nome', 'Tipo', 'Empresa', 'Banco / plataforma', 'Conta', 'Saldo inicial', 'Saca para', 'Contas de marketplace', 'Ativa'])
+    assert.deepEqual(t.titulos(), ['', 'Nome', 'Categoria', 'Empresa', 'Banco', 'Conta', 'Saldo inicial', 'Saca para', 'Contas de marketplace', 'Ativa'])
     await t.clicar('[data-acao="incluir"]')
-    assert.deepEqual(t.titulos(), ['', 'Nome', 'Tipo', 'Empresa', 'Banco / plataforma', 'Agência', 'Conta', 'Saldo inicial', 'Saca para', 'Contas de marketplace', 'Ativa'], 'com a escondida também')
+    assert.deepEqual(t.titulos(), ['', 'Nome', 'Categoria', 'Empresa', 'Banco', 'Agência', 'Conta', 'Saldo inicial', 'Saca para', 'Contas de marketplace', 'Ativa'], 'com a escondida também')
     assert.equal(t.linhas()[0], 'novo', 'a linha nova no alto')
     const nova = t.linha('novo')
     assert.equal(nova.querySelector('td').dataset.coluna, 'selecao')
@@ -353,11 +364,11 @@ async function criar(t, { empresa, banco, agencia, conta }) {
     assert.equal(t.contador(), '5 contas financeiras · 0 selecionadas', 'a linha nova não conta')
     await t.clicar(conta.querySelector('[data-acao="cancelar"]'))
     assert.equal(t.linha('novo'), null, 'Cancelar some com a linha')
-    assert.deepEqual(t.titulos(), ['', 'Nome', 'Tipo', 'Empresa', 'Banco / plataforma', 'Conta', 'Saldo inicial', 'Saca para', 'Contas de marketplace', 'Ativa'], 'o Layout não mudou')
+    assert.deepEqual(t.titulos(), ['', 'Nome', 'Categoria', 'Empresa', 'Banco', 'Conta', 'Saldo inicial', 'Saca para', 'Contas de marketplace', 'Ativa'], 'o Layout não mudou')
     // TESTE PADRAO 1, 2 e 3 (agência 0000, conta 0000-1): T+3.
     for (const n of [1, 2, 3]) await criar(t, { empresa: '7buyers', banco: `TESTE PADRAO ${n}`, agencia: '0000', conta: '0000-1' })
     assert.deepEqual(t.srv.estado.calls.filter((c) => c.metodo === 'POST').map((c) => c.body), [1, 2, 3].map((n) => ({
-      nome: `7buyers · teste padrao ${n}`, tipo: 'banco', company_id: 'e2', banco: `TESTE PADRAO ${n}`, agencia: '0000', conta: '0000-1', plataforma: null, saldo_inicial: null, ativa: true,
+      nome: `7buyers · teste padrao ${n}`, categoria_id: 'k1', company_id: 'e2', banco_cadastro_id: `cad-TESTE PADRAO ${n}`, agencia: '0000', conta: '0000-1', saldo_inicial: null, ativa: true,
     })), 'o Nome sugerido "empresa · banco" em minúsculas')
     assert.equal(t.linha('novo'), null)
     assert.equal(t.contador(), '8 contas financeiras · 0 selecionadas', 'T+3')

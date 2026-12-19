@@ -17,6 +17,7 @@ from app.models.financeiro_contas import FinanceiroAgente, FinanceiroCategoria, 
 from app.schemas.financeiro_contas import Repeticao
 from app.services import financeiro_carga as carga
 from app.services.financeiro_contas import lancamentos, rotulo_parcela
+from tests import financeiro_categoria_apoio as cat_apoio
 
 PAGAR = "/api/financeiro/contas/pagar"
 RECEBER = "/api/financeiro/contas/receber"
@@ -40,7 +41,9 @@ async def _base(db) -> dict:
     cli = FinanceiroAgente(papel="cliente", nome="Loja Teste")
     centro = CentroCusto(nome="Centro Teste M727")
     empresa = Company(razao_social="EMPRESA TESTE M727 LTDA", apelido=f"teste-{uuid4().hex[:6]}")
-    categoria = FinanceiroCategoria(nome=CATEGORIA_TESTE, tipo="fora_resultado")
+    categoria = FinanceiroCategoria(
+        nome=CATEGORIA_TESTE, tipo_id=await cat_apoio.tipo_id(db, "fora_resultado")
+    )
     db.add_all([forn, cli, centro, empresa, categoria])
     await db.commit()
     return {

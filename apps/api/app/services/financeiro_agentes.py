@@ -43,6 +43,7 @@ from app.models.financeiro_contas import (
     FinanceiroAgente,
     FinanceiroAgenteModelo,
     FinanceiroCategoria,
+    FinanceiroCategoriaGrupo,
     FinanceiroConta,
 )
 from app.models.pricing_tarefa import AREA_CONTAS, PricingTarefa
@@ -313,16 +314,20 @@ def frase_dos_usos(contas: int, tarefas: int = 0, equipes: int = 0, juncoes: int
 
 # ───────────── M-971 (Prévia 171, 16/12/2026): Cliente modelo e Fornecedor modelo ─────────────
 # M-1100 (18/12/2026): um cadastro só, o Parceiro modelo (sem papel), com a Categoria sugerida.
+# M-1117 (19/12/2026): na tela, o Parceiro modelo virou a "categoria de parceiro" (a subaba
+# Categoria de Cadastros › Financeiro › Parceiro); só as frases que a pessoa lê mudam (códigos,
+# rotas e tabela ficam).
 NOME_DO_PAPEL_PLURAL = {"fornecedor": "fornecedores", "cliente": "clientes"}
-MSG_MODELO_NAO_ENCONTRADO = "Modelo não encontrado."
-MSG_MODELO_REPETIDO = "Já existe um modelo com este nome."
+MSG_MODELO_NAO_ENCONTRADO = "Categoria de parceiro não encontrada."
+MSG_MODELO_REPETIDO = "Já existe uma categoria de parceiro com este nome."
 MSG_CATEGORIA_NAO_ENCONTRADA = "Categoria não encontrada."
 
 
 async def conferir_modelo(session: AsyncSession, modelo_id: UUID | None) -> None:
-    """O modelo escolhido no parceiro existe (senão 422 "Modelo não encontrado."). M-1100: qualquer
-    modelo (sem papel). Trava a linha do modelo para leitura até o fim da transação: a lixeira do
-    modelo (que trava para escrever) espera, e não apaga entre a conferência e o gravar."""
+    """O modelo escolhido no parceiro existe (senão 422 "Categoria de parceiro não encontrada.").
+    M-1100: qualquer modelo (sem papel). Trava a linha do modelo para leitura até o fim da
+    transação: a lixeira do modelo (que trava para escrever) espera, e não apaga entre a
+    conferência e o gravar."""
     if modelo_id is None:
         return
     q = (
@@ -360,10 +365,12 @@ async def categorias_com_grupo(session: AsyncSession, ids: set[UUID]) -> dict[UU
     """M-1100: {categoria: "Compras › IMPORTADO"} (sem grupo, só o nome), uma leitura só."""
     if not ids:
         return {}
-    grupo = FinanceiroCategoria.__table__.alias("grupo")
+    # M-1115: o grupo é o cadastro do Grupo (antes, outra categoria); o texto é o mesmo.
     linhas = await session.execute(
-        select(FinanceiroCategoria.id, FinanceiroCategoria.nome, grupo.c.nome)
-        .outerjoin(grupo, grupo.c.id == FinanceiroCategoria.parent_id)
+        select(FinanceiroCategoria.id, FinanceiroCategoria.nome, FinanceiroCategoriaGrupo.nome)
+        .outerjoin(
+            FinanceiroCategoriaGrupo, FinanceiroCategoriaGrupo.id == FinanceiroCategoria.grupo_id
+        )
         .where(FinanceiroCategoria.id.in_(ids))
     )
     return {i: f"{g} › {n}" if g else n for i, n, g in linhas.all()}

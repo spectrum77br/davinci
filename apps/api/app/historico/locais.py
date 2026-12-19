@@ -42,7 +42,9 @@ ABAS: dict[str, dict] = {
     # Os grupos de Cadastros › Cadastros, sem a aba.
     "Cadastros › Atendimento": {},
     "Cadastros › Conciliação": {},
-    "Cadastros › Financeiro": {},
+    # M-1116 (19/12/2026): a aba Contas do Financeiro, com as subabas (Categoria, Grupo e Tipo,
+    # em nomes.py).
+    "Cadastros › Financeiro": {"Contas": ()},
     "Cadastros › Marketing": {},
     "Cadastros › Pedidos": {},
     "Cadastros › Venda": {},

@@ -18,6 +18,11 @@ grava: o relatório que esta função devolve é o registro da carga.
 
 Não mexe em app/erp_local/bling_categories.py (só lê) e não liga a categoria a conta nenhuma
 (a conta escolhe a categoria na tela, M-1101/M-1102).
+
+M-1115 (19/12/2026): o grupo e o tipo viraram cadastros (migration 0711). A carga continua dizendo
+o grupo pelo nome da categoria de cima e o tipo pela lista fixa ('despesa'…), e grava o grupo do
+mesmo nome (criado se faltar) e o tipo da carga do mesmo "Aparece em" (Despesa, Fora do resultado,
+Receita; criado se faltar). Na produção ela já rodou antes da 0711 (65 categorias).
 """
 
 from __future__ import annotations
@@ -30,7 +35,13 @@ from sqlalchemy import func, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.erp_local.bling_categories import CATEGORIES
-from app.models.financeiro_contas import FinanceiroCategoria
+from app.models.financeiro_contas import (
+    TIPO_ANTIGO,
+    FinanceiroCategoria,
+    FinanceiroCategoriaGrupo,
+    FinanceiroCategoriaTipo,
+)
+from app.services.financeiro_categoria_cadastros import tipo_da_carga
 from app.services.pedido_transicoes import chave_az
 
 # Os 12 'fora_resultado', pelo código do Bling (o nome ao lado, conferido no teste).
@@ -114,37 +125,34 @@ async def carga(session: AsyncSession, *, gravar: bool = False) -> Relatorio:
         )
 
     existentes = (await session.scalars(select(FinanceiroCategoria))).all()
+    grupos = {
+        g.nome.lower(): g for g in (await session.scalars(select(FinanceiroCategoriaGrupo))).all()
+    }
+    nome_do_grupo = {g.id: g.nome for g in grupos.values()}
     por_bling = {c.bling_id: c for c in existentes if c.bling_id}
-    # (grupo, nome em minúsculas) -> id, das que já estão e das que a carga vai criar.
-    por_nome: dict[tuple[UUID | None, str], UUID] = {
-        (c.parent_id, c.nome.lower()): c.id for c in existentes
+    # (grupo em minúsculas, nome em minúsculas) -> id, das que já estão e das que a carga vai criar.
+    por_nome: dict[tuple[str | None, str], UUID] = {
+        (nome_do_grupo[c.grupo_id].lower() if c.grupo_id else None, c.nome.lower()): c.id
+        for c in existentes
     }
     nomes_por_id: dict[UUID, str] = {c.id: c.nome for c in existentes}
     id_do_bling: dict[str, UUID] = {b: c.id for b, c in por_bling.items()}
+    gravar_depois: list[tuple[UUID, str, str | None, str, str | None]] = []
 
     def incluir(nome: str, tipo: str, pai: UUID | None, bling_id: str | None) -> UUID | None:
-        if (pai, nome.lower()) in por_nome:
-            achado = por_nome[(pai, nome.lower())]
-            grupo = f" dentro de {nomes_por_id[pai]}" if pai else " sem grupo"
-            r.avisos.append(f'"{nome}"{grupo} já existe (cadastrada na tela): não mexida')
+        # O grupo é o nome da categoria de cima (a do Bling ou a que a tela já tinha).
+        grupo = nomes_por_id[pai] if pai else None
+        chave = (grupo.lower() if grupo else None, nome.lower())
+        if chave in por_nome:
+            achado = por_nome[chave]
+            onde = f" dentro de {grupo}" if grupo else " sem grupo"
+            r.avisos.append(f'"{nome}"{onde} já existe (cadastrada na tela): não mexida')
             return achado
         novo_id = uuid4()
-        por_nome[(pai, nome.lower())] = novo_id
+        por_nome[chave] = novo_id
         nomes_por_id[novo_id] = nome
-        r.novas.append(
-            {
-                "nome": nome,
-                "grupo": nomes_por_id.get(pai) if pai else None,
-                "tipo": tipo,
-                "bling_id": bling_id,
-            }
-        )
-        if gravar:
-            session.add(
-                FinanceiroCategoria(
-                    id=novo_id, nome=nome, parent_id=pai, tipo=tipo, ativa=True, bling_id=bling_id
-                )
-            )
+        r.novas.append({"nome": nome, "grupo": grupo, "tipo": tipo, "bling_id": bling_id})
+        gravar_depois.append((novo_id, nome, grupo, tipo, bling_id))
         return novo_id
 
     # 1. As do Bling: primeiro as sem pai (os grupos), depois as de dentro.
@@ -172,6 +180,27 @@ async def carga(session: AsyncSession, *, gravar: bool = False) -> Relatorio:
         incluir(*NOVA, None, None)
 
     if gravar:
+        for novo_id, nome, grupo, tipo, bling_id in gravar_depois:
+            grupo_id = None
+            if grupo is not None:
+                g = grupos.get(grupo.lower())
+                if g is None:
+                    g = grupos[grupo.lower()] = FinanceiroCategoriaGrupo(nome=grupo)
+                    session.add(g)
+                    await session.flush()
+                grupo_id = g.id
+            t = await tipo_da_carga(session, tipo, criar=True)
+            assert t is not None
+            session.add(
+                FinanceiroCategoria(
+                    id=novo_id,
+                    nome=nome,
+                    grupo_id=grupo_id,
+                    tipo_id=t.id,
+                    ativa=True,
+                    bling_id=bling_id,
+                )
+            )
         await session.flush()
         await session.commit()
         r.gravado = True
@@ -181,8 +210,11 @@ async def carga(session: AsyncSession, *, gravar: bool = False) -> Relatorio:
 
 
 async def contagem(session: AsyncSession) -> dict[str, int]:
-    """Quantas há de cada tipo (o teste e a conferência depois de gravar)."""
+    """Quantas há de cada tipo da lista fixa de antes, pelo "Aparece em" do tipo (o teste e a
+    conferência depois de gravar)."""
     linhas = await session.execute(
-        select(FinanceiroCategoria.tipo, func.count()).group_by(FinanceiroCategoria.tipo)
+        select(FinanceiroCategoriaTipo.aparece_em, func.count())
+        .join(FinanceiroCategoria, FinanceiroCategoria.tipo_id == FinanceiroCategoriaTipo.id)
+        .group_by(FinanceiroCategoriaTipo.aparece_em)
     )
-    return {t: int(n) for t, n in linhas.all()}
+    return {TIPO_ANTIGO[a]: int(n) for a, n in linhas.all()}

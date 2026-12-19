@@ -313,7 +313,8 @@ async function abrirBanco(row: Row, abrir: boolean) {
   try {
     const bancos = await api<{ id: string, banco: string, empresa: string }[]>(ROTA_BANCOS)
     menu.opcoes = [semBanco, ...bancos.map((b) => ({ id: b.id, rotulo: `${b.banco} · ${b.empresa}` }))]
-    menu.aviso = bancos.length ? '' : 'Nenhum banco cadastrado na aba Banco'
+    // M-1119: a aba Banco virou Cadastros › Financeiro › Conta financeira (o aviso diz onde cadastrar).
+    menu.aviso = bancos.length ? '' : 'Nenhum banco cadastrado em Conta financeira'
   } catch (e) {
     menu.opcoes = [semBanco]
     menu.aviso = erroDoServidor(e)

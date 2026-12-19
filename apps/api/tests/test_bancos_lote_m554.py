@@ -9,9 +9,9 @@ apagadas aqui; nunca na produção):
 (f) a exclusão com os mesmos ids tira o 1 e o 2 e recusa o 3 com a frase de hoje ("Banco em uso em
     1 cota do Consórcio; troque antes de excluir"); o 3 e a cota ficam;
 (h) quem não é administrador: a rota recusa os dois modos como o DELETE de hoje e nada sai;
-(i) a exclusão de hoje registra no Histórico ("excluiu um banco", pela ação: a tabela fica fora do
-    gatilho), então o lote também: um evento com os 2 que saíram, pelo nome, sem agência e conta;
-    o "só conferir" e o lote todo recusado não registram nada;
+(i) a exclusão de hoje registra no Histórico ("excluiu uma conta financeira", M-1118; pela ação: a
+    tabela fica fora do gatilho), então o lote também: um evento com os 2 que saíram, pelo nome,
+    sem agência e conta; o "só conferir" e o lote todo recusado não registram nada;
 (j) só as linhas de teste: a cota de teste e o TESTE PADRAO 3 saem no fim.
 E mais: a conferência de cada item é a do DELETE (contas, as arquivadas também, e cotas, contadas
 como no 409; banco que não existe; id que nem é id), a recusa no meio não para os seguintes, e
@@ -29,6 +29,7 @@ from sqlalchemy import func, select
 
 from app.models import Banco, Company, FinanceiroConsorcio, HistoricoEvento, StoreInfo, UserRole
 from app.services.excluir_varios import LIMITE, MOTIVO_LIMITE
+from tests.cadastro_conta_financeira import no_cadastro
 from tests.test_historico import _liberar, _logar
 
 pytestmark = pytest.mark.asyncio
@@ -37,6 +38,13 @@ BASE = "/api/bancos"
 LOTE = f"{BASE}/excluir-varios"
 SEM_USO = "sem uso"
 EM_USO_COTA = "Banco em uso em 1 cota do Consórcio; troque antes de excluir"
+
+
+@pytest_asyncio.fixture(autouse=True)
+async def _cadastro(db):
+    """M-1118: os bancos de teste no cadastro Banco da conta financeira (o servidor grava o nome
+    de lá, em minúsculas)."""
+    await no_cadastro(db, *(f"TESTE PADRAO {n}" for n in range(1, 9)))
 
 
 @pytest_asyncio.fixture
@@ -92,10 +100,10 @@ async def test_conferir_nao_apaga_e_excluir_tira_os_livres_e_recusa_o_em_uso(
     client, db, make_user, auth_as, empresa
 ):
     await _admin(make_user, auth_as)
-    t1, t2, t3 = [await _banco(client, empresa, f"TESTE PADRAO {n}") for n in (1, 2, 3)]
+    t1, t2, t3 = [await _banco(client, empresa, f"teste padrao {n}") for n in (1, 2, 3)]
     cota = await _cota_teste(db, t3)
     antes = await _nomes(client)
-    assert antes == ["TESTE PADRAO 1", "TESTE PADRAO 2", "TESTE PADRAO 3"]
+    assert antes == ["teste padrao 1", "teste padrao 2", "teste padrao 3"]
 
     # (e) 1ª chamada: a consulta (só conferir). Nada sai.
     conf = await _lote(client, [t1, t2, t3], so_conferir=True)
@@ -109,15 +117,15 @@ async def test_conferir_nao_apaga_e_excluir_tira_os_livres_e_recusa_o_em_uso(
     r = await _lote(client, [t1, t2, t3], confirmados=[t3], vistos={t3: "em uso em 1 cota"})
     assert r == {
         "excluidos": [t1, t2],
-        "recusados": [{"id": t3, "nome": "TESTE PADRAO 3 de 7buyers", "motivo": EM_USO_COTA}],
+        "recusados": [{"id": t3, "nome": "teste padrao 3 de 7buyers", "motivo": EM_USO_COTA}],
         "notas": [],
     }
-    assert await _nomes(client) == ["TESTE PADRAO 3"]
+    assert await _nomes(client) == ["teste padrao 3"]
     # A mesma frase do DELETE de um só (que não muda).
     d = await client.delete(f"{BASE}/{t3}")
     assert (d.status_code, d.json()) == (409, {"detail": EM_USO_COTA})
 
-    # (j) só as linhas de teste: a cota de teste e o TESTE PADRAO 3.
+    # (j) só as linhas de teste: a cota de teste e o teste padrao 3.
     await db.delete(cota)
     await db.commit()
     assert (await _lote(client, [t3], so_conferir=True))["detalhes"] == {t3: SEM_USO}
@@ -131,8 +139,8 @@ async def test_travas_por_item_num_lote_so(client, db, make_user, auth_as, empre
     que não existe e o que nem é id — cada um pela conferência do DELETE; a recusa do 1º não para
     os seguintes."""
     eu = await _admin(make_user, auth_as)
-    usado = await _banco(client, empresa, "TESTE PADRAO 4")
-    livre = await _banco(client, empresa, "TESTE PADRAO 5")
+    usado = await _banco(client, empresa, "teste padrao 4")
+    livre = await _banco(client, empresa, "teste padrao 5")
     for quando in (None, datetime.now(UTC)):
         conta = StoreInfo(user_id=eu.id, platform="ml", banco_id=uuid.UUID(usado))
         conta.archived_at = quando
@@ -155,7 +163,7 @@ async def test_travas_por_item_num_lote_so(client, db, make_user, auth_as, empre
         sumido: "Banco não encontrado",
         "nao-e-id": "Não encontrado.",
     }
-    assert await _nomes(client) == ["TESTE PADRAO 4"]
+    assert await _nomes(client) == ["teste padrao 4"]
     # O DELETE de um só diz o mesmo uso (com o "Banco" do começo).
     d = await client.delete(f"{BASE}/{usado}")
     frase = "Banco em uso em 2 contas e 1 cota do Consórcio; troque antes de excluir"
@@ -164,7 +172,7 @@ async def test_travas_por_item_num_lote_so(client, db, make_user, auth_as, empre
 
 async def test_contas_no_singular_e_no_plural(client, db, make_user, auth_as, empresa):
     eu = await _admin(make_user, auth_as)
-    b = await _banco(client, empresa, "TESTE PADRAO 6")
+    b = await _banco(client, empresa, "teste padrao 6")
     db.add(StoreInfo(user_id=eu.id, platform="ml", banco_id=uuid.UUID(b)))
     await db.commit()
     assert (await _lote(client, [b], so_conferir=True))["detalhes"] == {b: "em uso em 1 conta"}
@@ -180,7 +188,7 @@ async def test_contas_no_singular_e_no_plural(client, db, make_user, auth_as, em
 
 async def test_mais_de_mil_recusa_tudo(client, db, make_user, auth_as, empresa):
     await _admin(make_user, auth_as)
-    livre = await _banco(client, empresa, "TESTE PADRAO 7")
+    livre = await _banco(client, empresa, "teste padrao 7")
     ids = [str(uuid.uuid4()) for _ in range(LIMITE)] + [livre]
     assert len(ids) == 1001
     for extra in ({}, {"so_conferir": True}):
@@ -188,12 +196,12 @@ async def test_mais_de_mil_recusa_tudo(client, db, make_user, auth_as, empresa):
         assert len(r["recusados"]) == 1001
         assert {x["motivo"] for x in r["recusados"]} == {MOTIVO_LIMITE}
         assert not r.get("excluidos") and not r.get("detalhes")
-    assert await _nomes(client) == ["TESTE PADRAO 7"]
+    assert await _nomes(client) == ["teste padrao 7"]
 
 
 async def test_h_nao_administrador_recusado_nos_dois_modos(client, db, make_user, auth_as, empresa):
     await _admin(make_user, auth_as)
-    livre = await _banco(client, empresa, "TESTE PADRAO 8")
+    livre = await _banco(client, empresa, "teste padrao 8")
     telas = ("lojas_info", "financeiro_consorcio", "empresa")
     tudo = {"view": True, "edit": True, "delete": True}
     auth_as(await make_user(permissions=dict.fromkeys(telas, tudo)))
@@ -203,21 +211,21 @@ async def test_h_nao_administrador_recusado_nos_dois_modos(client, db, make_user
     # O mesmo do DELETE de um só, de hoje.
     r = await client.delete(f"{BASE}/{livre}")
     assert (r.status_code, r.json()["detail"]["code"]) == (403, "admin_only")
-    assert (await db.execute(select(Banco.banco))).scalars().all() == ["TESTE PADRAO 8"]
+    assert (await db.execute(select(Banco.banco))).scalars().all() == ["teste padrao 8"]
 
 
 # ================================================================ (i) Histórico
 
 
 async def test_i_historico_como_o_do_delete(client, db, make_user, empresa):
-    """O DELETE de hoje registra "excluiu um banco" (pela ação). O lote registra um evento com os
-    que saíram, pelo nome; nunca a agência e a conta; o "só conferir" e o lote todo recusado não
-    registram nada."""
+    """O DELETE de hoje registra "excluiu uma conta financeira" (pela ação; M-1118). O lote
+    registra um evento com os que saíram, pelo nome; nunca a agência e a conta; o "só conferir" e
+    o lote todo recusado não registram nada."""
     eu = await make_user(role=UserRole.ADMIN)
     await _liberar(db, eu)
     _logar(client, eu)
     t1, t2, t3 = [
-        await _banco(client, empresa, f"TESTE PADRAO {n}", f"AG-55{n}", f"CC-77{n}")
+        await _banco(client, empresa, f"teste padrao {n}", f"AG-55{n}", f"CC-77{n}")
         for n in (1, 2, 3)
     ]
     cota = await _cota_teste(db, t3)
@@ -232,8 +240,8 @@ async def test_i_historico_como_o_do_delete(client, db, make_user, empresa):
     assert r["excluidos"] == [t1, t2]
     [evento] = await _eventos_lote(db)
     assert (evento.acao, evento.itens_texto, evento.n_alteracoes, evento.corpo) == (
-        "excluiu bancos (vários de uma vez)",
-        "TESTE PADRAO 1 de 7buyers · TESTE PADRAO 2 de 7buyers",
+        "excluiu contas financeiras (várias de uma vez)",
+        "teste padrao 1 de 7buyers · teste padrao 2 de 7buyers",
         0,
         None,
     )
@@ -244,14 +252,16 @@ async def test_i_historico_como_o_do_delete(client, db, make_user, empresa):
     assert not any(x in tela.text for x in ("AG-55", "CC-77")), "sem agência e conta"
     item = tela.json()["items"][0]
     assert (item["acao"], item["itens"], item["tela"]) == (
-        "excluiu bancos (vários de uma vez)",
-        "TESTE PADRAO 1 de 7buyers · TESTE PADRAO 2 de 7buyers",
-        "Cadastros › Banco",
+        "excluiu contas financeiras (várias de uma vez)",
+        "teste padrao 1 de 7buyers · teste padrao 2 de 7buyers",
+        "Cadastros › Financeiro › Conta financeira",
     )
 
-    # (j) e o DELETE de hoje segue igual: sem a cota de teste, o 3 sai com "excluiu um banco".
+    # (j) e o DELETE de hoje segue igual: sem a cota de teste, o 3 sai com "excluiu uma conta
+    # financeira" (M-1118: a frase diz conta financeira).
     await db.delete(cota)
     await db.commit()
     assert (await client.delete(f"{BASE}/{t3}")).status_code == 204
-    assert (await client.get("/api/historico")).json()["items"][0]["acao"] == "excluiu um banco"
+    excluiu = (await client.get("/api/historico")).json()["items"][0]["acao"]
+    assert excluiu == "excluiu uma conta financeira"
     assert len(await _eventos_lote(db)) == 1

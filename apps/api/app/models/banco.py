@@ -26,6 +26,65 @@ from sqlalchemy.orm import Mapped, mapped_column
 from app.models.base import Base, TimestampMixin
 
 TIPOS_CONTA_FINANCEIRA = ("banco", "caixa", "carteira")
+# M-1118: o que a categoria da conta financeira faz (o mesmo `tipo` de hoje).
+FUNCIONA_COMO = TIPOS_CONTA_FINANCEIRA
+# M-1118: o banco do cadastro só pode ser de uma categoria que funciona como banco ou carteira.
+FUNCIONA_COM_BANCO = ("banco", "carteira")
+CADASTRO_NOME_MAX = 100
+
+
+class ContaFinanceiraCategoria(Base, TimestampMixin):
+    """M-1118: Cadastros › Financeiro › Conta financeira › Categoria (banco, caixa, carteira…)."""
+
+    __tablename__ = "conta_financeira_categorias"
+    __table_args__ = (
+        CheckConstraint(
+            "funciona_como IN ('banco', 'caixa', 'carteira')", name="funciona_como_valido"
+        ),
+        CheckConstraint("length(btrim(nome)) > 0", name="nome_preenchido"),
+        CheckConstraint(f"length(nome) <= {CADASTRO_NOME_MAX}", name="nome_tamanho"),
+        Index("uq_conta_financeira_categorias_nome", text("lower(nome)"), unique=True),
+    )
+
+    id: Mapped[UUID] = mapped_column(
+        PG_UUID(as_uuid=True),
+        primary_key=True,
+        default=uuid4,
+        server_default=text("gen_random_uuid()"),
+    )
+    nome: Mapped[str] = mapped_column(Text, nullable=False)
+    funciona_como: Mapped[str] = mapped_column(Text, nullable=False)
+    ativa: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=True, server_default=text("true")
+    )
+
+
+class ContaFinanceiraBanco(Base, TimestampMixin):
+    """M-1118: Cadastros › Financeiro › Conta financeira › Banco (stone, inter, mercado pago…)."""
+
+    __tablename__ = "conta_financeira_bancos"
+    __table_args__ = (
+        CheckConstraint("length(btrim(nome)) > 0", name="nome_preenchido"),
+        CheckConstraint(f"length(nome) <= {CADASTRO_NOME_MAX}", name="nome_tamanho"),
+        Index("uq_conta_financeira_bancos_nome", text("lower(nome)"), unique=True),
+        Index("ix_conta_financeira_bancos_categoria_id", "categoria_id"),
+    )
+
+    id: Mapped[UUID] = mapped_column(
+        PG_UUID(as_uuid=True),
+        primary_key=True,
+        default=uuid4,
+        server_default=text("gen_random_uuid()"),
+    )
+    nome: Mapped[str] = mapped_column(Text, nullable=False)
+    categoria_id: Mapped[UUID] = mapped_column(
+        PG_UUID(as_uuid=True),
+        ForeignKey("conta_financeira_categorias.id", ondelete="RESTRICT"),
+        nullable=False,
+    )
+    ativo: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=True, server_default=text("true")
+    )
 
 
 class Banco(Base, TimestampMixin):
@@ -60,6 +119,13 @@ class Banco(Base, TimestampMixin):
             "store_info_id IS NULL OR (saldo_inicial IS NULL AND data_saldo IS NULL)",
             name="carteira_conciliacao_sem_saldo",
         ),
+        # M-1118: o banco do cadastro é obrigatório no tipo banco e fica vazio no caixa.
+        CheckConstraint(
+            "tipo <> 'banco' OR banco_cadastro_id IS NOT NULL", name="banco_do_cadastro"
+        ),
+        CheckConstraint("tipo <> 'caixa' OR banco_cadastro_id IS NULL", name="caixa_sem_banco"),
+        Index("ix_bancos_categoria_id", "categoria_id"),
+        Index("ix_bancos_banco_cadastro_id", "banco_cadastro_id"),
     )
 
     id: Mapped[UUID] = mapped_column(
@@ -90,5 +156,16 @@ class Banco(Base, TimestampMixin):
     store_info_id: Mapped[UUID | None] = mapped_column(
         PG_UUID(as_uuid=True),
         ForeignKey("store_info.id", ondelete="SET NULL"),
+        nullable=True,
+    )
+    # M-1118
+    categoria_id: Mapped[UUID] = mapped_column(
+        PG_UUID(as_uuid=True),
+        ForeignKey("conta_financeira_categorias.id", ondelete="RESTRICT"),
+        nullable=False,
+    )
+    banco_cadastro_id: Mapped[UUID | None] = mapped_column(
+        PG_UUID(as_uuid=True),
+        ForeignKey("conta_financeira_bancos.id", ondelete="RESTRICT"),
         nullable=True,
     )

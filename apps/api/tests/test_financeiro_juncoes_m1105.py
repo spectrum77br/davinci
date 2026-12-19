@@ -61,7 +61,12 @@ from app.models import (
     UserRole,
 )
 from app.models.centro_custo import CentroCusto
-from app.models.financeiro_contas import FinanceiroAgente, FinanceiroCategoria, FinanceiroConta
+from app.models.financeiro_contas import (
+    FinanceiroAgente,
+    FinanceiroCategoria,
+    FinanceiroCategoriaGrupo,
+    FinanceiroConta,
+)
 from app.models.financeiro_juncoes import JUNCOES, FinanceiroJuncao
 from app.routers import companies as companies_router
 from app.security.jwt import issue_session_token
@@ -69,6 +74,7 @@ from app.services import financeiro_juncoes as svc
 from app.services import gerente_api, gerente_regras, gerente_rotas
 from app.services import produto_cadastros as cadastros_svc
 from app.services.quem_fez import nome_do_usuario
+from tests import financeiro_categoria_apoio as cat_apoio
 
 pytestmark = pytest.mark.asyncio
 
@@ -97,9 +103,12 @@ async def _limpar(db: AsyncSession) -> None:
     )
     teste = FinanceiroCategoria.nome.startswith(PREFIXO)
     await db.execute(
-        delete(FinanceiroCategoria).where(teste, FinanceiroCategoria.parent_id.is_not(None))
+        delete(FinanceiroCategoria).where(teste, FinanceiroCategoria.grupo_id.is_not(None))
     )
     await db.execute(delete(FinanceiroCategoria).where(teste))
+    await db.execute(
+        delete(FinanceiroCategoriaGrupo).where(FinanceiroCategoriaGrupo.nome.startswith(PREFIXO))
+    )
     await db.commit()
 
 
@@ -117,8 +126,11 @@ async def _admin(make_user, auth_as):
     return u
 
 
-def _cat(nome: str, tipo: str = "despesa", **mais) -> FinanceiroCategoria:
-    return FinanceiroCategoria(nome=f"{PREFIXO}{nome}", tipo=tipo, **mais)
+async def _cat(db: AsyncSession, nome: str, tipo: str = "despesa", **mais) -> FinanceiroCategoria:
+    # M-1115: o tipo é o do cadastro (o da carga para o tipo da lista fixa de antes).
+    return FinanceiroCategoria(
+        nome=f"{PREFIXO}{nome}", tipo_id=await cat_apoio.tipo_id(db, tipo), **mais
+    )
 
 
 @pytest_asyncio.fixture
@@ -127,13 +139,14 @@ async def cena(db: AsyncSession) -> dict:
     um = Company(razao_social="EMPRESA FALSA UM LTDA", apelido=f"falsa-um-{uuid4().hex[:4]}")
     dois = Company(razao_social="EMPRESA FALSA DOIS LTDA", apelido=f"Alfa-{uuid4().hex[:4]}")
     db.add_all([um, dois])
-    grupo = _cat("Compras")
-    receita = _cat("Vendas", "receita")
-    fora = _cat("Fora", "fora_resultado")
-    inativa = _cat("Antiga", ativa=False)
+    grupo = await _cat(db, "Compras")
+    receita = await _cat(db, "Vendas", "receita")
+    fora = await _cat(db, "Fora", "fora_resultado")
+    inativa = await _cat(db, "Antiga", ativa=False)
     db.add_all([grupo, receita, fora, inativa])
     await db.flush()
-    importado = _cat("IMPORTADO", parent_id=grupo.id)
+    # M-1115: o grupo é o cadastro do Grupo, com o nome da categoria que era o grupo.
+    importado = await _cat(db, "IMPORTADO", grupo_id=await cat_apoio.grupo_id(db, grupo.nome))
     centro = CentroCusto(nome=f"Centro M1105 {uuid4().hex[:4]}")
     alfa = FinanceiroAgente(nome="Parceiro Alfa")
     gama = FinanceiroAgente(nome="Parceiro Gama", ativo=False)
@@ -294,6 +307,8 @@ async def _rascunho(db: AsyncSession, modelo: str, r: str) -> dict[str, UUID]:
         await db.execute(
             text(f'CREATE TABLE "{r}".{tabela} (LIKE "{modelo}".{tabela} INCLUDING ALL)')
         )
+    # M-1115: a categoria como era antes da 0711 (o grupo = outra categoria, o tipo da lista fixa).
+    await cat_apoio.categorias_de_antes_da_0711(db, r)
     for comando in (
         f'CREATE TABLE "{r}".equipes (id int PRIMARY KEY)',
         f'CREATE TABLE "{r}".produto_tag_fornecedores (produto_cadastro_id uuid PRIMARY KEY)',

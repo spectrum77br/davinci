@@ -15,6 +15,26 @@ escolha das Contas e do Consórcio seguem só com o que tem banco (as carteiras 
 M-1101 (Financeiro passo 3, 18/12/2026): a conta a pagar/receber aponta para a Conta financeira
 prevista (`financeiro_contas.banco_id`, RESTRICT): a usada não sai, não muda de empresa nem deixa de
 ser banco, e o motivo diz "N contas a pagar/receber".
+
+M-1118 (19/12/2026, migration 0712): a Categoria e o Banco vêm dos cadastros próprios
+(services/contas_financeiras_cadastros.py); o banco deixa de ser digitado.
+  • A conta aceita os ids (`categoria_id`, `banco_cadastro_id`). Até a tela nova entrar, o que a
+    tela de hoje manda também vale: o `tipo` (vira a categoria que funciona como ele: a de mesmo
+    nome, senão a primeira ativa em A–Z) e o texto do banco (na carteira, a `plataforma`), aceito
+    se bater com um nome do cadastro, sem diferenciar maiúscula; texto fora do cadastro é recusado
+    ("Escolha um banco do cadastro").
+  • É o `funciona_como` da categoria que decide o resto, como o tipo decidia: `tipo` = ele;
+    banco = empresa, banco, agência e conta; caixa = só a empresa (sem banco); carteira = o banco
+    é opcional (a regra de hoje da plataforma) e a empresa também.
+  • O servidor preenche `tipo`, `banco` (o nome do banco do cadastro) e, na carteira,
+    `plataforma` (o mesmo nome): as travas da tabela e as listas das Contas e do Consórcio seguem
+    iguais.
+  • Banco de categoria diferente da conta é recusado, conferido só quando um dos dois muda (a linha
+    "MP", tipo banco com o banco mercado pago da carteira, segue editável). Trocar só a categoria
+    (ou só o tipo) tira o banco que não serve; agência e conta ficam; se a nova funciona como banco
+    e falta dado, recusa como hoje. Inativo (categoria ou banco) não pode ser escolhido; quem já
+    tem continua e segue editável.
+  • O Histórico (pela ação) diz também a categoria e o banco que mudaram, nunca agência e conta.
 """
 
 from __future__ import annotations
@@ -36,13 +56,16 @@ from sqlalchemy.orm import InstrumentedAttribute, aliased
 from app.db import is_unique_violation
 from app.historico.contexto import anotar_itens
 from app.models import Banco, Company, FinanceiroConsorcio, FinanceiroConta, StoreInfo
-from app.models.banco import TIPOS_CONTA_FINANCEIRA
+from app.models.banco import (
+    TIPOS_CONTA_FINANCEIRA,
+    ContaFinanceiraBanco,
+    ContaFinanceiraCategoria,
+)
 from app.security import senha_extra
 from app.services.pedido_transicoes import chave_az
 
 logger = structlog.get_logger()
 
-TEXTOS = ("banco", "agencia", "conta")
 LIMITE = 200  # letras em cada texto; a chave única não aceita texto enorme
 SALDO_MAX = Decimal("999999999999.99")  # numeric(14, 2)
 
@@ -52,18 +75,30 @@ MSG_COMPRIDO = f"Banco, agência e conta: use até {LIMITE} letras em cada"
 MSG_REPETIDO = "Esse banco já está cadastrado para essa empresa"
 MSG_OUTRO_CNPJ = "Esse banco não é da empresa do CNPJ desta conta"
 MSG_TROCA_CNPJ = "Tire o banco desta conta antes de trocar o CNPJ"
-# M-1067
-MSG_TIPO = "Escolha o tipo: banco, caixa ou carteira"
+# M-1067. M-1119 (19/12/2026): a tela diz "Categoria" e "Banco" (não mais "Tipo" e
+# "plataforma"): as recusas também. Na carteira, a plataforma é o banco do cadastro; a conta de
+# marketplace segue só na carteira.
+MSG_TIPO = "Escolha a categoria: banco, caixa ou carteira"
 MSG_NOME = "Preencha o nome"
-MSG_NOME_COMPRIDO = f"Nome e plataforma: use até {LIMITE} letras"
+MSG_NOME_COMPRIDO = f"Nome e banco: use até {LIMITE} letras"
 MSG_SALDO = "Saldo inicial: use um número com até 2 casas (ex.: 1500,00)"
 MSG_DATA = "Data do saldo: use uma data válida"
 MSG_ATIVA = "Ativa: escolha sim ou não"
-MSG_SO_CARTEIRA = "Plataforma e conta de marketplace só na carteira"
+MSG_SO_CARTEIRA = "Conta de marketplace só na carteira"
 MSG_CONCILIACAO_SEM_SALDO = "A carteira lida pela Conciliação não tem saldo inicial digitado"
 MSG_CONTA_MKT = "Escolha uma conta de Cadastros › Contas"
 MSG_CONTA_MKT_REPETIDA = "Essa conta de marketplace já tem carteira"
-MSG_CARTEIRA_DA_CONTA = "Carteira ligada a uma conta de marketplace; o tipo não pode mudar"
+MSG_CARTEIRA_DA_CONTA = "Carteira ligada a uma conta de marketplace; a categoria não pode mudar"
+# M-1118
+MSG_CATEGORIA = "Escolha uma categoria do cadastro"
+MSG_CATEGORIA_INATIVA = "Essa categoria está inativa: escolha outra"
+MSG_BANCO_CADASTRO = "Escolha um banco do cadastro"
+MSG_BANCO_INATIVO = "Esse banco está inativo: escolha outro"
+MSG_BANCO_OUTRA_CATEGORIA = "Esse banco não é da categoria desta conta financeira"
+MSG_CAIXA_SEM_BANCO = "O caixa não tem banco"
+MSG_CATEGORIA_OUTRO_TIPO = "Essa categoria não é desse tipo"
+# A trava das leituras dos cadastros: ninguém muda a categoria nem o banco no meio (FOR SHARE).
+_LEITURA = {"read": True}
 SENHA_OBRIGATORIA = "senha_obrigatoria"
 SENHA_ERRADA = "senha_errada"
 MUITAS_TENTATIVAS = "muitas_tentativas"
@@ -331,6 +366,138 @@ async def _conta_de_marketplace(
     return sid
 
 
+_NAO_VEIO = object()
+
+
+async def _categoria(
+    session: AsyncSession, banco: Banco, campos: dict[str, Any], novo: bool
+) -> ContaFinanceiraCategoria:
+    """M-1118: a categoria da conta. O id mandado (a escolhida agora tem de estar ativa) ou, como a
+    tela de hoje, o `tipo`: fica a de hoje se ela funciona como ele; senão a que funciona como ele,
+    a de mesmo nome primeiro, depois A–Z, só as ativas. Sem nenhum dos dois, a de hoje (na nova, a
+    do tipo banco). Presa para leitura até o commit."""
+    atual = None if novo else banco.categoria_id
+    if "categoria_id" in campos:
+        bruto = campos["categoria_id"]
+        cid = ler_uuid(bruto) if isinstance(bruto, str) else None
+        cat = (
+            await session.get(ContaFinanceiraCategoria, cid, with_for_update=_LEITURA)
+            if cid
+            else None
+        )
+        if cat is None:
+            raise HTTPException(400, MSG_CATEGORIA)
+        if cat.id != atual and not cat.ativa:
+            raise HTTPException(400, MSG_CATEGORIA_INATIVA)
+        # Com os dois, a categoria manda e o tipo que vier junto tem de ser o dela.
+        if campos.get("tipo") not in (None, "", cat.funciona_como):
+            raise HTTPException(400, MSG_CATEGORIA_OUTRO_TIPO)
+        return cat
+    tipo = campos["tipo"] if "tipo" in campos else ("banco" if novo else banco.tipo)
+    if tipo not in TIPOS_CONTA_FINANCEIRA:
+        raise HTTPException(400, MSG_TIPO)
+    if atual is not None:
+        cat = await session.get(ContaFinanceiraCategoria, atual, with_for_update=_LEITURA)
+        if cat is not None and cat.funciona_como == tipo:
+            return cat
+    candidatas = (
+        await session.scalars(
+            select(ContaFinanceiraCategoria)
+            .where(
+                ContaFinanceiraCategoria.funciona_como == tipo,
+                ContaFinanceiraCategoria.ativa.is_(True),
+            )
+            .with_for_update(read=True)
+        )
+    ).all()
+    if not candidatas:
+        raise HTTPException(400, MSG_CATEGORIA)
+    return min(candidatas, key=lambda c: (c.nome != tipo, chave_az(c.nome), str(c.id)))
+
+
+async def _banco_escolhido(
+    session: AsyncSession, campos: dict[str, Any], funciona_como: str
+) -> Any:
+    """M-1118: o banco do cadastro que veio neste pedido: o id (`banco_cadastro_id`) ou, como a
+    tela de hoje, o texto (o banco; na carteira, a plataforma), que tem de bater com um nome do
+    cadastro. Com os dois, o id manda e o texto tem de ser o dele. `_NAO_VEIO` = nada mandado;
+    None = mandado vazio."""
+    # O texto da tela de hoje: na carteira, a plataforma (sem ela, o banco); nos outros, o banco.
+    textuais = ("plataforma", "banco") if funciona_como == "carteira" else ("banco",)
+    campo = next((c for c in textuais if c in campos), None)
+    texto = _texto(campos[campo]) if campo else ""
+    bruto = campos.get("banco_cadastro_id")
+    if bruto not in (None, ""):
+        bid = ler_uuid(bruto) if isinstance(bruto, str) else None
+        escolhido = (
+            await session.get(ContaFinanceiraBanco, bid, with_for_update=_LEITURA) if bid else None
+        )
+        if escolhido is None or (texto and texto.casefold() != escolhido.nome.casefold()):
+            raise HTTPException(400, MSG_BANCO_CADASTRO)
+        return escolhido
+    if campo is None and "banco_cadastro_id" not in campos:
+        return _NAO_VEIO
+    if not texto:
+        return None
+    if funciona_como == "caixa":
+        raise HTTPException(400, MSG_CAIXA_SEM_BANCO)
+    escolhido = await session.scalar(
+        select(ContaFinanceiraBanco)
+        .where(func.lower(ContaFinanceiraBanco.nome) == func.lower(texto))
+        .with_for_update(read=True)
+    )
+    if escolhido is None:
+        raise HTTPException(400, MSG_BANCO_CADASTRO)
+    return escolhido
+
+
+async def _banco_do_cadastro(
+    session: AsyncSession,
+    banco: Banco,
+    campos: dict[str, Any],
+    categoria: ContaFinanceiraCategoria,
+    novo: bool,
+) -> ContaFinanceiraBanco | None:
+    """M-1118: o banco do cadastro que a conta fica tendo. Não mandado, fica o de hoje se ainda
+    serve (trocar só a categoria tira o que não é dela; o caixa não tem banco). Escolhido agora:
+    ativo e da mesma categoria da conta (conferido só quando o banco ou a categoria mudam)."""
+    atual = None if novo else banco.banco_cadastro_id
+    trocou_categoria = novo or categoria.id != banco.categoria_id
+    escolhido = await _banco_escolhido(session, campos, categoria.funciona_como)
+    if escolhido is _NAO_VEIO:
+        if atual is None or categoria.funciona_como == "caixa":
+            return None
+        de_hoje = await session.get(ContaFinanceiraBanco, atual, with_for_update=_LEITURA)
+        if de_hoje is None or (trocou_categoria and de_hoje.categoria_id != categoria.id):
+            return None
+        return de_hoje
+    if escolhido is None:
+        return None
+    if categoria.funciona_como == "caixa":
+        raise HTTPException(400, MSG_CAIXA_SEM_BANCO)
+    trocou_banco = escolhido.id != atual
+    if trocou_banco and not escolhido.ativo:
+        raise HTTPException(400, MSG_BANCO_INATIVO)
+    if (trocou_banco or trocou_categoria) and escolhido.categoria_id != categoria.id:
+        raise HTTPException(400, MSG_BANCO_OUTRA_CATEGORIA)
+    return escolhido
+
+
+async def _nomes_cadastro(session: AsyncSession, banco: Banco) -> tuple[str | None, str | None]:
+    """(categoria, banco do cadastro) de hoje da conta, para o Histórico."""
+    cat = (
+        await session.get(ContaFinanceiraCategoria, banco.categoria_id)
+        if banco.categoria_id
+        else None
+    )
+    cb = (
+        await session.get(ContaFinanceiraBanco, banco.banco_cadastro_id)
+        if banco.banco_cadastro_id
+        else None
+    )
+    return (cat.nome if cat else None), (cb.nome if cb else None)
+
+
 async def gravar(
     session: AsyncSession, banco: Banco, campos: dict[str, Any], user: Any = None
 ) -> str | None:
@@ -340,15 +507,18 @@ async def gravar(
     if novo:
         campos = {k: v for k, v in campos.items() if v is not None}
 
-    tipo = campos["tipo"] if "tipo" in campos else (banco.tipo or "banco")
-    if tipo not in TIPOS_CONTA_FINANCEIRA:
-        raise HTTPException(400, MSG_TIPO)
+    # M-1118: a categoria decide o tipo (e o resto, como o tipo decidia).
+    categoria = await _categoria(session, banco, campos, novo)
+    tipo = categoria.funciona_como
 
     empresa_id, apelido = await _empresa(session, banco, campos)
     if empresa_id is None and tipo != "carteira":
         raise HTTPException(400, MSG_EMPRESA)
 
-    textos = {campo: _texto(campos.get(campo, getattr(banco, campo))) for campo in TEXTOS}
+    cadastro = await _banco_do_cadastro(session, banco, campos, categoria, novo)
+    textos = {"banco": cadastro.nome if cadastro else ""}
+    for campo in ("agencia", "conta"):
+        textos[campo] = _texto(campos.get(campo, getattr(banco, campo)))
     if tipo == "banco" and not all(textos.values()):
         raise HTTPException(400, MSG_VAZIO)
     if max(map(len, textos.values())) > LIMITE:
@@ -362,8 +532,10 @@ async def gravar(
         nome = f"{apelido} · {textos['banco']}".lower()[:LIMITE]  # o sugerido: "atlas · stone"
     if not nome:
         raise HTTPException(400, MSG_NOME)
-    plataforma = _opcional(campos["plataforma"]) if "plataforma" in campos else banco.plataforma
-    if max(len(nome), len(plataforma or "")) > LIMITE:
+    # A plataforma mandada fora da carteira é recusada (como hoje); a gravada vem do cadastro.
+    plataforma_veio = _opcional(campos["plataforma"]) if "plataforma" in campos else None
+    plataforma = cadastro.nome if cadastro and tipo == "carteira" else None
+    if len(nome) > LIMITE:
         raise HTTPException(400, MSG_NOME_COMPRIDO)
 
     ativa = campos.get("ativa")
@@ -377,13 +549,11 @@ async def gravar(
 
     store_info_id = await _conta_de_marketplace(session, banco, campos)
     if not novo and banco.tipo == "carteira" and tipo != "carteira":
-        # Saindo da carteira pelo menu do Tipo (só o tipo vem): a plataforma sai junto; a
-        # carteira de uma conta de marketplace (a da Conciliação) não muda de tipo.
+        # Saindo da carteira pelo menu do Tipo (só o tipo vem): a carteira de uma conta de
+        # marketplace (a da Conciliação) não muda de tipo.
         if store_info_id and "store_info_id" not in campos:
             raise HTTPException(409, MSG_CARTEIRA_DA_CONTA)
-        if "plataforma" not in campos:
-            plataforma = None
-    if tipo != "carteira" and (plataforma or store_info_id):
+    if tipo != "carteira" and (plataforma_veio or store_info_id):
         raise HTTPException(400, MSG_SO_CARTEIRA)
     if store_info_id and (saldo is not None or data_saldo is not None):
         raise HTTPException(400, MSG_CONCILIACAO_SEM_SALDO)
@@ -402,11 +572,14 @@ async def gravar(
     if not novo and banco.tipo == "banco" and tipo != "banco":
         onde = await _onde_em_uso(session, banco.id)
         if onde:
-            raise HTTPException(409, f"Conta financeira em uso em {onde}; o tipo não pode mudar")
+            raise HTTPException(
+                409, f"Conta financeira em uso em {onde}; a categoria não pode mudar"
+            )
 
     saldo_antes = None if novo else banco.saldo_inicial
     data_antes = None if novo else banco.data_saldo
     mudou_saldo = saldo != saldo_antes or data_saldo != data_antes
+    categoria_antes, banco_antes = (None, None) if novo else await _nomes_cadastro(session, banco)
 
     repetido = select(Banco.id).where(
         Banco.company_id == empresa_id,
@@ -423,8 +596,10 @@ async def gravar(
             setattr(banco, campo, valor or None)
         banco.company_id = empresa_id
         banco.tipo = tipo
+        banco.categoria_id = categoria.id
+        banco.banco_cadastro_id = cadastro.id if cadastro else None
         banco.nome = nome
-        banco.plataforma = plataforma if tipo == "carteira" else None
+        banco.plataforma = plataforma
         banco.store_info_id = store_info_id
         banco.saldo_inicial = saldo
         banco.data_saldo = data_saldo
@@ -439,8 +614,14 @@ async def gravar(
     except DBAPIError as e:  # o texto do erro vai para o log e levaria a agência e a conta
         e.hide_parameters = True
         raise
-    # O Histórico (a tabela fica fora do gatilho): o nome e, quando mudou, o saldo inicial.
+    # O Histórico (a tabela fica fora do gatilho): o nome e, quando mudaram, a categoria, o banco do
+    # cadastro e o saldo inicial (nunca a agência e a conta).
     itens = [nome]
+    banco_depois = cadastro.nome if cadastro else None
+    if not novo and categoria.nome != categoria_antes:
+        itens.append(f"categoria {categoria_antes or '—'} → {categoria.nome}")
+    if not novo and banco_depois != banco_antes:
+        itens.append(f"banco {banco_antes or '—'} → {banco_depois or '—'}")
     if mudou_saldo:
         itens.append(
             f"saldo inicial {_brl(saldo_antes)} → {_brl(saldo)},"
@@ -453,6 +634,19 @@ async def gravar(
         )
     anotar_itens([" · ".join(itens)])
     return apelido
+
+
+async def cadastros_das_contas(
+    session: AsyncSession, bancos: Sequence[Banco]
+) -> dict[UUID, ContaFinanceiraCategoria]:
+    """M-1118, para a resposta: {categoria: a linha dela} das categorias destas contas. Só lê."""
+    ids = {b.categoria_id for b in bancos if b.categoria_id is not None}
+    if not ids:
+        return {}
+    linhas = await session.scalars(
+        select(ContaFinanceiraCategoria).where(ContaFinanceiraCategoria.id.in_(ids))
+    )
+    return {c.id: c for c in linhas.all()}
 
 
 def _juntar(partes: list[str]) -> str:
@@ -519,12 +713,13 @@ async def nomes_para_lote(session: AsyncSession, ids: Sequence[str]) -> dict[str
     if not validos:
         return {}
     linhas = await session.execute(
-        select(Banco.id, Banco.banco, Company.apelido, Banco.nome)
+        select(Banco.id, Banco.banco, Company.apelido, Banco.nome, Banco.tipo)
         .outerjoin(Company, Company.id == Banco.company_id)
         .where(Banco.id.in_(validos))
     )
     # M-1067: a conta financeira sem banco ou sem empresa (a carteira, o caixa) vai pelo nome.
+    # M-1118: a carteira também leva o nome do banco do cadastro: vai pelo nome, como antes.
     return {
-        validos[i]: f"{banco} de {apelido}" if banco and apelido else nome
-        for i, banco, apelido, nome in linhas.tuples()
+        validos[i]: f"{banco} de {apelido}" if tipo == "banco" and banco and apelido else nome
+        for i, banco, apelido, nome, tipo in linhas.tuples()
     }

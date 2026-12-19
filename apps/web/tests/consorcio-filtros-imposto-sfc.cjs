@@ -611,9 +611,9 @@ const LARGURAS = [72, 96, 72, 52, 52, 88, 92, 64, 92, 84, 84, 96, 80, 80, 96, 64
   await escolher('2', 'b3')
   assert.deepEqual(await gravou(), [{ banco_id: 'b3' }, { nf: 'NF 9' }])
   // Recusa: a mensagem do servidor, e a célula fica como estava.
-  servidor.aoGravar = () => { throw { data: { detail: 'Esse banco não está cadastrado na aba Banco' } } }
+  servidor.aoGravar = () => { throw { data: { detail: 'Esse banco não está cadastrado em Conta financeira' } } }
   await escolher('2', 'b2')
-  assert.deepEqual([textoBanco('2'), p.errorText.value], ['Itaú', 'Falha ao salvar banco: Esse banco não está cadastrado na aba Banco'])
+  assert.deepEqual([textoBanco('2'), p.errorText.value], ['Itaú', 'Falha ao salvar banco: Esse banco não está cadastrado em Conta financeira'])
   // Queda ou erro 500 (sem mensagem do servidor): nada do texto técnico do $fetch.
   const queda = () => { throw Object.assign(new Error('[PATCH] "/api/financeiro/consorcio/2": 500 Internal Server Error'), { data: 'Internal Server Error' }) }
   servidor.aoGravar = queda
@@ -642,7 +642,7 @@ const LARGURAS = [72, 96, 72, 52, 52, 88, 92, 64, 92, 84, 84, 96, 80, 80, 96, 64
   servidor.aoGravar = null
   // Lista vazia e erro na leitura: o aviso no menu, com o "—" no alto.
   for (const [ler, aviso] of [
-    [() => [], 'Nenhum banco cadastrado na aba Banco'],
+    [() => [], 'Nenhum banco cadastrado em Conta financeira'],
     [() => { throw { data: { detail: 'Sem permissão' } } }, 'Sem permissão'],
     [queda, 'O servidor não respondeu, tente de novo'],
   ]) {

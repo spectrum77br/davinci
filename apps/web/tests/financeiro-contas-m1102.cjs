@@ -59,11 +59,12 @@ const CONTAS = () => [
 ]
 const OPCOES = () => ({
   empresas: [{ id: 'e1', nome: 'empresa falsa um' }, { id: 'e2', nome: 'empresa falsa dois' }],
+  // M-1116: a aba escolhe pelo "Aparece em" do tipo da categoria (o servidor manda; sem lista fixa de tipos na tela).
   categorias: [
-    { id: 'k1', nome: 'Grupo Falso › Aluguel', grupo_id: 'k0', tipo: 'despesa' },
-    { id: 'k2', nome: 'Receita Falsa', grupo_id: null, tipo: 'receita' },
-    { id: 'k3', nome: 'Fora Falso', grupo_id: null, tipo: 'fora_resultado' },
-    { id: 'k4', nome: 'Grupo Falso › Luz', grupo_id: 'k0', tipo: 'despesa' },
+    { id: 'k1', nome: 'Grupo Falso › Aluguel', grupo_id: 'k0', aparece_em: 'pagar' },
+    { id: 'k2', nome: 'Receita Falsa', grupo_id: null, aparece_em: 'receber' },
+    { id: 'k3', nome: 'Fora Falso', grupo_id: null, aparece_em: 'ambos' },
+    { id: 'k4', nome: 'Grupo Falso › Luz', grupo_id: 'k0', aparece_em: 'pagar' },
   ],
   contas_financeiras: [
     { id: 'b1', nome: 'conta falsa um', company_id: 'e1', empresa: 'empresa falsa um' },
@@ -319,7 +320,7 @@ async function tela({ tipo = 'pagar', admin = true, permissoes = {}, contas = CO
     const rotulos = txt(janela().querySelector('[data-campos-conta]'))
     for (const r of ['Empresa *', 'Parceiro *', 'Categoria *', 'Centro de custo', 'Valor', 'Nº do documento', 'Emissão', 'Mês de referência', 'Vencimento *', 'Conta financeira prevista']) assert.ok(rotulos.includes(r), r)
     assert.ok(campo('observacao').closest('label').textContent.includes('Histórico'))
-    // As listas: só da /opcoes; a Categoria só despesa e fora do resultado (Pagar).
+    // As listas: só da /opcoes; a Categoria só as que aparecem em Pagar (pagar e ambos; M-1116).
     assert.deepEqual(opcoesDe('company_id'), [['', '—'], ['e1', 'empresa falsa um'], ['e2', 'empresa falsa dois']])
     assert.deepEqual(opcoesDe('agente_id').map((o) => o[1]), ['—', 'parceiro alfa', 'parceiro beta', 'parceiro gama'])
     assert.deepEqual(opcoesDe('categoria_id').map((o) => o[0]), ['', 'k1', 'k3', 'k4'])
@@ -445,7 +446,8 @@ async function tela({ tipo = 'pagar', admin = true, permissoes = {}, contas = CO
     n.fim()
   }
   {
-    // A Receber: Em aberto | Recebidas | Todas (abre em Em aberto), sem PIX e sem Pago; a Categoria só receita e fora.
+    // A Receber: Em aberto | Recebidas | Todas (abre em Em aberto), sem PIX e sem Pago; a Categoria só as que aparecem
+    // em Receber (receber e ambos; M-1116).
     const r = conta('r1', { tipo: 'receber', situacao: 'vencida', vencimento: '2026-12-01', origem: 'comissao', origem_rotulo: 'Comissão' })
     const t = await tela({ tipo: 'receber', contas: [r] })
     const { $, $$, ids, cel, txt, clicar, campo, opcoesDe } = t

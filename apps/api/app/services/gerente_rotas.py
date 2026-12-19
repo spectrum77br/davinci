@@ -21,6 +21,14 @@ BLOQUEADAS: dict[str, str] = {
     # M-1093 (17/12/2026): a IA do Gerente não exclui nem altera categoria financeira (Cadastros ›
     # Financeiro › Categoria); ler e incluir (com aviso, em CUIDADOS) pode.
     "DELETE /api/financeiro/categorias/{categoria_id}": "dinheiro",
+    # M-1118 (19/12/2026): a IA do Gerente não cadastra, não altera nem exclui banco nem categoria
+    # da conta financeira (Cadastros › Financeiro › Conta financeira › Banco e Categoria), como a
+    # conta financeira (/api/bancos); ler pode.
+    "DELETE /api/financeiro/contas-financeiras/bancos/{banco_id}": "dinheiro",
+    "DELETE /api/financeiro/contas-financeiras/categorias/{categoria_id}": "dinheiro",
+    # M-1115 (19/12/2026): nem o Grupo e o Tipo da categoria (ler e incluir com aviso pode).
+    "DELETE /api/financeiro/categoria-grupos/{grupo_id}": "dinheiro",
+    "DELETE /api/financeiro/categoria-tipos/{tipo_id}": "dinheiro",
     "DELETE /api/financeiro/contas/pagar/{id_}/pago": "dinheiro",
     "DELETE /api/gerentes-openbot/{gerente_id}": "acesso",
     "DELETE /api/redes-sociais/{rede_id}/conectar": "senha",
@@ -44,6 +52,10 @@ BLOQUEADAS: dict[str, str] = {
     "PATCH /api/celulares/{celular_id}": "senha",
     "PATCH /api/companies/{company_id}/certificates/{cert_id}": "senha",
     "PATCH /api/financeiro/categorias/{categoria_id}": "dinheiro",
+    "PATCH /api/financeiro/contas-financeiras/bancos/{banco_id}": "dinheiro",
+    "PATCH /api/financeiro/contas-financeiras/categorias/{categoria_id}": "dinheiro",
+    "PATCH /api/financeiro/categoria-grupos/{grupo_id}": "dinheiro",
+    "PATCH /api/financeiro/categoria-tipos/{tipo_id}": "dinheiro",
     "PATCH /api/gerentes-openbot/{gerente_id}": "acesso",
     "PATCH /api/mail/mailboxes/{mailbox_id}/settings": "acesso",
     "PATCH /api/marketing/accounts/{account_id}/schedule": "dinheiro",
@@ -72,6 +84,12 @@ BLOQUEADAS: dict[str, str] = {
     "POST /api/conciliacao/amazon/upload/chave": "senha",
     "POST /api/equipes/excluir-varios": "acesso",
     "POST /api/financeiro/categorias/excluir-varios": "dinheiro",
+    "POST /api/financeiro/contas-financeiras/bancos": "dinheiro",
+    "POST /api/financeiro/contas-financeiras/bancos/excluir-varios": "dinheiro",
+    "POST /api/financeiro/contas-financeiras/categorias": "dinheiro",
+    "POST /api/financeiro/contas-financeiras/categorias/excluir-varios": "dinheiro",
+    "POST /api/financeiro/categoria-grupos/excluir-varios": "dinheiro",
+    "POST /api/financeiro/categoria-tipos/excluir-varios": "dinheiro",
     "POST /api/financeiro/contas/pagar/{id_}/pago": "dinheiro",
     "POST /api/financeiro/valuation/unlock": "senha",
     "POST /api/gerentes-openbot": "acesso",
@@ -193,9 +211,10 @@ CUIDADOS: dict[str, tuple[str, str]] = {
         "Apaga o cadastro com a chave PIX e a conta dele, sem lixeira; confirme o nome antes.",
     ),
     # M-1099/M-1100 (18/12/2026): o Parceiro e o Parceiro modelo (as chaves antigas acima ficam).
+    # M-1117 (19/12/2026): o Parceiro modelo virou a "categoria de parceiro" (só o texto).
     "DELETE /api/financeiro/parceiro-modelos/{modelo_id}": (
         "apaga",
-        "Apaga o modelo sem volta (só sai se nenhum parceiro usar).",
+        "Apaga a categoria de parceiro sem volta (só sai se nenhum parceiro usar).",
     ),
     "DELETE /api/financeiro/parceiros/{id_}": (
         "apaga",
@@ -1331,7 +1350,8 @@ CUIDADOS: dict[str, tuple[str, str]] = {
     ),
     "POST /api/financeiro/parceiro-modelos/excluir-varios": (
         "apaga",
-        "Apaga vários modelos sem volta (só sai o que nenhum parceiro usar); rode antes com so_conferir.",
+        "Apaga várias categorias de parceiro sem volta (só sai a que nenhum parceiro usar); rode"
+        " antes com so_conferir.",
     ),
     "POST /api/financeiro/parceiros": (
         "financeiro",
@@ -1345,6 +1365,15 @@ CUIDADOS: dict[str, tuple[str, str]] = {
     "POST /api/financeiro/categorias": (
         "financeiro",
         "Cria categoria financeira; confira na lista se ela já não existe com outro nome ou em outro grupo.",
+    ),
+    # M-1115: incluir grupo e tipo da categoria pode, com aviso (alterar e excluir estão em BLOQUEADAS).
+    "POST /api/financeiro/categoria-grupos": (
+        "financeiro",
+        "Cria grupo de categoria financeira; confira na lista se ele já não existe com outro nome.",
+    ),
+    "POST /api/financeiro/categoria-tipos": (
+        "financeiro",
+        "Cria tipo de categoria financeira; o Aparece em decide em que aba (Pagar, Receber) as categorias dele podem ser escolhidas, e o efeito no lucro vale para o balancete. Confira na lista se ele já não existe com outro nome.",
     ),
     "POST /api/financeiro/consorcio/excluir-varios": (
         "apaga",

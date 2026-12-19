@@ -42,10 +42,18 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models import Banco, Company, ImportLote
 from app.models.centro_custo import CentroCusto
-from app.models.financeiro_contas import FinanceiroAgente, FinanceiroCategoria, FinanceiroConta
+from app.models.financeiro_contas import (
+    LADOS,
+    FinanceiroAgente,
+    FinanceiroCategoria,
+    FinanceiroCategoriaGrupo,
+    FinanceiroCategoriaTipo,
+    FinanceiroConta,
+)
 from app.models.reembolso import Reembolso
 from app.models.user import User
 from app.schemas.financeiro_contas import PagamentoOut, Repeticao, VistoIn
+from app.services.pedido_transicoes import chave_az
 
 MESES = ("jan", "fev", "mar", "abr", "mai", "jun", "jul", "ago", "set", "out", "nov", "dez")
 # Quantas contas cada frequência lança (sempre 1 ano).
@@ -305,14 +313,15 @@ async def conferir_centro(session: AsyncSession, centro_id: UUID | None) -> None
 MSG_EMPRESA_INVALIDA = "Empresa não encontrada. Atualize e escolha de novo."
 MSG_CATEGORIA_INVALIDA = "Categoria não encontrada. Atualize e escolha de novo."
 MSG_CATEGORIA_INATIVA = "Esta categoria está inativa: escolha outra."
-MSG_CATEGORIA_DO_TIPO = {
-    "pagar": "Na conta a pagar, escolha uma categoria de despesa ou fora do resultado.",
-    "receber": "Na conta a receber, escolha uma categoria de receita ou fora do resultado.",
-}
-TIPOS_DA_CATEGORIA = {
-    "pagar": ("despesa", "fora_resultado"),
-    "receber": ("receita", "fora_resultado"),
-}
+# M-1115 (19/12/2026): a categoria serve na aba (Pagar, Receber) em que o Tipo dela aparece
+# (FinanceiroCategoriaTipo.aparece_em; LADOS diz os lados de cada um). A recusa diz os tipos ativos
+# que servem, os só daquela aba antes e os das duas depois, cada parte em A–Z: com os três tipos da
+# carga, "de despesa ou fora do resultado" e "de receita ou fora do resultado", como antes.
+MSG_CATEGORIA_DO_TIPO = "Na conta a {lado}, escolha uma categoria de {tipos}."
+MSG_CATEGORIA_SEM_TIPO = (
+    "Na conta a {lado}, nenhum tipo de categoria aparece em {aba}: ajuste em Cadastros ›"
+    " Financeiro."
+)
 MSG_BANCO_INVALIDO = "Conta financeira não encontrada. Atualize e escolha de novo."
 MSG_BANCO_INATIVO = "Esta conta financeira está inativa: escolha outra."
 MSG_BANCO_OUTRA_EMPRESA = "A conta financeira prevista tem que ser da empresa da conta."
@@ -330,19 +339,45 @@ async def conferir_empresa(session: AsyncSession, company_id: UUID | None) -> No
         raise recusa("empresa_invalida", MSG_EMPRESA_INVALIDA)
 
 
+async def mensagem_categoria_do_tipo(session: AsyncSession, lado: str) -> str:
+    """A recusa da categoria de tipo que não aparece na aba `lado` ('pagar' | 'receber'): os tipos
+    ATIVOS que aparecem nela, os só dela antes e os das duas abas depois, cada parte em A–Z."""
+    tipos = (
+        await session.execute(
+            select(FinanceiroCategoriaTipo.nome, FinanceiroCategoriaTipo.aparece_em).where(
+                FinanceiroCategoriaTipo.ativo.is_(True),
+                FinanceiroCategoriaTipo.aparece_em.in_((lado, "ambos")),
+            )
+        )
+    ).all()
+    nomes = [
+        n.lower() for n, _a in sorted(tipos, key=lambda t: (t[1] == "ambos", chave_az(t[0]), t[0]))
+    ]
+    if not nomes:
+        aba = "Pagar" if lado == "pagar" else "Receber"
+        return MSG_CATEGORIA_SEM_TIPO.format(lado=lado, aba=aba)
+    texto = nomes[0] if len(nomes) == 1 else f"{', '.join(nomes[:-1])} ou {nomes[-1]}"
+    return MSG_CATEGORIA_DO_TIPO.format(lado=lado, tipos=texto)
+
+
 async def conferir_categoria(
     session: AsyncSession, tipo: str, categoria_id: UUID | None, *, exigir_ativa: bool
 ) -> None:
-    """A Categoria (Cadastros › Financeiro › Categoria) existe e é do tipo da aba: a Pagar aceita
-    despesa ou fora do resultado; a Receber, receita ou fora do resultado. A inativa só é recusada
-    quando `exigir_ativa` (o Incluir e a prévia dele); o editar aceita. Travada como o cadastro."""
+    """A Categoria (Cadastros › Financeiro › Categoria) existe e o Tipo dela aparece na aba (M-1115:
+    o "Aparece em" do tipo; com os tipos da carga, a Pagar aceita despesa ou fora do resultado e a
+    Receber, receita ou fora do resultado). A inativa só é recusada quando `exigir_ativa` (o Incluir
+    e a prévia dele); o editar aceita. Travada como o cadastro; o tipo, com FOR SHARE: a mudança do
+    "Aparece em" dele ao mesmo tempo espera (ou é esperada e vê esta conta)."""
     if categoria_id is None:
         return
     cat = await session.get(FinanceiroCategoria, categoria_id, with_for_update=_TRAVA_LEVE)
     if cat is None:
         raise recusa("categoria_invalida", MSG_CATEGORIA_INVALIDA)
-    if cat.tipo not in TIPOS_DA_CATEGORIA[tipo]:
-        raise recusa("categoria_outro_tipo", MSG_CATEGORIA_DO_TIPO[tipo])
+    tipo_cat = await session.get(
+        FinanceiroCategoriaTipo, cat.tipo_id, with_for_update={"read": True}
+    )
+    if tipo_cat is None or tipo not in LADOS[tipo_cat.aparece_em]:
+        raise recusa("categoria_outro_tipo", await mensagem_categoria_do_tipo(session, tipo))
     if exigir_ativa and not cat.ativa:
         raise recusa("categoria_inativa", MSG_CATEGORIA_INATIVA)
 
@@ -352,7 +387,8 @@ async def conferir_banco(
 ) -> None:
     """A Conta financeira prevista (Cadastros › Banco): do tipo banco (como as listas de escolha,
     services/bancos.COM_BANCO), ativa (`exigir_ativa`: quando ela é escolhida agora) e da MESMA
-    empresa da conta (sem empresa na conta, nenhuma serve). Travada como o cadastro."""
+    empresa da conta (sem empresa na conta, nenhuma serve). Travada como o cadastro. M-1118: o
+    `tipo` é o `funciona_como` da categoria (o servidor o grava junto), então vale igual."""
     if banco_id is None:
         return
     banco = await session.get(Banco, banco_id, with_for_update=_TRAVA_LEVE)
@@ -387,10 +423,12 @@ async def categorias_com_grupo(session: AsyncSession, ids: set[UUID]) -> dict[UU
     """{categoria: "Grupo › Nome"} (sem grupo, só o nome), uma leitura só."""
     if not ids:
         return {}
-    grupo = FinanceiroCategoria.__table__.alias("grupo")
+    # M-1115: o grupo é o cadastro do Grupo (antes, outra categoria); o texto é o mesmo.
     linhas = await session.execute(
-        select(FinanceiroCategoria.id, FinanceiroCategoria.nome, grupo.c.nome)
-        .outerjoin(grupo, grupo.c.id == FinanceiroCategoria.parent_id)
+        select(FinanceiroCategoria.id, FinanceiroCategoria.nome, FinanceiroCategoriaGrupo.nome)
+        .outerjoin(
+            FinanceiroCategoriaGrupo, FinanceiroCategoriaGrupo.id == FinanceiroCategoria.grupo_id
+        )
         .where(FinanceiroCategoria.id.in_(ids))
     )
     return {i: f"{g} › {n}" if g else n for i, n, g in linhas.all()}

@@ -194,11 +194,20 @@ class OpcaoEmpresa(BaseModel):
 
 
 class OpcaoCategoria(BaseModel):
-    """Só as ATIVAS. `nome` = "Grupo › Nome" (sem grupo, só o nome)."""
+    """Só as ATIVAS. `nome` = "Grupo › Nome" (sem grupo, só o nome).
+
+    M-1115 (19/12/2026): o Grupo e o Tipo do cadastro (`grupo_id`, `grupo`, `tipo_id`, `tipo_nome`
+    e `aparece_em`: a aba em que a categoria pode ser escolhida). O `tipo` de antes (a lista fixa,
+    pelo "Aparece em": só Pagar = despesa, só Receber = receita, os dois = fora do resultado) fica
+    até a tela nova (M-1116)."""
 
     id: UUID
     nome: str
     grupo_id: UUID | None = None
+    grupo: str | None = None
+    tipo_id: UUID
+    tipo_nome: str
+    aparece_em: Literal["pagar", "receber", "ambos"]
     tipo: Literal["despesa", "receita", "fora_resultado"]
 
 

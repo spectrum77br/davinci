@@ -3,6 +3,9 @@
 Tipo, nome, saldo inicial (com a senha extra), data do saldo, ativa, plataforma e a conta de
 marketplace da carteira; a migration 0698; a carga única (simula antes); a IA do Gerente sem
 excluir nem alterar. Só dados de mentira (empresas, bancos e contas inventados).
+
+M-1118 (19/12/2026): o banco e a plataforma vêm do cadastro Banco da conta financeira (o texto
+gravado é o de lá, em minúsculas) e a conta tem categoria; a carga marca os dois nas carteiras.
 """
 
 # ruff: noqa: S608 — o schema rascunho da migration é o do teste (conftest), não do usuário.
@@ -15,12 +18,14 @@ import pytest
 import pytest_asyncio
 from alembic.migration import MigrationContext
 from alembic.operations import Operations
-from sqlalchemy import select, text
+from sqlalchemy import delete, select, text
 
 from app.models import Banco, Base, Company, FinanceiroConsorcio, StoreInfo, UserRole
+from app.models.banco import ContaFinanceiraBanco
 from app.security import senha_extra
 from app.services import gerente_rotas
 from app.services.contas_financeiras_carga import carga
+from tests.cadastro_conta_financeira import categoria, ligacoes
 from tests.test_conferencia_shopee_migration import _VERSOES, _carregar
 from tests.test_historico import _liberar, _logar
 
@@ -114,18 +119,25 @@ async def test_banco_caixa_e_carteira(client, db, admin, empresas):
     )
     # Carteira: sem empresa = pendência (aceita); plataforma só nela.
     carteira = await _criar(client, tipo="carteira", nome="shopee · teste", plataforma="Shopee")
+    # M-1118: a plataforma é o banco do cadastro (o nome de lá, em minúsculas).
     assert (carteira["empresa"], carteira["company_id"], carteira["plataforma"]) == (
         None,
         None,
-        "Shopee",
+        "shopee",
     )
+    assert (carteira["banco"], carteira["categoria"], carteira["funciona_como"]) == (
+        "shopee",
+        "carteira",
+        "carteira",
+    )
+    assert caixa["banco_cadastro_id"] is None and caixa["categoria"] == "caixa"
     await _recusa(
         await client.post(
             BASE,
             json={"tipo": "caixa", "nome": "y", "company_id": empresas["atlas"], "plataforma": "X"},
         ),
         400,
-        "Plataforma e conta de marketplace só na carteira",
+        "Conta de marketplace só na carteira",
     )
     # Banco continua pedindo banco, agência e conta; tipo fora da lista não entra.
     await _recusa(
@@ -138,7 +150,7 @@ async def test_banco_caixa_e_carteira(client, db, admin, empresas):
     await _recusa(
         await client.post(BASE, json={"tipo": "poupança", "nome": "z"}),
         400,
-        "Escolha o tipo: banco, caixa ou carteira",
+        "Escolha a categoria: banco, caixa ou carteira",
     )
     # A lista: as três, com os campos novos; a lista de escolha do Consórcio só com banco.
     lista = (await client.get(BASE)).json()
@@ -167,7 +179,7 @@ async def test_tipo_do_banco_em_uso_nao_muda(client, db, admin, empresas):
     await _recusa(
         await client.patch(f"{BASE}/{banco['id']}", json={"tipo": "caixa"}),
         409,
-        "Conta financeira em uso em 1 cota do Consórcio; o tipo não pode mudar",
+        "Conta financeira em uso em 1 cota do Consórcio; a categoria não pode mudar",
     )
 
 
@@ -197,7 +209,7 @@ async def test_saindo_da_carteira_e_as_listas_de_escolha(client, db, admin, empr
     await _recusa(
         await client.patch(f"{BASE}/{ligada['id']}", json={"tipo": "caixa"}),
         409,
-        "Carteira ligada a uma conta de marketplace; o tipo não pode mudar",
+        "Carteira ligada a uma conta de marketplace; a categoria não pode mudar",
     )
     # As listas de escolha (Contas e Consórcio): só o tipo banco, mesmo com o banco guardado.
     banco = await _criar(
@@ -207,13 +219,20 @@ async def test_saindo_da_carteira_e_as_listas_de_escolha(client, db, admin, empr
         client, company_id=empresas["atlas"], banco="Stone", agencia="1", conta="3"
     )
     r = await client.patch(f"{BASE}/{virou['id']}", json={"tipo": "caixa"})
-    assert (r.status_code, r.json()["banco"]) == (200, "Stone"), r.text
+    # M-1118: o caixa não tem banco (sai junto); a agência e a conta ficam.
+    assert r.status_code == 200, r.text
+    assert (r.json()["banco"], r.json()["banco_cadastro_id"], r.json()["categoria"]) == (
+        None,
+        None,
+        "caixa",
+    )
+    assert (r.json()["agencia"], r.json()["conta"]) == ("1", "3")
     opcoes = (await client.get(f"{BASE}/opcoes", params={"para": "consorcio"})).json()
     assert [o["id"] for o in opcoes] == [banco["id"]]
     # E o Consórcio não aceita caixa nem carteira como banco da cota.
     for outro in (virou["id"], ligada["id"]):
         r = await client.post("/api/financeiro/consorcio", json={"emp": "x", "banco_id": outro})
-        await _recusa(r, 400, "Esse banco não está cadastrado na aba Banco")
+        await _recusa(r, 400, "Esse banco não está cadastrado em Conta financeira")
     r = await client.post("/api/financeiro/consorcio", json={"emp": "x", "banco_id": banco["id"]})
     assert r.status_code == 201, r.text
 
@@ -249,7 +268,8 @@ async def test_saldo_inicial_pede_a_senha_extra_e_fica_no_historico(
     # O Histórico: o saldo de antes e o de depois, sem a senha, a agência e a conta.
     hist = await client.get("/api/historico")
     assert SENHA not in hist.text
-    itens = [i["itens"] for i in hist.json()["items"] if i["acao"] == "alterou um banco"]
+    acao = "alterou uma conta financeira"  # M-1118
+    itens = [i["itens"] for i in hist.json()["items"] if i["acao"] == acao]
     assert any(
         "saldo inicial — → 1.500,50, data do saldo — → 01/12/2026" in (x or "") for x in itens
     ), itens
@@ -376,20 +396,33 @@ async def test_carga_simula_e_grava(db, make_user):
     db.add_all([atlas, barbosa])
     await db.flush()
 
-    def banco(empresa, nome_banco, ag="0001", ct="1"):
+    # M-1118: como a 0712 deixa: o texto do cadastro, a categoria do tipo e o banco do cadastro
+    # (a linha MP virou "mercado pago", da categoria carteira, ainda no tipo banco; o nome fica).
+    ligados = {n: await ligacoes(db, n) for n in ("stone", "bmp")}
+    ligados["mercado pago"] = {
+        "categoria_id": (await categoria(db, "banco")).id,
+        "banco_cadastro_id": (await ligacoes(db, "mercado pago", tipo="carteira"))[
+            "banco_cadastro_id"
+        ],
+    }
+    # O tiktok sai do cadastro: a carga cria o que faltar.
+    await db.execute(delete(ContaFinanceiraBanco).where(ContaFinanceiraBanco.nome == "tiktok"))
+
+    def banco(empresa, nome_banco, ag="0001", ct="1", nome=None):
         return Banco(
             company_id=empresa.id,
             banco=nome_banco,
             agencia=ag,
             conta=ct,
-            nome=f"{empresa.apelido} · {nome_banco}".lower(),
+            nome=nome or f"{empresa.apelido} · {nome_banco}".lower(),
+            **ligados[nome_banco],
         )
 
     stone, bmp, bmp2, mp = (
-        banco(atlas, "STONE"),
-        banco(atlas, "BMP"),
-        banco(barbosa, "BMP"),
-        banco(barbosa, "MP", ct="9"),
+        banco(atlas, "stone"),
+        banco(atlas, "bmp"),
+        banco(barbosa, "bmp"),
+        banco(barbosa, "mercado pago", ct="9", nome="barbosa · mp"),
     )
     db.add_all([stone, bmp, bmp2, mp])
     await db.flush()
@@ -416,17 +449,20 @@ async def test_carga_simula_e_grava(db, make_user):
     assert r.inativar == ["atlas · bmp", "barbosa · bmp"]
     assert r.mp == '"barbosa · mp" vira carteira Mercado Pago, nome "barbosa · mercado pago"'
     assert [(c["nome"], c["plataforma"], c["empresa"]) for c in r.carteiras] == [
-        ("mercado pago · atlas", "Mercado Pago", "ATLAS"),
-        ("mercado pago · poofy bp", "Mercado Pago", "ATLAS"),
-        ("shopee · barbosa", "Shopee", "Barbosa"),
-        ("tiktok · solta", "TikTok", None),
+        ("mercado pago · atlas", "mercado pago", "ATLAS"),
+        ("mercado pago · poofy bp", "mercado pago", "ATLAS"),
+        ("shopee · barbosa", "shopee", "Barbosa"),
+        ("tiktok · solta", "tiktok", None),
     ]
     assert r.pendencias == ["tiktok · solta"]
+    assert r.bancos_novos == ["tiktok"]  # M-1118: a simulação só avisa
     assert any("SIMULAÇÃO" in x for x in r.linhas())
     assert not any("0001" in x for x in r.linhas()), "nunca a agência"
     # A simulação não gravou nada.
     assert (await db.scalar(select(Banco.ativa).where(Banco.id == bmp_id))) is True
     assert await db.scalar(select(Banco.id).where(Banco.tipo == "carteira")) is None
+    tiktok = select(ContaFinanceiraBanco).where(ContaFinanceiraBanco.nome == "tiktok")
+    assert await db.scalar(tiktok) is None
 
     r = await carga(db, gravar=True)
     assert r.gravado and len(r.carteiras) == 4
@@ -435,14 +471,41 @@ async def test_carga_simula_e_grava(db, make_user):
     assert not linhas["atlas · bmp"].ativa and not linhas["barbosa · bmp"].ativa
     assert linhas["atlas · stone"].ativa
     mp_ = linhas["barbosa · mercado pago"]
-    assert (mp_.tipo, mp_.plataforma, mp_.banco) == ("carteira", "Mercado Pago", "MP")
+    # M-1118: a plataforma e o banco são o nome do cadastro; a categoria, a carteira.
+    carteira_ = await categoria(db, "carteira")
+    cadastro = {b.nome: b for b in (await db.scalars(select(ContaFinanceiraBanco))).all()}
+    assert (mp_.tipo, mp_.plataforma, mp_.banco) == ("carteira", "mercado pago", "mercado pago")
+    assert (mp_.categoria_id, mp_.banco_cadastro_id) == (
+        carteira_.id,
+        cadastro["mercado pago"].id,
+    )
+    assert (mp_.agencia, mp_.conta) == ("0001", "9")  # ficam
     solta = linhas["tiktok · solta"]
     assert (solta.tipo, solta.company_id, solta.store_info_id) == ("carteira", None, solta_id)
+    # O tiktok que faltava: criado na categoria carteira.
+    assert (cadastro["tiktok"].categoria_id, cadastro["tiktok"].ativo) == (carteira_.id, True)
+    assert (solta.categoria_id, solta.banco_cadastro_id, solta.plataforma) == (
+        carteira_.id,
+        cadastro["tiktok"].id,
+        "tiktok",
+    )
+    for nome, plataforma in (
+        ("mercado pago · atlas", "mercado pago"),
+        ("mercado pago · poofy bp", "mercado pago"),
+        ("shopee · barbosa", "shopee"),
+    ):
+        c = linhas[nome]
+        assert (c.categoria_id, c.banco_cadastro_id, c.plataforma, c.banco) == (
+            carteira_.id,
+            cadastro[plataforma].id,
+            plataforma,
+            plataforma,
+        ), nome
     assert linhas["shopee · barbosa"].company_id == barbosa_id
 
-    # De novo: nada a fazer.
+    # De novo: nada a fazer (a carteira da linha MP não é achada de novo como linha MP).
     r = await carga(db, gravar=True)
-    assert (r.inativar, r.mp, r.carteiras, r.ja_tinham) == ([], None, [], 4)
+    assert (r.inativar, r.mp, r.carteiras, r.ja_tinham, r.bancos_novos) == ([], None, [], 4, [])
 
 
 async def test_carga_nao_mexe_na_linha_mp_em_uso(db, make_user):
@@ -451,7 +514,17 @@ async def test_carga_nao_mexe_na_linha_mp_em_uso(db, make_user):
     barbosa = Company(razao_social="B", apelido="Barbosa")
     db.add(barbosa)
     await db.flush()
-    mp = Banco(company_id=barbosa.id, banco="MP", agencia="1", conta="9", nome="barbosa · mp")
+    # M-1118: o texto "MP" de antes da 0712 também é achado.
+    mercado_pago = await ligacoes(db, "mercado pago", tipo="carteira")
+    mp = Banco(
+        company_id=barbosa.id,
+        banco="MP",
+        agencia="1",
+        conta="9",
+        nome="barbosa · mp",
+        categoria_id=(await categoria(db, "banco")).id,
+        banco_cadastro_id=mercado_pago["banco_cadastro_id"],
+    )
     db.add(mp)
     await db.flush()
     db.add(StoreInfo(user_id=dono.id, platform="magalu", account_name="fora", banco_id=mp.id))

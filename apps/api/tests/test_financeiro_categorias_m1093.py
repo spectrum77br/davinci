@@ -17,6 +17,11 @@ Cobre o texto do pedido:
    ação; a IA do Gerente lê e inclui com aviso, mas não altera nem exclui (BLOQUEADAS);
 5. desde a M-1101 (fase 3), a categoria entra na conta a pagar/receber (em uso: só desativar).
 
+M-1115 (19/12/2026): o Grupo e o Tipo viraram cadastros (migration 0711). Aqui ficam as regras de
+antes que continuam (pela tela de antes, que manda `parent_id` e `tipo`); o grupo deixou de ser uma
+categoria (não há mais "um nível só" nem "o grupo com categorias dentro não sai"). O novo está em
+test_financeiro_categoria_cadastros_m1115.py.
+
 A tabela nova não está no `_wipe` do conftest (arquivo de outros): a fixture daqui limpa. Só dados
 FALSOS.
 """
@@ -44,10 +49,17 @@ from app.erp_local import bling_categories
 from app.historico import nomes
 from app.historico import sql as historico_sql
 from app.models import Base, GerenteAgente, HistoricoAlteracao, HistoricoEvento, UserRole
-from app.models.financeiro_contas import FinanceiroCategoria, FinanceiroConta
+from app.models.financeiro_contas import (
+    TIPO_ANTIGO,
+    FinanceiroCategoria,
+    FinanceiroCategoriaGrupo,
+    FinanceiroCategoriaTipo,
+    FinanceiroConta,
+)
 from app.security.jwt import issue_session_token
 from app.services import financeiro_categorias_carga as carga_mod
 from app.services import gerente_api, gerente_regras, gerente_rotas
+from tests import financeiro_categoria_apoio as cat_apoio
 
 _RAIZ = Path(__file__).resolve().parent.parent
 _MIGRATION = _RAIZ / "alembic" / "versions" / "0699_financeiro_categorias.py"
@@ -62,15 +74,19 @@ def _carregar():
 
 
 async def _limpar(db: AsyncSession) -> None:
-    # As de dentro antes dos grupos (a FK é RESTRICT).
-    await db.execute(delete(FinanceiroCategoria).where(FinanceiroCategoria.parent_id.is_not(None)))
+    # M-1115: as categorias e os grupos (os tipos da carga ficam: os outros testes usam).
     await db.execute(delete(FinanceiroCategoria))
+    await db.execute(delete(FinanceiroCategoriaGrupo))
     await db.commit()
 
 
 @pytest_asyncio.fixture(autouse=True)
 async def _limpa(db: AsyncSession):
     await _limpar(db)
+    # M-1115: os três tipos da carga (a tela de antes manda 'despesa'… e o servidor acha o tipo).
+    for antigo in ("despesa", "fora_resultado", "receita"):
+        await cat_apoio.tipo_id(db, antigo)
+    await db.commit()
     yield
     await db.rollback()
     await _limpar(db)
@@ -182,7 +198,8 @@ async def test_0699_igual_ao_model_vazia_regras_e_desce(db: AsyncSession):
         await db.commit()
         feito = await _catalogo(db, rascunho, "financeiro_categorias")
         assert feito["colunas"], "a migration não criou a tabela"
-        assert feito == await _catalogo(db, modelo, "financeiro_categorias")
+        # M-1115: a 0711 mudou a tabela depois (grupo_id, tipo_id); a 0699 + a 0711 = o model está
+        # em test_financeiro_categoria_cadastros_m1115.py.
         assert [c[0] for c in feito["colunas"]] == [
             "ativa",
             "bling_id",
@@ -290,6 +307,19 @@ async def _todas(db: AsyncSession) -> list[FinanceiroCategoria]:
     return list((await db.scalars(select(FinanceiroCategoria))).all())
 
 
+async def _grupos(db: AsyncSession) -> dict:
+    """M-1115: {grupo_id: nome} (o grupo é cadastro)."""
+    return {g.id: g.nome for g in (await db.scalars(select(FinanceiroCategoriaGrupo))).all()}
+
+
+async def _antigos(db: AsyncSession) -> dict:
+    """M-1115: {tipo_id: o tipo da lista fixa de antes, pelo "Aparece em"}."""
+    return {
+        t.id: TIPO_ANTIGO[t.aparece_em]
+        for t in (await db.scalars(select(FinanceiroCategoriaTipo))).all()
+    }
+
+
 def test_carga_os_doze_fora_do_resultado_pelo_nome():
     # Os códigos da carga são, um a um, os nomes do texto do pedido (e existem na lista do Bling).
     assert len(bling_categories.CATEGORIES) == 64
@@ -331,31 +361,42 @@ async def test_carga_simula_grava_e_nao_repete(db: AsyncSession):
     ]
     assert "   - Vendas em marketplace [nova]" in linhas
 
-    # Gravar: as 65, com o MESMO nome, o MESMO pai e o bling_id; ativas.
+    # Gravar: as 65, com o MESMO nome, o MESMO pai (desde a M-1115, o grupo com o nome dele) e o
+    # bling_id; ativas.
     r = await carga_mod.carga(db, gravar=True)
     assert r.gravado and len(r.novas) == 65
     todas = await _todas(db)
     assert len(todas) == 65
-    por_id = {c.id: c for c in todas}
+    grupo_de = await _grupos(db)
+    antigo = await _antigos(db)
     por_bling = {c.bling_id: c for c in todas if c.bling_id}
     assert set(por_bling) == set(bling_categories.CATEGORIES)
     for bling_id, (nome, pai) in bling_categories.CATEGORIES.items():
         c = por_bling[bling_id]
         assert c.nome == nome
         if pai is None:
-            assert c.parent_id is None, nome
+            assert c.grupo_id is None, nome
         else:
-            assert por_id[c.parent_id].bling_id == pai, nome
-        assert c.tipo == ("fora_resultado" if nome in FORA else "despesa"), nome
+            assert grupo_de[c.grupo_id] == bling_categories.CATEGORIES[pai][0], nome
+        assert antigo[c.tipo_id] == ("fora_resultado" if nome in FORA else "despesa"), nome
         assert c.ativa is True
+    # Os 7 grupos (as categorias do Bling com categorias dentro) e os 3 tipos da carga.
+    assert sorted(grupo_de.values()) == [
+        "Compras",
+        "Contas Consumo",
+        "Folha",
+        "Material",
+        "Reembolso Cliente",
+        "Taxa",
+        "Transporte",
+    ]
     nova = [c for c in todas if not c.bling_id]
-    assert [(c.nome, c.tipo, c.parent_id, c.ativa) for c in nova] == [
+    assert [(c.nome, antigo[c.tipo_id], c.grupo_id, c.ativa) for c in nova] == [
         ("Vendas em marketplace", "receita", None, True)
     ]
     assert await carga_mod.contagem(db) == {"despesa": 52, "fora_resultado": 12, "receita": 1}
     # Ficam como estão: "Frete" sem grupo, "FRETE" dentro de Transporte, "Y" dentro de Compras.
-    nome_do = {c.id: c.nome for c in todas}
-    grupos = {(c.nome, nome_do.get(c.parent_id)) for c in todas}
+    grupos = {(c.nome, grupo_de.get(c.grupo_id)) for c in todas}
     assert {("Frete", None), ("FRETE", "Transporte"), ("Y", "Compras")} <= grupos
 
     # De novo: nada repete.
@@ -369,8 +410,9 @@ async def test_carga_simula_grava_e_nao_repete(db: AsyncSession):
 
 async def test_carga_respeita_o_que_a_tela_ja_tem(db: AsyncSession):
     # O dono já cadastrou "folha" (sem grupo) e "Vendas em marketplace" pela tela.
-    folha = FinanceiroCategoria(nome="folha", tipo="despesa")
-    db.add_all([folha, FinanceiroCategoria(nome="Vendas em marketplace", tipo="receita")])
+    folha = FinanceiroCategoria(nome="folha", tipo_id=await cat_apoio.tipo_id(db, "despesa"))
+    receita = await cat_apoio.tipo_id(db, "receita")
+    db.add_all([folha, FinanceiroCategoria(nome="Vendas em marketplace", tipo_id=receita)])
     await db.commit()
     r = await carga_mod.carga(db, gravar=True)
     assert len(r.novas) == 63
@@ -378,8 +420,10 @@ async def test_carga_respeita_o_que_a_tela_ja_tem(db: AsyncSession):
     assert r.ja_tinham == 1  # a "Vendas em marketplace" da tela fica como está
     todas = await _todas(db)
     assert len(todas) == 65
-    # As de dentro de Folha entram na que já estava, que fica como era (sem código).
-    dentro = sorted(c.nome for c in todas if c.parent_id == folha.id)
+    # As de dentro de Folha entram no grupo com o nome da que já estava, que fica como era (sem
+    # código).
+    grupo_de = await _grupos(db)
+    dentro = sorted(c.nome for c in todas if grupo_de.get(c.grupo_id) == "folha")
     assert dentro == ["ACORDO", "ENVIOS", "PGTO"]
     await db.refresh(folha)
     assert (folha.nome, folha.bling_id) == ("folha", None)
@@ -389,6 +433,7 @@ async def test_carga_respeita_o_que_a_tela_ja_tem(db: AsyncSession):
 
 
 async def test_incluir_listar_grupo_e_repetido(client, make_user, auth_as):
+    # Pela tela de antes (M-1115: ela manda `parent_id` e `tipo`; o servidor traduz).
     await _admin(make_user, auth_as)
     assert (await client.get(ROTA)).json() == []
 
@@ -403,8 +448,16 @@ async def test_incluir_listar_grupo_e_repetido(client, make_user, auth_as):
         True,
         None,
     )
+    assert (transporte["tipo_nome"], transporte["aparece_em"], transporte["efeito"]) == (
+        "Despesa",
+        "pagar",
+        "diminui",
+    )
+    # Escolher a categoria Transporte como grupo = o grupo Transporte (criado agora); a saída
+    # continua dizendo a categoria (`parent_id`) para a tela de antes.
     frete_dentro = await _incluir(client, "FRETE", parent_id=transporte["id"])
     assert (frete_dentro["grupo"], frete_dentro["parent_id"]) == ("Transporte", transporte["id"])
+    assert frete_dentro["grupo_id"] and frete_dentro["grupo_id"] != transporte["id"]
     # "Frete" sem grupo pode (outro grupo); "frete" de novo sem grupo, não.
     await _incluir(client, "Frete", parent_id="")
     await _incluir(client, "Vendas em marketplace", "receita", ativa=False)
@@ -413,6 +466,7 @@ async def test_incluir_listar_grupo_e_repetido(client, make_user, auth_as):
         {"nome": "frete", "tipo": "despesa"},
         {"nome": " Frete ", "tipo": "receita"},
         {"nome": "frete", "tipo": "despesa", "parent_id": transporte["id"]},
+        {"nome": "frete", "tipo": "despesa", "grupo_id": frete_dentro["grupo_id"]},
     ):
         r = await client.post(ROTA, json=corpo)
         assert r.status_code == 409, corpo
@@ -429,15 +483,15 @@ async def test_incluir_listar_grupo_e_repetido(client, make_user, auth_as):
         ("Transporte", None, "despesa", True, 1),
         ("Vendas em marketplace", None, "receita", False, 0),
     ]
+    assert [c["tipo_nome"] for c in lista] == [
+        "Despesa",
+        "Despesa",
+        "Fora do resultado",
+        "Despesa",
+        "Receita",
+    ]
 
-    # Grupo só categoria sem grupo (um nível só); grupo que não existe; tipo, nome e campo a mais.
-    r = await client.post(
-        ROTA, json={"nome": "X", "tipo": "despesa", "parent_id": frete_dentro["id"]}
-    )
-    assert r.status_code == 422 and r.json()["detail"] == {
-        "code": "grupo_com_grupo",
-        "mensagem": "O grupo tem que ser uma categoria sem grupo.",
-    }
+    # Grupo que não existe; tipo, nome, campo a mais e o de antes junto com o novo.
     r = await client.post(ROTA, json={"nome": "X", "tipo": "despesa", "parent_id": str(uuid4())})
     assert r.status_code == 422 and r.json()["detail"]["code"] == "grupo_nao_encontrado"
     for corpo in (
@@ -447,6 +501,13 @@ async def test_incluir_listar_grupo_e_repetido(client, make_user, auth_as):
         {"nome": "x" * 101, "tipo": "despesa"},
         {"nome": "X", "tipo": "despesa", "bling_id": "123"},  # o código do Bling não se grava
         {"tipo": "despesa"},
+        {"nome": "X", "tipo": "despesa", "tipo_id": transporte["tipo_id"]},
+        {
+            "nome": "X",
+            "tipo": "despesa",
+            "parent_id": transporte["id"],
+            "grupo_id": frete_dentro["grupo_id"],
+        },
     ):
         assert (await client.post(ROTA, json=corpo)).status_code == 422, corpo
     assert (await client.post(ROTA, json={"nome": "y" * 100, "tipo": "despesa"})).status_code == 201
@@ -464,9 +525,11 @@ async def test_editar(client, make_user, auth_as):
     assert r.status_code == 200 and (r.json()["nome"], r.json()["tipo"]) == ("ENERGIA", "despesa")
     r = await client.patch(f"{ROTA}/{solta['id']}", json={"parent_id": contas["id"]})
     assert r.status_code == 200 and r.json()["grupo"] == "Contas Consumo"
+    assert r.json()["grupo_id"] == agua["grupo_id"]  # o mesmo grupo, não outro
     r = await client.patch(f"{ROTA}/{solta['id']}", json={"tipo": "fora_resultado", "ativa": False})
-    assert (r.json()["tipo"], r.json()["ativa"], r.json()["nome"]) == (
+    assert (r.json()["tipo"], r.json()["tipo_nome"], r.json()["ativa"], r.json()["nome"]) == (
         "fora_resultado",
+        "Fora do resultado",
         False,
         "ENERGIA",
     )
@@ -481,21 +544,14 @@ async def test_editar(client, make_user, auth_as):
     for corpo in (
         {"nome": None},
         {"tipo": None},
+        {"tipo_id": None},
         {"ativa": None},
         {"nome": " "},
         {"bling_id": "1"},
     ):
         r = await client.patch(f"{ROTA}/{solta['id']}", json=corpo)
         assert r.status_code == 422, corpo
-    # Um nível só: a categoria com categorias dentro não entra em grupo; o grupo não pode ser uma de
-    # dentro; nem ela mesma.
-    r = await client.patch(f"{ROTA}/{contas['id']}", json={"parent_id": material["id"]})
-    assert r.status_code == 422 and r.json()["detail"] == {
-        "code": "categoria_com_filhas",
-        "mensagem": "Esta categoria é grupo de 1 categoria; ela não entra em outro grupo.",
-    }
-    r = await client.patch(f"{ROTA}/{material['id']}", json={"parent_id": agua["id"]})
-    assert r.status_code == 422 and r.json()["detail"]["code"] == "grupo_com_grupo"
+    # Ela mesma, não.
     r = await client.patch(f"{ROTA}/{material['id']}", json={"parent_id": material["id"]})
     assert r.status_code == 422 and r.json()["detail"]["code"] == "grupo_ela_mesma"
     # Repetido no grupo de destino (renomear ou mudar de grupo).
@@ -508,6 +564,11 @@ async def test_editar(client, make_user, auth_as):
     r = await client.patch(f"{ROTA}/{material['id']}", json={"nome": "MATERIAL"})
     assert r.status_code == 200 and r.json()["nome"] == "MATERIAL"
     assert (await client.patch(f"{ROTA}/{uuid4()}", json={"nome": "Z"})).status_code == 404
+    # M-1115: o grupo é cadastro, sem "um nível só": a categoria Contas Consumo (com o grupo do
+    # mesmo nome) pode entrar no grupo Material (criado com o nome que a categoria tinha; renomear a
+    # categoria não renomeia o grupo).
+    r = await client.patch(f"{ROTA}/{contas['id']}", json={"parent_id": material["id"]})
+    assert r.status_code == 200 and r.json()["grupo"] == "Material", r.text
 
 
 async def test_corrida_no_nome_repetido_vira_409(client, make_user, auth_as, monkeypatch):
@@ -534,13 +595,6 @@ async def test_excluir_um_e_a_lixeira(client, make_user, auth_as):
     livre = await _incluir(client, "Doação")
     outro = await _incluir(client, "Juros")
 
-    # Um: o grupo com categorias dentro é recusado com o motivo (a tela oferece desativar).
-    r = await client.delete(f"{ROTA}/{folha['id']}")
-    assert r.status_code == 409
-    assert r.json()["detail"] == {
-        "code": "categoria_em_uso",
-        "mensagem": "É grupo de 2 categorias; tire-as do grupo antes ou desative.",
-    }
     # Desativar pode.
     r = await client.patch(f"{ROTA}/{folha['id']}", json={"ativa": False})
     assert r.status_code == 200 and r.json()["ativa"] is False
@@ -548,31 +602,26 @@ async def test_excluir_um_e_a_lixeira(client, make_user, auth_as):
     assert (await client.delete(f"{ROTA}/{livre['id']}")).status_code == 204
     assert (await client.delete(f"{ROTA}/{livre['id']}")).status_code == 404
 
-    # A janela da lixeira mostra antes o uso de cada uma (só confere: nada sai).
+    # A janela da lixeira mostra antes o uso de cada uma (só confere: nada sai). M-1115: a categoria
+    # Folha não segura mais as de dentro (elas estão no GRUPO Folha, que é outro cadastro).
     r = await client.post(
         f"{ROTA}/excluir-varios", json={"ids": [folha["id"], outro["id"]], "so_conferir": True}
     )
     assert r.status_code == 200, r.text
-    assert r.json()["detalhes"] == {folha["id"]: "grupo de 2 categorias", outro["id"]: "sem uso"}
+    assert r.json()["detalhes"] == {folha["id"]: "sem uso", outro["id"]: "sem uso"}
     assert len((await client.get(ROTA)).json()) == 4
 
-    # Só o grupo: recusado com o motivo; a outra sai.
+    # A categoria Folha sai sozinha; as de dentro ficam no grupo Folha.
     r = await client.post(f"{ROTA}/excluir-varios", json={"ids": [folha["id"], outro["id"]]})
-    assert r.json()["excluidos"] == [outro["id"]]
-    assert r.json()["recusados"] == [
-        {
-            "id": folha["id"],
-            "nome": "Folha",
-            "motivo": "É grupo de 2 categorias; tire-as do grupo antes ou desative.",
-        }
-    ]
-    # O grupo e as dele marcados juntos (o grupo primeiro, como na tela): saem as de dentro antes
-    # e o grupo depois; não sobra nada.
-    r = await client.post(
-        f"{ROTA}/excluir-varios", json={"ids": [folha["id"], pgto["id"], acordo["id"]]}
-    )
-    assert sorted(r.json()["excluidos"]) == sorted([folha["id"], pgto["id"], acordo["id"]])
+    assert sorted(r.json()["excluidos"]) == sorted([folha["id"], outro["id"]])
     assert r.json()["recusados"] == []
+    restam = (await client.get(ROTA)).json()
+    assert [(c["nome"], c["grupo"], c["parent_id"]) for c in restam] == [
+        ("ACORDO", "Folha", None),
+        ("PGTO", "Folha", None),
+    ]
+    r = await client.post(f"{ROTA}/excluir-varios", json={"ids": [pgto["id"], acordo["id"]]})
+    assert sorted(r.json()["excluidos"]) == sorted([pgto["id"], acordo["id"]])
     assert (await client.get(ROTA)).json() == []
     r = await client.post(f"{ROTA}/excluir-varios", json={"ids": [str(uuid4()), "x"]})
     assert r.json()["excluidos"] == [] and len(r.json()["recusados"]) == 2
@@ -617,11 +666,13 @@ async def test_so_administrador(client, make_user, auth_as):
 
 
 async def test_historico_por_acao(client, db, make_user):
-    assert nomes.tela_da_api(ROTA) == "Cadastros › Financeiro › Categoria"
-    assert nomes.tela_da_api(f"{ROTA}/excluir-varios") == "Cadastros › Financeiro › Categoria"
-    assert nomes.tela_da_pagina("/cadastros/financeiro-categoria") == (
-        "Cadastros › Financeiro › Categoria"
-    )
+    # M-1116 (19/12/2026): a aba virou a subaba Categoria de Cadastros › Financeiro › Contas; o nome
+    # de antes, nos registros antigos, sai com o de hoje (TELAS_RENOMEADAS).
+    tela = "Cadastros › Financeiro › Contas › Categoria"
+    assert nomes.tela_de_hoje("Cadastros › Financeiro › Categoria") == tela
+    assert nomes.tela_da_api(ROTA) == tela
+    assert nomes.tela_da_api(f"{ROTA}/excluir-varios") == tela
+    assert nomes.tela_da_pagina("/cadastros/financeiro-categoria") == tela
     assert nomes.tela_da_pagina("/cadastros/financeiro-cliente") == (
         "Cadastros › Financeiro › Cliente"
     )
@@ -629,6 +680,8 @@ async def test_historico_por_acao(client, db, make_user):
         "Categoria financeira (Cadastros › Financeiro)"
     )
     assert nomes.nome_campo("parent_id", "financeiro_categorias") == "Grupo"
+    assert nomes.nome_campo("grupo_id", "financeiro_categorias") == "Grupo"
+    assert nomes.nome_campo("tipo_id", "financeiro_categorias") == "Tipo"
     assert nomes.nome_campo("tipo", "financeiro_categorias") == "Tipo"
     assert nomes.nome_campo("ativa", "financeiro_categorias") == "Ativa"
     assert not historico_sql.EXCLUIDAS.search("financeiro_categorias")
@@ -649,6 +702,7 @@ async def test_historico_por_acao(client, db, make_user):
     r = await client.post(ROTA, json={"nome": "BANCO", "tipo": "despesa", "parent_id": grupo})
     assert r.status_code == 201, r.text
     filha = r.json()["id"]
+    grupo_taxa = r.json()["grupo_id"]
     assert (await client.patch(f"{ROTA}/{filha}", json={"ativa": False})).status_code == 200
     r = await client.post(f"{ROTA}/excluir-varios", json={"ids": [filha], "so_conferir": True})
     assert r.status_code == 200
@@ -663,10 +717,10 @@ async def test_historico_por_acao(client, db, make_user):
         )
     ).all()
     assert [(e[0], e[1], str(e[2])) for e in eventos] == [
-        ("cadastrou uma categoria financeira", "Cadastros › Financeiro › Categoria", str(eu.id)),
-        ("cadastrou uma categoria financeira", "Cadastros › Financeiro › Categoria", str(eu.id)),
-        ("alterou uma categoria financeira", "Cadastros › Financeiro › Categoria", str(eu.id)),
-        ("excluiu uma categoria financeira", "Cadastros › Financeiro › Categoria", str(eu.id)),
+        ("cadastrou uma categoria financeira", tela, str(eu.id)),
+        ("cadastrou uma categoria financeira", tela, str(eu.id)),
+        ("alterou uma categoria financeira", tela, str(eu.id)),
+        ("excluiu uma categoria financeira", tela, str(eu.id)),
     ]
     gravadas = (
         await db.execute(
@@ -680,7 +734,9 @@ async def test_historico_por_acao(client, db, make_user):
         )
     ).all()
     assert [g[0] for g in gravadas] == ["I", "I", "U", "D"]
-    assert gravadas[1][2]["parent_id"] == grupo
+    # M-1115: o grupo Taxa do cadastro (a categoria Taxa da tela de antes virou o grupo de
+    # nome igual).
+    assert gravadas[1][2]["grupo_id"] == grupo_taxa
     assert (gravadas[2][1]["ativa"], gravadas[2][2]["ativa"]) == (True, False)
 
 
@@ -735,7 +791,7 @@ async def test_ia_do_gerente_le_inclui_com_aviso_e_nao_altera_nem_exclui(client,
     assert gerente_rotas.CUIDADOS["POST /api/financeiro/categorias"][0] == "financeiro"
     assert "GET /api/financeiro/categorias" not in gerente_rotas.BLOQUEADAS
 
-    c = FinanceiroCategoria(nome="Imposto", tipo="despesa")
+    c = FinanceiroCategoria(nome="Imposto", tipo_id=await cat_apoio.tipo_id(db, "despesa"))
     db.add(c)
     await db.commit()
     h = {"X-Gerente-Token": SENHA}

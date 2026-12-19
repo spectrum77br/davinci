@@ -8,6 +8,12 @@ saca (`saca_para`) e, no banco, as contas de Cadastros › Contas ligadas a ele
 (`contas_marketplace`). A lista de escolha segue só com o que tem banco. A IA do Gerente não
 cadastra, não altera nem exclui conta financeira (services/gerente_rotas.py, BLOQUEADAS).
 
+M-1118 (19/12/2026): a Categoria e o Banco vêm dos cadastros próprios
+(routers/contas_financeiras_cadastros.py). O POST e o PATCH aceitam `categoria_id` e
+`banco_cadastro_id` (e, até a tela nova, o tipo e o texto do banco que batem com o cadastro); o GET,
+o POST e o PATCH devolvem também a categoria (id, nome e `funciona_como`) e o id do banco do
+cadastro. Os campos de hoje ficam.
+
 M-554 (07/12/2026, pedido do dono): excluir vários de uma vez (a peça comum da M-550,
 services/excluir_varios). POST /api/bancos/excluir-varios, só administrador (como o DELETE): os ids
 marcados, até 1.000; cada um pela MESMA exclusão do DELETE de um só (`svc.excluir`): o banco em uso
@@ -31,6 +37,7 @@ from app.db import get_session
 from app.deps.auth import require_active_user, require_admin, require_permission, user_scope
 from app.historico.contexto import anotar_itens
 from app.models import Banco, StoreInfo, User
+from app.models.banco import ContaFinanceiraCategoria
 from app.schemas.bancos import BancoIn, BancoOpcaoOut, BancoOut, ContaMarketplaceOut
 from app.services import bancos as svc
 from app.services.excluir_varios import LoteIn, id_uuid, responder_lote
@@ -44,7 +51,9 @@ def _out(
     apelido: str | None,
     saca: dict[UUID, str] | None = None,
     contas: dict[UUID, list[dict]] | None = None,
+    categorias: dict[UUID, ContaFinanceiraCategoria] | None = None,
 ) -> BancoOut:
+    categoria = (categorias or {}).get(banco.categoria_id)
     return BancoOut(
         id=banco.id,
         company_id=banco.company_id,
@@ -62,12 +71,17 @@ def _out(
         store_info_id=banco.store_info_id,
         saca_para=(saca or {}).get(banco.id),
         contas_marketplace=[ContaMarketplaceOut(**c) for c in (contas or {}).get(banco.id, [])],
+        # M-1118
+        categoria_id=banco.categoria_id,
+        categoria=categoria.nome if categoria else None,
+        funciona_como=categoria.funciona_como if categoria else None,
+        banco_cadastro_id=banco.banco_cadastro_id,
     )
 
 
 async def _um(session: AsyncSession, banco: Banco, apelido: str | None) -> BancoOut:
     saca, contas = await svc.extras(session, [banco])
-    return _out(banco, apelido, saca, contas)
+    return _out(banco, apelido, saca, contas, await svc.cadastros_das_contas(session, [banco]))
 
 
 @router.get("/opcoes", response_model=list[BancoOpcaoOut], response_model_exclude_unset=True)
@@ -107,7 +121,8 @@ async def listar(
 ) -> list[BancoOut]:
     linhas = await svc.listar(session)
     saca, contas = await svc.extras(session, [banco for banco, _ in linhas])
-    saida = [_out(banco, apelido, saca, contas) for banco, apelido in linhas]
+    categorias = await svc.cadastros_das_contas(session, [banco for banco, _ in linhas])
+    saida = [_out(banco, apelido, saca, contas, categorias) for banco, apelido in linhas]
     if admin.e_gerente_openbot:  # 15/12/2026: a IA do Gerentão não lê agência e conta
         saida = [b.model_copy(update={"agencia": "", "conta": ""}) for b in saida]
     return saida

@@ -41,6 +41,7 @@ from app.models.financeiro_contas import (
     FinanceiroCategoria,
 )
 from app.services import gerente_rotas
+from tests import financeiro_categoria_apoio as cat_apoio
 
 _RAIZ = Path(__file__).resolve().parent.parent
 _MIGRATION = _RAIZ / "alembic" / "versions" / "0701_financeiro_parceiro_modelos.py"
@@ -59,7 +60,7 @@ async def _limpar(db: AsyncSession) -> None:
     await db.execute(update(FinanceiroAgente).values(modelo_id=None))
     await db.execute(delete(FinanceiroAgente))
     await db.execute(delete(FinanceiroAgenteModelo))
-    await db.execute(delete(FinanceiroCategoria).where(FinanceiroCategoria.parent_id.is_not(None)))
+    await db.execute(delete(FinanceiroCategoria).where(FinanceiroCategoria.grupo_id.is_not(None)))
     await db.execute(delete(FinanceiroCategoria))
     await db.commit()
 
@@ -166,6 +167,8 @@ async def _rascunho_de_antes(db: AsyncSession, modelo: str, r: str) -> None:
         await db.execute(
             text(f'CREATE TABLE "{r}".{tabela} (LIKE "{modelo}".{tabela} INCLUDING ALL)')
         )
+    # M-1115: a categoria como era antes da 0711 (o grupo = outra categoria, o tipo da lista fixa).
+    await cat_apoio.categorias_de_antes_da_0711(db, r)
     mo = f'"{r}".financeiro_agente_modelos'
     for (indice,) in (
         await db.execute(
@@ -378,12 +381,16 @@ async def test_0701_junta_reaponta_carga_e_fica_igual_ao_model(db: AsyncSession,
 
 
 async def _categorias(db: AsyncSession) -> dict[str, str]:
-    compras = FinanceiroCategoria(nome="Compras", tipo="despesa")
-    outros = FinanceiroCategoria(nome="Outros", tipo="despesa", ativa=False)
+    despesa = await cat_apoio.tipo_id(db, "despesa")
+    compras = FinanceiroCategoria(nome="Compras", tipo_id=despesa)
+    outros = FinanceiroCategoria(nome="Outros", tipo_id=despesa, ativa=False)
     db.add_all([compras, outros])
     await db.flush()
-    importado = FinanceiroCategoria(nome="IMPORTADO", tipo="despesa", parent_id=compras.id)
-    frete = FinanceiroCategoria(nome="Frete", tipo="despesa")
+    # M-1115: o grupo é o cadastro do Grupo (antes, a categoria Compras).
+    importado = FinanceiroCategoria(
+        nome="IMPORTADO", tipo_id=despesa, grupo_id=await cat_apoio.grupo_id(db, "Compras")
+    )
+    frete = FinanceiroCategoria(nome="Frete", tipo_id=despesa)
     db.add_all([importado, frete])
     await db.commit()
     return {
@@ -415,7 +422,10 @@ async def test_rotas_az_categoria_repetido_em_uso_e_lixeira(client, db, make_use
     r = await client.post(ROTA, json={"nome": "FABRICANTE"})
     assert (r.status_code, r.json()["detail"]) == (
         409,
-        {"code": "modelo_repetido", "mensagem": "Já existe um modelo com este nome."},
+        {
+            "code": "modelo_repetido",
+            "mensagem": "Já existe uma categoria de parceiro com este nome.",
+        },
     )
     # Categoria que não existe ou inativa.
     for categoria in (str(uuid4()), cat["inativa"]):
@@ -476,18 +486,21 @@ async def test_rotas_az_categoria_repetido_em_uso_e_lixeira(client, db, make_use
     assert r.json()["excluidos"] == [beta]
     assert (await client.delete(f"{ROTA}/{uuid4()}")).status_code == 404
 
-    # A categoria que é Categoria sugerida não sai (conta como "em uso").
+    # A categoria que é Categoria sugerida não sai (conta como "em uso"). M-1117: a frase diz
+    # "Categoria de contas sugerida" e "categoria de parceiro".
     r = await client.delete(f"/api/financeiro/categorias/{cat['frete']}")
     assert r.status_code == 409, r.text
     assert r.json()["detail"]["mensagem"] == (
-        "É a Categoria sugerida de 2 parceiros modelo; troque a categoria do modelo antes ou"
-        " desative."
+        "É a Categoria de contas sugerida de 2 categorias de parceiro; troque a categoria de"
+        " contas sugerida delas antes ou desative."
     )
     r = await client.post(
         "/api/financeiro/categorias/excluir-varios",
         json={"ids": [cat["frete"]], "so_conferir": True},
     )
-    assert r.json()["detalhes"] == {cat["frete"]: "categoria sugerida de 2 parceiros modelo"}
+    assert r.json()["detalhes"] == {
+        cat["frete"]: "categoria de contas sugerida de 2 categorias de parceiro"
+    }
 
 
 async def test_rotas_antigas_sem_papel_e_so_administrador(client, db, make_user, auth_as):
@@ -521,15 +534,23 @@ async def test_rotas_antigas_sem_papel_e_so_administrador(client, db, make_user,
 
 
 def test_historico_e_chaves_do_gerente():
-    assert nomes.tela_da_api(ROTA) == "Cadastros › Financeiro › Parceiro modelo"
-    assert nomes.tela_da_api(f"{ROTA}/excluir-varios") == "Cadastros › Financeiro › Parceiro modelo"
-    assert nomes.tela_da_pagina("/cadastros/financeiro-parceiro-modelo") == (
-        "Cadastros › Financeiro › Parceiro modelo"
+    # M-1117 (19/12/2026): o Parceiro modelo virou a subaba Categoria de Cadastros › Financeiro ›
+    # Parceiro (a categoria de parceiro); o nome de antes, nos registros antigos, sai com o de hoje.
+    tela = "Cadastros › Financeiro › Parceiro › Categoria"
+    assert nomes.tela_da_api(ROTA) == tela
+    assert nomes.tela_da_api(f"{ROTA}/excluir-varios") == tela
+    assert nomes.tela_da_pagina("/cadastros/financeiro-parceiro-modelo") == tela
+    assert nomes.tela_de_hoje("Cadastros › Financeiro › Parceiro modelo") == tela
+    assert nomes.tela_da_pagina("/cadastros/financeiro-parceiro") == (
+        "Cadastros › Financeiro › Parceiro"
     )
     assert nomes.nome_tabela("financeiro_agente_modelos") == (
-        "Parceiro modelo (Cadastros › Financeiro)"
+        "Categoria de parceiro (Cadastros › Financeiro)"
     )
-    assert nomes.nome_campo("categoria_id", "financeiro_agente_modelos") == "Categoria sugerida"
+    assert nomes.nome_campo("categoria_id", "financeiro_agente_modelos") == (
+        "Categoria de contas sugerida"
+    )
+    assert nomes.nome_campo("modelo_id", "financeiro_agentes") == "Categoria"
     # Os nomes antigos ficam (registros de antes).
     assert nomes.tela_da_api("/api/financeiro/agente-modelos/cliente") == (
         "Cadastros › Financeiro › Cliente modelo"

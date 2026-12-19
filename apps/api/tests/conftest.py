@@ -99,6 +99,7 @@ from app.security.senha_extra import (  # noqa: E402
     require_empresas_unlock,
     require_nfse_unlock,
 )
+from app.services import contas_financeiras_cadastros as cadastros_conta  # noqa: E402
 from app.services import equipes as equipes_svc  # noqa: E402
 
 
@@ -695,6 +696,10 @@ _CLEANUP_TABLES = (
     # 0562 (M-438): as contas e as cotas apontam para o banco, e ele para a empresa (RESTRICT).
     "financeiro_consorcio",
     "bancos",
+    # 0712 (M-1118): os cadastros da conta financeira (a conta aponta para os dois, RESTRICT, e o
+    # banco para a categoria); o `_wipe` grava de novo a carga da migration.
+    "conta_financeira_bancos",
+    "conta_financeira_categorias",
     "sync_logs",
     "oauth_states",
     "cadastros_stores",
@@ -829,6 +834,20 @@ async def _wipe(db: AsyncSession) -> None:
         )
     )
     await db.execute(text("SELECT setval('equipes_numero_seq', 3)"))
+    # M-1118: as 3 categorias e os 11 bancos da conta financeira, como a 0712 deixa a produção.
+    for nome in cadastros_conta.CATEGORIAS_INICIAIS:
+        await db.execute(
+            text("INSERT INTO conta_financeira_categorias (nome, funciona_como) VALUES (:n, :n)"),
+            {"n": nome},
+        )
+    for nome, categoria in cadastros_conta.BANCOS_INICIAIS.items():
+        await db.execute(
+            text(
+                "INSERT INTO conta_financeira_bancos (nome, categoria_id, ativo)"
+                " SELECT :n, id, :a FROM conta_financeira_categorias WHERE nome = :c"
+            ),
+            {"n": nome, "c": categoria, "a": nome not in cadastros_conta.BANCOS_INATIVOS},
+        )
     await db.commit()
     # A lista que este processo guarda volta à das três (M-917), no lugar: quem importou
     # `NOMES_EQUIPES` pelo nome continua com o mesmo objeto.

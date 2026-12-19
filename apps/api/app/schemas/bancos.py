@@ -11,7 +11,10 @@ class BancoIn(BaseModel):
     (o 422 do FastAPI devolveria a agência e a conta digitadas).
 
     M-1067: os campos da conta financeira. `senha` é a senha extra, pedida só quando o saldo
-    inicial ou a data do saldo mudam (nunca fica gravada nem vai para o Histórico)."""
+    inicial ou a data do saldo mudam (nunca fica gravada nem vai para o Histórico).
+
+    M-1118: `categoria_id` e `banco_cadastro_id` (os cadastros). Até a tela nova, o `tipo` e o texto
+    do banco (na carteira, a `plataforma`) também valem; o texto tem de bater com o cadastro."""
 
     company_id: Any = None
     banco: Any = None
@@ -25,6 +28,9 @@ class BancoIn(BaseModel):
     plataforma: Any = None
     store_info_id: Any = None
     senha: Any = None
+    # M-1118: os cadastros (a categoria e o banco do cadastro, pelos ids).
+    categoria_id: Any = None
+    banco_cadastro_id: Any = None
 
 
 class ContaMarketplaceOut(BaseModel):
@@ -56,6 +62,12 @@ class BancoOut(BaseModel):
     saca_para: str | None = None
     # Só no banco: as contas de Cadastros › Contas ligadas a ele (as arquivadas também, marcadas).
     contas_marketplace: list[ContaMarketplaceOut] = Field(default_factory=list)
+    # M-1118: a categoria (id, nome e o que ela faz: banco, caixa ou carteira) e o banco do cadastro
+    # (o nome dele é o `banco` de cima; na carteira, também a `plataforma`).
+    categoria_id: UUID | None = None
+    categoria: str | None = None
+    funciona_como: str | None = None
+    banco_cadastro_id: UUID | None = None
 
 
 class BancoOpcaoOut(BaseModel):
