@@ -157,6 +157,9 @@ FKS_SEM_MODELO: dict[str, dict[str, str]] = {
 # mostrar o nome. M-833 (13/12/2026): a Situação de Pedidos › Reembolsos (id do situacao_bling).
 FKS_SEM_CHAVE: dict[str, dict[str, str]] = {
     "reembolsos": {"situacao_id": "situacao_bling"},
+    # M-1115 (19/12/2026, migration 0711): o grupo de antes da categoria financeira (outra
+    # categoria) ficou guardado sem a FK; os eventos antigos continuam com o nome.
+    "financeiro_categorias": {"parent_id": "financeiro_categorias"},
 }
 
 

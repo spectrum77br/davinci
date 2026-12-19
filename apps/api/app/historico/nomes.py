@@ -327,6 +327,10 @@ API: dict[str, str] = {
     "/api/financeiro/agente-modelos/cliente": "Cadastros › Financeiro › Cliente modelo",
     # M-1093 (Financeiro fase 2, 17/12/2026): Cadastros › Financeiro › Categoria.
     "/api/financeiro/categorias": "Cadastros › Financeiro › Categoria",
+    # M-1115 (19/12/2026): o Grupo e o Tipo da categoria, cadastros próprios (as telas vêm na
+    # M-1116, como subabas de Cadastros › Financeiro › Contas).
+    "/api/financeiro/categoria-grupos": "Cadastros › Financeiro › Contas › Grupo",
+    "/api/financeiro/categoria-tipos": "Cadastros › Financeiro › Contas › Tipo",
     # M-1099/M-1100 (18/12/2026): o Parceiro e o Parceiro modelo (as rotas de cima ficam, com os
     # nomes de antes, para os eventos antigos).
     "/api/financeiro/parceiros": "Cadastros › Financeiro › Parceiro",
@@ -861,6 +865,34 @@ FRASES: dict[tuple[str, str], str] = {
         "POST",
         "/api/financeiro/categorias/excluir-varios",
     ): "excluiu categorias financeiras (várias de uma vez)",
+    # M-1115 (19/12/2026): o Grupo e o Tipo da categoria. Só a frase: o antes e o depois vêm do
+    # gatilho (migration 0711, linhas de `financeiro_categoria_grupos` e `_tipos`).
+    ("POST", "/api/financeiro/categoria-grupos"): "cadastrou um grupo de categoria financeira",
+    (
+        "PATCH",
+        "/api/financeiro/categoria-grupos/{grupo_id}",
+    ): "alterou um grupo de categoria financeira",
+    (
+        "DELETE",
+        "/api/financeiro/categoria-grupos/{grupo_id}",
+    ): "excluiu um grupo de categoria financeira",
+    (
+        "POST",
+        "/api/financeiro/categoria-grupos/excluir-varios",
+    ): "excluiu grupos de categoria financeira (vários de uma vez)",
+    ("POST", "/api/financeiro/categoria-tipos"): "cadastrou um tipo de categoria financeira",
+    (
+        "PATCH",
+        "/api/financeiro/categoria-tipos/{tipo_id}",
+    ): "alterou um tipo de categoria financeira",
+    (
+        "DELETE",
+        "/api/financeiro/categoria-tipos/{tipo_id}",
+    ): "excluiu um tipo de categoria financeira",
+    (
+        "POST",
+        "/api/financeiro/categoria-tipos/excluir-varios",
+    ): "excluiu tipos de categoria financeira (vários de uma vez)",
     # M-1105 (18/12/2026): a Regra de lançamento. Só a frase: o antes e o depois vêm do gatilho
     # (migration 0703, linhas de `financeiro_juncoes`); o PATCH que não muda nada não fica.
     (
@@ -1110,6 +1142,9 @@ TABELAS: dict[str, str] = {
     "financeiro_agente_modelos": "Parceiro modelo (Cadastros › Financeiro)",
     # M-1093 (migration 0699): Cadastros › Financeiro › Categoria.
     "financeiro_categorias": "Categoria financeira (Cadastros › Financeiro)",
+    # M-1115 (migration 0711): o Grupo e o Tipo da categoria financeira.
+    "financeiro_categoria_grupos": "Grupo da categoria financeira (Cadastros › Financeiro)",
+    "financeiro_categoria_tipos": "Tipo da categoria financeira (Cadastros › Financeiro)",
     # M-1105 (migration 0703): Cadastros › Financeiro › Regra de lançamento.
     "financeiro_juncoes": "Regra de lançamento (Cadastros › Financeiro)",
     # M-746: Cadastros › Pedidos › Reembolso (os tipos de reembolso).
@@ -1434,6 +1469,13 @@ CAMPOS_TABELA: dict[tuple[str, str], str] = {
     ("financeiro_agente_modelos", "categoria_id"): "Categoria sugerida",
     # M-1093 (17/12/2026, migration 0699): o Grupo da categoria financeira (a FK mostra o nome).
     ("financeiro_categorias", "parent_id"): "Grupo",
+    # M-1115 (19/12/2026, migration 0711): o Grupo e o Tipo viraram cadastros (as FKs mostram o
+    # nome); o `parent_id` e o `tipo` de antes ficam guardados, sem uso. O "Aparece em" e o efeito
+    # no lucro do Tipo.
+    ("financeiro_categorias", "grupo_id"): "Grupo",
+    ("financeiro_categorias", "tipo_id"): "Tipo",
+    ("financeiro_categoria_tipos", "aparece_em"): "Aparece em",
+    ("financeiro_categoria_tipos", "efeito"): "Efeito no lucro",
     # M-1101 (18/12/2026, migration 0702): os campos novos da conta a pagar/receber (as FKs mostram
     # o nome da empresa, da categoria e da conta financeira).
     ("financeiro_contas", "company_id"): "Empresa",
