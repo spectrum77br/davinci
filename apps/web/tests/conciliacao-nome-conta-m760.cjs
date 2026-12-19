@@ -65,8 +65,10 @@ async function html(sfcx, estado) {
   const app = Vue.createSSRApp({ setup: () => estado, render: renderDe(sfcx) })
   app.config.warnHandler = () => {}
   for (const nome of new Set([...sfcx.descriptor.template.content.matchAll(/<([A-Z][A-Za-z0-9]*)/g)].map((m) => m[1]))) {
-    app.component(nome, icone(nome))
+    if (nome !== 'ConciliacaoExtrato') app.component(nome, icone(nome))
   }
+  // M-1122: o menu Conta do Extrato está no slot "filtros" do ConciliacaoExtrato; o dublê o desenha
+  app.component('ConciliacaoExtrato', { name: 'ConciliacaoExtrato', setup: (_, { slots }) => () => Vue.h('i', { 'data-icone': 'ConciliacaoExtrato' }, slots.filtros ? slots.filtros() : []) })
   return semComentarios(await renderToString(app))
 }
 
@@ -171,7 +173,7 @@ const opcoes = (h, rotulo) => {
     console.log('PASS menu Conta: endereço com a chave, rótulo com o nome')
   }
 
-  // ---------- Extrato: o menu Conta do cabeçalho
+  // ---------- Extrato: o menu Conta (M-1122: na barra de filtros do Extrato, não mais no cabeçalho)
   {
     const m = await montar({ query: { visao: 'extrato', tab: 'shopee', loja: 'Atlas (shopee)', dia: '2026-12-10' } })
     const h = await m.html()
