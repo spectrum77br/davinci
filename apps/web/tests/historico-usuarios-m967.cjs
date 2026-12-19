@@ -69,7 +69,9 @@ for (const [url, nome] of [
   ['/usuarios-historico', 'Cadastros › Usuários › Histórico'],
   ['/cadastros/categoria-venda', 'Cadastros › Venda › Categoria'],
   ['/cadastros/lojas-celular', 'Cadastros › Contas › Celular'],
-  ['/cadastros/financeiro-conta-financeira', 'Cadastros › Financeiro › Conta financeira'], // M-1068: era /bancos (Cadastros › Banco)
+  ['/cadastros/financeiro-conta-financeira', 'Cadastros › Financeiro › Conta financeira'], // M-1068: era /bancos (Cadastros › Banco); M-1119: a subaba Conta financeira (o nome não repete)
+  ['/cadastros/financeiro-conta-banco', 'Cadastros › Financeiro › Conta financeira › Banco'], // M-1119
+  ['/cadastros/financeiro-conta-categoria', 'Cadastros › Financeiro › Conta financeira › Categoria'], // M-1119
   ['/cadastros/financeiro-categoria', 'Cadastros › Financeiro › Contas › Categoria'], // M-1094, M-1116
   ['/cadastros/financeiro-categoria-grupo', 'Cadastros › Financeiro › Contas › Grupo'], // M-1116
   ['/cadastros/financeiro-categoria-tipo', 'Cadastros › Financeiro › Contas › Tipo'], // M-1116

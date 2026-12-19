@@ -172,7 +172,7 @@ async function montar({ admin = true, estado = { modelos: MODELOS() } } = {}) {
   // virou a aba Contas (as subabas Categoria | Grupo | Tipo, só administrador). M-1117: o Parceiro modelo saiu da
   // terceira fileira e virou a subaba Categoria do Parceiro (Categoria | Parceiro, só administrador).
   assert.deepEqual(g.abas.map((t) => [t.label, t.to, t.adminOnly, t.resource]), [
-    ['Conta financeira', '/cadastros/financeiro-conta-financeira', true, undefined], // M-1068
+    ['Conta financeira', '/cadastros/financeiro-conta-financeira', undefined, undefined], // M-1068; M-1119: com as subabas
     ['Contas', '/cadastros/financeiro-categoria', undefined, undefined], // M-1094, M-1116
     ['Parceiro', '/cadastros/financeiro-parceiro', undefined, undefined], // M-1117: com as subabas
     ['Regra de lançamento', '/cadastros/financeiro-regra-lancamento', true, undefined], // M-1106
@@ -211,7 +211,7 @@ async function montar({ admin = true, estado = { modelos: MODELOS() } } = {}) {
   assert.ok(hnomes.includes('("financeiro_agente_modelos", "categoria_id"): "Categoria de contas sugerida"'))
   assert.ok(hnomes.includes('("financeiro_agentes", "modelo_id"): "Categoria"'))
   // O grupo de acesso (Usuários › Grupos): a linha Financeiro com as subabas do Parceiro.
-  assert.match(ler('lib/acessoGrupos.ts'), /inclui: 'Conta financeira, Contas › Categoria, Contas › Grupo, Contas › Tipo, Parceiro › Categoria, Parceiro › Parceiro, Regra de lançamento'/)
+  assert.match(ler('lib/acessoGrupos.ts'), /inclui: 'Conta financeira › Banco, Conta financeira › Categoria, Conta financeira › Conta financeira, Contas › Categoria, Contas › Grupo, Contas › Tipo, Parceiro › Categoria, Parceiro › Parceiro, Regra de lançamento'/)
   // As recusas do servidor dizem "categoria de parceiro" (M-1117; só as frases mudam, os códigos ficam).
   const regras = ler('../api/app/services/financeiro_agentes.py')
   assert.ok(regras.includes('MSG_MODELO_NAO_ENCONTRADO = "Categoria de parceiro não encontrada."'))

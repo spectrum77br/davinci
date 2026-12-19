@@ -211,8 +211,9 @@ async function topo(rota, user = ADMIN) {
       assert.deepEqual(f[3], quarta, rota)
     }
     // Nas outras telas nada muda: três fileiras (as do Parceiro têm a quarta desde a M-1117:
-    // cadastro-financeiro-m726.cjs e cadastro-financeiro-modelo-m972.cjs).
-    for (const rota of ['/cadastros/financeiro-conta-financeira', '/cadastros/financeiro-regra-lancamento', '/cadastros/produtos-cor', '/cadastros/centro-custo']) {
+    // cadastro-financeiro-m726.cjs e cadastro-financeiro-modelo-m972.cjs; as da Conta financeira, desde a M-1119:
+    // cadastro-conta-financeira-m1119.cjs).
+    for (const rota of ['/cadastros/financeiro-regra-lancamento', '/cadastros/produtos-cor', '/cadastros/centro-custo']) {
       assert.equal((await topo(rota)).length, 3, rota)
     }
     // A quarta fileira no componente: o mesmo RouteTabs (mesmo desenho), só com a aba que tem abas dentro.
@@ -469,7 +470,7 @@ async function topo(rota, user = ADMIN) {
     assert.match(ler('../api/app/historico/locais.py'), /"Cadastros › Financeiro": \{"Contas": \(\)\}/)
     assert.match(ler('pages/cadastro-financeiro-regra-lancamento.vue'), /texto: 'de Cadastros › Financeiro › Contas › Categoria\./)
     assert.match(ler('pages/cadastro-financeiro-modelo.vue'), /Cadastros › Financeiro › Contas › Categoria que a conta/)
-    assert.match(ler('lib/acessoGrupos.ts'), /inclui: 'Conta financeira, Contas › Categoria, Contas › Grupo, Contas › Tipo, /)
+    assert.match(ler('lib/acessoGrupos.ts'), /inclui: 'Conta financeira › Banco, Conta financeira › Categoria, Conta financeira › Conta financeira, Contas › Categoria, Contas › Grupo, Contas › Tipo, /)
   }
 
   console.log('cadastro-financeiro-contas-m1116: ok')

@@ -103,7 +103,13 @@ const GRUPOS = [
   // M-1103 (18/12/2026): Fornecedor e Cliente viraram Parceiro; os modelos, Parceiro modelo.
   ['Financeiro', [
     // M-1068 (17/12/2026): a aba Banco da primeira fileira virou Conta financeira, também só de administrador.
-    ['Conta financeira', '/cadastros/financeiro-conta-financeira', undefined, 'Cadastros › Financeiro › Conta financeira'],
+    // M-1119 (19/12/2026): a Conta financeira ganhou as subabas (a quarta fileira) Banco | Categoria | Conta
+    // financeira, todas só de administrador; a Conta financeira no endereço de antes (o clique abre nela).
+    ['Conta financeira', '/cadastros/financeiro-conta-financeira', undefined, 'Cadastros › Financeiro › Conta financeira', [
+      ['Banco', '/cadastros/financeiro-conta-banco', undefined, 'Cadastros › Financeiro › Conta financeira › Banco'],
+      ['Categoria', '/cadastros/financeiro-conta-categoria', undefined, 'Cadastros › Financeiro › Conta financeira › Categoria'],
+      ['Conta financeira', '/cadastros/financeiro-conta-financeira', undefined, 'Cadastros › Financeiro › Conta financeira'],
+    ]],
     // M-1116 (19/12/2026): a Categoria virou a aba Contas, com as subabas (a quarta fileira) Categoria | Grupo |
     // Tipo, todas só de administrador; a Categoria no endereço de antes. O 5º item: as subabas.
     ['Contas', '/cadastros/financeiro-categoria', undefined, 'Cadastros › Financeiro › Contas', [
@@ -170,15 +176,15 @@ const nomeCompleto = (u) => nav.allowedTabs(nav.TABS_CADASTROS_GRUPO, u).flatMap
   assert.equal(GRUPOS.at(-1)[0], 'Atendimento', 'M-731: Atendimento no fim, depois de Venda')
   // M-755: no Atendimento, a ordem do pedido (Contas | Zap | E-mails), não a A–Z.
   for (const [g, abas] of GRUPOS) if (g !== 'Atendimento') assert.deepEqual(az(abas.map(([n]) => n)), abas.map(([n]) => n), `${g}: abas em A–Z`)
-  assert.equal(SUBABAS.length, 27, 'M-1117: o mesmo número (o Parceiro modelo virou Parceiro › Categoria). M-755: menos Celular, E-mail e Servidor, mais E-mails; M-857: menos E-mails; M-919: mais Venda › Equipe; M-972: mais Cliente modelo e Fornecedor modelo; M-1068: mais Financeiro › Conta financeira; M-1094: mais Financeiro › Categoria; M-1103: as 4 de Fornecedor/Cliente viraram 2 (Parceiro e Parceiro modelo); M-1106: mais Financeiro › Regra de lançamento; M-1116: a Categoria virou 3 (Contas › Categoria, Grupo e Tipo). Antes:')
-  assert.equal(SUBABAS.length - 2 + 2 - 1 - 1 - 2 + 3 - 1 + 1 - 1, 25, 'as 15 de antes, Situação, Redes sociais (M-720), Contas e Zap (M-731), Fornecedor e Cliente (M-726), Pedidos › Reembolso (M-746) e Marketing › Insumos e Tipos (M-789) e Venda › Equipe (M-919)')
+  assert.equal(SUBABAS.length, 29, 'M-1119: mais 2 (Conta financeira › Banco e Categoria). M-1117: o mesmo número (o Parceiro modelo virou Parceiro › Categoria). M-755: menos Celular, E-mail e Servidor, mais E-mails; M-857: menos E-mails; M-919: mais Venda › Equipe; M-972: mais Cliente modelo e Fornecedor modelo; M-1068: mais Financeiro › Conta financeira; M-1094: mais Financeiro › Categoria; M-1103: as 4 de Fornecedor/Cliente viraram 2 (Parceiro e Parceiro modelo); M-1106: mais Financeiro › Regra de lançamento; M-1116: a Categoria virou 3 (Contas › Categoria, Grupo e Tipo). Antes:')
+  assert.equal(SUBABAS.length - 2 - 2 + 2 - 1 - 1 - 2 + 3 - 1 + 1 - 1, 25, 'as 15 de antes, Situação, Redes sociais (M-720), Contas e Zap (M-731), Fornecedor e Cliente (M-726), Pedidos › Reembolso (M-746) e Marketing › Insumos e Tipos (M-789) e Venda › Equipe (M-919)')
   for (const g of nav.TABS_CADASTROS_GRUPO) {
     assert.ok(g.abas?.length && !g.resource && !g.adminOnly, `${g.label}: grupo sem permissão própria (vale a de cada aba)`)
     // M-1116: só a Financeiro › Contas tem abas dentro (a quarta fileira), cada uma com caminho próprio.
     for (const t of g.abas.flatMap((a) => a.abas ?? [a])) assert.ok(!t.abas && t.to.startsWith('/cadastros/') && t.to !== '/cadastros', `${g.label}: abas com caminho próprio`)
   }
-  assert.deepEqual(nav.TABS_CADASTROS_GRUPO.flatMap((g) => g.abas.filter((t) => t.abas).map((t) => `${g.label} › ${t.label}`)), ['Financeiro › Contas', 'Financeiro › Parceiro'])
-  for (const nome of ['Contas', 'Parceiro']) {
+  assert.deepEqual(nav.TABS_CADASTROS_GRUPO.flatMap((g) => g.abas.filter((t) => t.abas).map((t) => `${g.label} › ${t.label}`)), ['Financeiro › Conta financeira', 'Financeiro › Contas', 'Financeiro › Parceiro'])
+  for (const nome of ['Conta financeira', 'Contas', 'Parceiro']) {
     const comSub = nav.TABS_CADASTROS_GRUPO.find((g) => g.label === 'Financeiro').abas.find((t) => t.label === nome)
     assert.deepEqual(comSub.abas.map((t) => [t.label, t.to, t.resource]), GRUPOS.find(([g]) => g === 'Financeiro')[1].find(([n]) => n === nome)[4].map(([n, to, r]) => [n, to, r]))
     assert.ok(!comSub.resource && !comSub.adminOnly, `${nome}: sem permissão própria (vale a de cada subaba)`)
@@ -186,14 +192,14 @@ const nomeCompleto = (u) => nav.allowedTabs(nav.TABS_CADASTROS_GRUPO, u).flatMap
   // Só de administrador: Origem fiscal (M-533), Cliente e Fornecedor (M-726, 10/12/2026), Cliente
   // modelo e Fornecedor modelo (M-972, 16/12/2026), Insumos e Tipos (M-789, 11/12/2026), Equipe (M-919,
   // 15/12/2026) e o Zap (M-731).
-  assert.deepEqual(nav.TABS_CADASTROS_GRUPO.flatMap((g) => g.abas).flatMap((t) => t.abas ?? [t]).filter((t) => t.adminOnly).map((t) => t.label), ['Origem fiscal', 'Conta financeira', 'Categoria', 'Grupo', 'Tipo', 'Categoria', 'Parceiro', 'Regra de lançamento', 'Insumos', 'Tipos', 'Equipe', 'Zap'])
+  assert.deepEqual(nav.TABS_CADASTROS_GRUPO.flatMap((g) => g.abas).flatMap((t) => t.abas ?? [t]).filter((t) => t.adminOnly).map((t) => t.label), ['Origem fiscal', 'Banco', 'Categoria', 'Conta financeira', 'Categoria', 'Grupo', 'Tipo', 'Categoria', 'Parceiro', 'Regra de lançamento', 'Insumos', 'Tipos', 'Equipe', 'Zap'])
   // M-731: as duas do Atendimento só com a chave `atendimento` do /me (vale até para administrador).
   assert.deepEqual(nav.TABS_CADASTROS_GRUPO.flatMap((g) => g.abas).filter((t) => t.soComChave).map((t) => [t.label, t.soComChave]), [['Contas', 'atendimento'], ['Zap', 'atendimento']])
   // Grupo ou aba nova em qualquer posição da lista entra no lugar da A–Z (as listas são ordenadas na hora).
   const fonte = ler('../lib/navGroups.ts')
   // M-731: os 6 em A–Z e, depois, o Atendimento (no fim).
   assert.match(fonte, /export const TABS_CADASTROS_GRUPO: RouteTab\[\] = \[\.\.\.abasEmOrdemAZ\(\[/)
-  assert.equal((fonte.slice(fonte.indexOf('export const TABS_CADASTROS_GRUPO'), fonte.indexOf('export function grupoDaRota')).match(/abas: abasEmOrdemAZ\(\[/g) || []).length, 8, 'as abas de cada grupo também em A–Z (M-755: sem Contas; o Atendimento na ordem do pedido; M-1116: e as subabas da Financeiro › Contas; M-1117: e as da Financeiro › Parceiro)')
+  assert.equal((fonte.slice(fonte.indexOf('export const TABS_CADASTROS_GRUPO'), fonte.indexOf('export function grupoDaRota')).match(/abas: abasEmOrdemAZ\(\[/g) || []).length, 9, 'as abas de cada grupo também em A–Z (M-755: sem Contas; o Atendimento na ordem do pedido; M-1116: e as subabas da Financeiro › Contas; M-1117: e as da Financeiro › Parceiro; M-1119: e as da Financeiro › Conta financeira)')
 
   // A primeira fileira: sem Marcas, Redes Sociais, Produtos e Centro de custo; a aba Cadastros é
   // o grupo (como Integrações) e não muda.
@@ -290,9 +296,10 @@ const nomeCompleto = (u) => nav.allowedTabs(nav.TABS_CADASTROS_GRUPO, u).flatMap
   // M-1103 (18/12/2026): e Financeiro › Parceiro, a de entrada do grupo Financeiro (só administrador, que
   // vê o Centro de custo antes: o clique em Cadastros não muda).
   // M-1117: a aba Parceiro (que tem as subabas) e, dentro dela, a subaba Parceiro.
+  // M-1119: dentro da aba Conta financeira, a subaba Conta financeira (o grupo continua abrindo no Parceiro).
   const entradas = [...nav.TABS_CADASTROS, ...nav.TABS_CADASTROS_GRUPO.flatMap((g) => [g, ...g.abas.flatMap((t) => [t, ...(t.abas ?? [])])]), ...nav.TABS_INTEGRACOES].filter((t) => t.entrada)
-  assert.deepEqual(tos(entradas), ['/cadastros/centro-custo', '/cadastros/financeiro-parceiro', '/cadastros/financeiro-parceiro'])
-  assert.deepEqual(rotulos(entradas), ['Centro de custo', 'Parceiro', 'Parceiro'])
+  assert.deepEqual(tos(entradas), ['/cadastros/centro-custo', '/cadastros/financeiro-conta-financeira', '/cadastros/financeiro-parceiro', '/cadastros/financeiro-parceiro'])
+  assert.deepEqual(rotulos(entradas), ['Centro de custo', 'Conta financeira', 'Parceiro', 'Parceiro'])
   const parceiroAdmin = nav.allowedTabs(nav.allowedTabs(nav.TABS_CADASTROS_GRUPO, P({ role: 'admin' })).find((g) => g.label === 'Financeiro').abas, P({ role: 'admin' })).find((t) => t.label === 'Parceiro')
   assert.equal(parceiroAdmin.to, '/cadastros/financeiro-parceiro', 'M-1117: o clique em Parceiro abre na subaba Parceiro (não na Categoria, a primeira na A–Z)')
   for (const g of nav.TABS_CADASTROS_GRUPO) assert.ok(g.abas.filter((t) => t.entrada).length <= 1, `${g.label}: no máximo uma de entrada`)
@@ -387,8 +394,9 @@ const nomeCompleto = (u) => nav.allowedTabs(nav.TABS_CADASTROS_GRUPO, u).flatMap
   // M-692: e a de Pedidos › Situação; nas oito, a moldura conta as três fileiras (100vh − 340px).
   // M-731: e as duas do Atendimento (Contas e Zap). M-720: e a Marketing › Redes sociais.
   // M-755: cadastros/lojas.vue saiu daqui (subiu para a aba Contas; a fileira dela é a CadastrosContasAbas).
-  const QUATRO_FILEIRAS = ['cadastro-financeiro-categoria.vue', 'cadastro-financeiro-grupo-tipo.vue', 'cadastro-financeiro.vue', 'cadastro-financeiro-modelo.vue']
-  for (const arquivo of ['cadastro-produtos.vue', 'cadastro-centro-custo.vue', 'cadastro-pedidos-transicoes.vue', 'marcas.vue', 'redes-sociais.vue', 'cadastro-origem-fiscal.vue', 'cadastro-pedidos-situacao.vue', 'cadastro-pedidos-servicos.vue', 'cadastro-atendimento-contas.vue', 'cadastro-atendimento-zap.vue', 'cadastro-financeiro.vue', 'cadastro-financeiro-modelo.vue', 'redes-sociais-cadastro.vue', 'cadastro-marketing-insumos.vue', 'cadastro-marketing-tipos.vue', 'cadastro-venda-equipe.vue', 'cadastro-conta-financeira.vue', 'cadastro-financeiro-categoria.vue', 'cadastro-financeiro-grupo-tipo.vue', 'cadastro-financeiro-regra-lancamento.vue']) {
+  // M-1119: e as três da Conta financeira (Banco, Categoria e Conta financeira).
+  const QUATRO_FILEIRAS = ['cadastro-financeiro-categoria.vue', 'cadastro-financeiro-grupo-tipo.vue', 'cadastro-financeiro.vue', 'cadastro-financeiro-modelo.vue', 'cadastro-conta-financeira.vue', 'cadastro-conta-financeira-cadastros.vue']
+  for (const arquivo of ['cadastro-produtos.vue', 'cadastro-centro-custo.vue', 'cadastro-pedidos-transicoes.vue', 'marcas.vue', 'redes-sociais.vue', 'cadastro-origem-fiscal.vue', 'cadastro-pedidos-situacao.vue', 'cadastro-pedidos-servicos.vue', 'cadastro-atendimento-contas.vue', 'cadastro-atendimento-zap.vue', 'cadastro-financeiro.vue', 'cadastro-financeiro-modelo.vue', 'redes-sociais-cadastro.vue', 'cadastro-marketing-insumos.vue', 'cadastro-marketing-tipos.vue', 'cadastro-venda-equipe.vue', 'cadastro-conta-financeira.vue', 'cadastro-conta-financeira-cadastros.vue', 'cadastro-financeiro-categoria.vue', 'cadastro-financeiro-grupo-tipo.vue', 'cadastro-financeiro-regra-lancamento.vue']) {
     const t = parse(ler(`../pages/${arquivo}`)).descriptor.template.content
     assert.equal((t.match(/<CadastrosTopo>/g) || []).length, 1, `${arquivo}: um topo`)
     assert.match(t, /<CadastrosTopo>\s*<CadastrosSubAbas \/>/, `${arquivo}: a 2ª fileira no topo`)
@@ -406,7 +414,7 @@ const nomeCompleto = (u) => nav.allowedTabs(nav.TABS_CADASTROS_GRUPO, u).flatMap
   // uma página, com o :aba certo, e caminho inventado não abre nenhuma.
   const { createRouter, createMemoryHistory } = require('vue-router')
   const caminhoDe = (arquivo) => /definePageMeta\(\{[\s\S]*?\bpath: '([^']+)'/.exec(ler(`../pages/${arquivo}`))?.[1]
-  const paginas = ['cadastros/lojas.vue', 'cadastro-produtos.vue', 'marcas.vue', 'redes-sociais.vue', 'cadastro-centro-custo.vue', 'cadastro-pedidos-transicoes.vue', 'cadastro-origem-fiscal.vue', 'cadastro-pedidos-situacao.vue', 'cadastro-pedidos-servicos.vue', 'cadastro-atendimento-contas.vue', 'cadastro-atendimento-zap.vue', 'cadastro-financeiro.vue', 'cadastro-financeiro-modelo.vue', 'redes-sociais-cadastro.vue', 'cadastro-marketing-insumos.vue', 'cadastro-marketing-tipos.vue', 'cadastro-venda-equipe.vue', 'cadastro-conta-financeira.vue', 'cadastro-financeiro-categoria.vue', 'cadastro-financeiro-grupo-tipo.vue', 'cadastro-financeiro-regra-lancamento.vue']
+  const paginas = ['cadastros/lojas.vue', 'cadastro-produtos.vue', 'marcas.vue', 'redes-sociais.vue', 'cadastro-centro-custo.vue', 'cadastro-pedidos-transicoes.vue', 'cadastro-origem-fiscal.vue', 'cadastro-pedidos-situacao.vue', 'cadastro-pedidos-servicos.vue', 'cadastro-atendimento-contas.vue', 'cadastro-atendimento-zap.vue', 'cadastro-financeiro.vue', 'cadastro-financeiro-modelo.vue', 'redes-sociais-cadastro.vue', 'cadastro-marketing-insumos.vue', 'cadastro-marketing-tipos.vue', 'cadastro-venda-equipe.vue', 'cadastro-conta-financeira.vue', 'cadastro-conta-financeira-cadastros.vue', 'cadastro-financeiro-categoria.vue', 'cadastro-financeiro-grupo-tipo.vue', 'cadastro-financeiro-regra-lancamento.vue']
   const rotas = [
     { path: '/cadastros', name: 'cadastros/index.vue', component: {} },
     ...paginas.map((arquivo) => ({ path: caminhoDe(arquivo), name: arquivo, component: {} })),
@@ -433,6 +441,8 @@ const nomeCompleto = (u) => nav.allowedTabs(nav.TABS_CADASTROS_GRUPO, u).flatMap
     'cadastro-financeiro-modelo.vue': ['/cadastros/financeiro-parceiro-modelo'],
     // M-1068: Financeiro › Conta financeira (era a aba Banco, pages/bancos.vue).
     'cadastro-conta-financeira.vue': ['/cadastros/financeiro-conta-financeira'],
+    // M-1119: Financeiro › Conta financeira › Banco e Categoria (a mesma página pelo :aba).
+    'cadastro-conta-financeira-cadastros.vue': ['/cadastros/financeiro-conta-banco', '/cadastros/financeiro-conta-categoria'],
     // M-1094: Financeiro › Categoria (M-1116: Financeiro › Contas › Categoria).
     'cadastro-financeiro-categoria.vue': ['/cadastros/financeiro-categoria'],
     // M-1116: Financeiro › Contas › Grupo e Tipo (a mesma página pelo :aba).

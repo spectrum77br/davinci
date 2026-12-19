@@ -69,12 +69,18 @@ const fonte = ler(ARQUIVO)
   // M-1117: o Parceiro modelo saiu da terceira fileira: o Parceiro tem as subabas Categoria (a de antes, Parceiro
   // modelo) | Parceiro, só administrador; o clique em Parceiro (e no grupo) abre na subaba Parceiro.
   assert.deepEqual(g.abas.map((t) => [t.label, t.to, t.adminOnly, t.resource, t.entrada]), [
-    // M-1068: a aba Conta financeira (era a aba Banco da primeira fileira).
-    ['Conta financeira', '/cadastros/financeiro-conta-financeira', true, undefined, undefined],
+    // M-1068: a aba Conta financeira (era a aba Banco da primeira fileira). M-1119: virou grupo (as subabas
+    // Banco | Categoria | Conta financeira, só administrador); o clique abre na subaba Conta financeira.
+    ['Conta financeira', '/cadastros/financeiro-conta-financeira', undefined, undefined, undefined],
     ['Contas', '/cadastros/financeiro-categoria', undefined, undefined, undefined],
     ['Parceiro', '/cadastros/financeiro-parceiro', undefined, undefined, true],
     // M-1106: a aba Regra de lançamento.
     ['Regra de lançamento', '/cadastros/financeiro-regra-lancamento', true, undefined, undefined],
+  ])
+  assert.deepEqual(g.abas.find((t) => t.label === 'Conta financeira').abas.map((t) => [t.label, t.to, t.adminOnly, t.resource, t.entrada]), [
+    ['Banco', '/cadastros/financeiro-conta-banco', true, undefined, undefined],
+    ['Categoria', '/cadastros/financeiro-conta-categoria', true, undefined, undefined],
+    ['Conta financeira', '/cadastros/financeiro-conta-financeira', true, undefined, true],
   ])
   assert.deepEqual(g.abas.find((t) => t.label === 'Parceiro').abas.map((t) => [t.label, t.to, t.adminOnly, t.resource, t.entrada]), [
     ['Categoria', '/cadastros/financeiro-parceiro-modelo', true, undefined, undefined],
@@ -592,7 +598,7 @@ const fileiras = (h) => [...h.matchAll(/<nav\b([^>]*)>([\s\S]*?)<\/nav>/g)].map(
       assert.equal(ir({ path: fica }), undefined, fica)
     }
     // O acesso dos grupos (Cadastros › Usuários › Grupos) lista as abas de agora.
-    assert.match(ler('lib/acessoGrupos.ts'), /\{ nome: 'Financeiro', soAdmin: true, inclui: 'Conta financeira, Contas › Categoria, Contas › Grupo, Contas › Tipo, Parceiro › Categoria, Parceiro › Parceiro, Regra de lançamento' \}/)
+    assert.match(ler('lib/acessoGrupos.ts'), /\{ nome: 'Financeiro', soAdmin: true, inclui: 'Conta financeira › Banco, Conta financeira › Categoria, Conta financeira › Conta financeira, Contas › Categoria, Contas › Grupo, Contas › Tipo, Parceiro › Categoria, Parceiro › Parceiro, Regra de lançamento' \}/)
   }
   console.log('cadastro-financeiro-m726: ok')
 })().catch((e) => { console.error(e); process.exit(1) })

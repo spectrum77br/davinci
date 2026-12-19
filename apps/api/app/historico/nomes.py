@@ -113,6 +113,11 @@ PAGINAS: dict[str, str] = {
     # M-1068 (17/12/2026): a aba Banco (/bancos, acima, fica para os registros antigos) virou a Conta
     # financeira do grupo Financeiro.
     "/cadastros/financeiro-conta-financeira": "Cadastros › Financeiro › Conta financeira",
+    # M-1119 (19/12/2026): a aba Conta financeira ganhou as subabas Banco e Categoria (os cadastros da
+    # M-1118); a subaba Conta financeira segue "Cadastros › Financeiro › Conta financeira" (o nome não
+    # repete).
+    "/cadastros/financeiro-conta-banco": "Cadastros › Financeiro › Conta financeira › Banco",
+    "/cadastros/financeiro-conta-categoria": "Cadastros › Financeiro › Conta financeira › Categoria",
     # M-1094 (Financeiro fase 2, 17/12/2026): a aba Categoria (a categoria financeira).
     # M-1116 (19/12/2026): virou a subaba Categoria de Cadastros › Financeiro › Contas, ao lado
     # do Grupo e do Tipo (o nome de antes, em TELAS_RENOMEADAS).

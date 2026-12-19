@@ -29,7 +29,8 @@
 //     custo, as três de Contas, as de Estoque e Venda › Categoria (cadastro-produtos.vue e
 //     cadastro-origem-fiscal.vue), Marcas, Redes sociais e as duas de Pedidos.
 //   - M-1116 (19/12/2026): com a QUARTA fileira (as subabas da aba aberta, CadastrosSubAbas; hoje
-//     Financeiro › Contas: Categoria, Grupo e Tipo), a moldura desconta mais 50px: 390.
+//     Financeiro › Contas: Categoria, Grupo e Tipo), a moldura desconta mais 50px: 390. M-1119: também
+//     Financeiro › Conta financeira (Banco, Categoria e Conta financeira).
 // RouteTabs, CadastrosSubAbas, PageHeader e o .abas-padrao do globals.css NÃO mudam: cada fileira
 // segue mostrando só as abas que a pessoa vê e some com uma só.
 import { TABS_CADASTROS } from '~/lib/navGroups'

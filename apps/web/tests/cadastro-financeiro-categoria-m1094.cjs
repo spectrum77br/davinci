@@ -237,7 +237,7 @@ const LISTA = [
     assert.match(fonte, /definePageMeta\(\{\s*path: '\/cadastros\/financeiro-categoria',\s*middleware: \['admin'\],\s*\}\)/)
     assert.match(tpl, /<CadastrosTopo>\s*<CadastrosSubAbas \/>/)
     // O grupo de acesso (Usuários › Grupos): a linha Financeiro, só administrador, cita as subabas da Contas.
-    assert.match(ler('lib/acessoGrupos.ts'), /\{ nome: 'Financeiro', soAdmin: true, inclui: 'Conta financeira, Contas › Categoria, Contas › Grupo, Contas › Tipo, Parceiro › Categoria, Parceiro › Parceiro, Regra de lançamento' \}/)
+    assert.match(ler('lib/acessoGrupos.ts'), /\{ nome: 'Financeiro', soAdmin: true, inclui: 'Conta financeira › Banco, Conta financeira › Categoria, Conta financeira › Conta financeira, Contas › Categoria, Contas › Grupo, Contas › Tipo, Parceiro › Categoria, Parceiro › Parceiro, Regra de lançamento' \}/)
     // O servidor: as rotas da M-1093 (só administrador) e o nome da tela no Histórico (o de antes vira o de hoje).
     const rota = ler('../api/app/routers/financeiro_categorias.py')
     assert.match(rota, /prefix="\/api\/financeiro\/categorias"/)

@@ -25,6 +25,25 @@
 // Herdado da M-554: a caixinha de seleção na 1ª coluna e o excluir vários (POST
 // /api/bancos/excluir-varios: "só conferir" primeiro, cada uma pela exclusão do DELETE); a seleção
 // não fica guardada (a busca, o Filtrar do Layout e o Atualizar limpam).
+// M-1119 (Prévia 202, 19/12/2026): a subaba Conta financeira de Cadastros › Financeiro › Conta financeira
+// (Banco | Categoria | Conta financeira, na quarta fileira; a moldura desconta 390px). A Categoria e o Banco
+// vêm dos cadastros da M-1118 (pages/cadastro-conta-financeira-cadastros.vue):
+//   - a coluna "Tipo" virou "Categoria" e "Banco / plataforma" virou "Banco" (Layout, Incluir e avisos); as
+//     chaves 'tipo' e 'banco' ficam, para quem já guardou ordem ou colunas escondidas;
+//   - Categoria: menu com as categorias ativas, A–Z. É o "O que a conta pede" dela (`funciona_como`) que
+//     decide os campos: banco = empresa, banco, agência e conta; caixa = só a empresa; carteira = o banco
+//     (opcional, como a plataforma de antes) e a empresa opcional;
+//   - Banco: menu de escolha única com busca, como o da Empresa: só os ativos da categoria da linha, A–Z
+//     ("Nenhum banco cadastrado nesta categoria" quando não há). No caixa, "—". No Incluir, trocar a
+//     categoria limpa o banco que não serve;
+//   - na linha gravada, trocar a categoria grava na hora quando não falta nada (o banco que não serve fica
+//     vazio); se a nova pede dado que falta, a linha abre os campos dela com Salvar e Cancelar e tudo vai
+//     numa gravação só;
+//   - Empresa em minúsculas na tela (coluna, menus e Filtrar do Layout): só a exibição, o cadastro de
+//     Empresas não muda;
+//   - as linhas agrupadas pelas categorias do cadastro, A–Z (grupo sem linha não aparece). Em branco,
+//     inativo ou já gravado: a linha mostra o que tem, sem erro.
+// Vai para o servidor: `categoria_id` e `banco_cadastro_id`; o servidor preenche tipo, banco e plataforma.
 import { computed, nextTick, onMounted, reactive, ref, watch } from 'vue'
 import { AlertCircle, ChevronDown, Plus, RefreshCw, Search } from 'lucide-vue-next'
 import { PopoverContent, PopoverPortal, PopoverRoot, PopoverTrigger } from 'reka-ui'
@@ -42,6 +61,9 @@ const isAdmin = useIsAdmin()
 
 // ── O que vem do servidor (M-1067) ────────────────────────────────────
 const ROTA = '/api/bancos'
+// M-1119: os cadastros da M-1118 (a categoria e o banco da conta financeira).
+const ROTA_CATEGORIAS = '/api/financeiro/contas-financeiras/categorias'
+const ROTA_BANCOS_CADASTRO = '/api/financeiro/contas-financeiras/bancos'
 type Tipo = 'banco' | 'caixa' | 'carteira'
 type ContaMarketplace = { id: string, nome: string, plataforma: string, arquivada: boolean }
 // `empresa` é o apelido, só para mostrar; o que se grava é o company_id. O saldo vem em texto
@@ -61,20 +83,32 @@ type Conta = {
   store_info_id: string | null
   saca_para: string | null
   contas_marketplace: ContaMarketplace[]
+  // M-1118: a categoria (id, nome e o que ela pede) e o banco do cadastro.
+  categoria_id?: string | null
+  categoria?: string | null
+  funciona_como?: Tipo | null
+  banco_cadastro_id?: string | null
+  // M-1119: a cópia da linha gravada que trocou de categoria e espera o Salvar (os campos que faltam).
+  rascunho?: boolean
 }
 type Empresa = { id: string, apelido: string }
+// M-1119: os cadastros. `ativa`/`ativo`: o inativo não se escolhe, mas quem já tem continua mostrando.
+type Categoria = { id: string, nome: string, funciona_como: Tipo, ativa: boolean }
+type BancoCadastro = { id: string, nome: string, categoria_id: string, ativo: boolean }
+// O tipo de antes: só para a linha sem categoria (não deve haver depois da M-1118) ter um grupo.
 const TIPOS: { valor: Tipo, rotulo: string }[] = [
   { valor: 'banco', rotulo: 'Banco' },
   { valor: 'caixa', rotulo: 'Caixa' },
   { valor: 'carteira', rotulo: 'Carteira' },
 ]
 const rotuloTipo = (t: string) => TIPOS.find((x) => x.valor === t)?.rotulo ?? t
-// Na ordem de fábrica (a do "Ordem original").
+// Na ordem de fábrica (a do "Ordem original"). M-1119: as chaves 'tipo' e 'banco' ficam (a ordem e as
+// colunas escondidas guardadas continuam valendo); os títulos são "Categoria" e "Banco".
 const COLUNAS = [
   { chave: 'nome', rotulo: 'Nome' },
-  { chave: 'tipo', rotulo: 'Tipo' },
+  { chave: 'tipo', rotulo: 'Categoria' },
   { chave: 'empresa', rotulo: 'Empresa' },
-  { chave: 'banco', rotulo: 'Banco / plataforma' },
+  { chave: 'banco', rotulo: 'Banco' },
   { chave: 'agencia', rotulo: 'Agência' },
   { chave: 'conta', rotulo: 'Conta' },
   { chave: 'saldo_inicial', rotulo: 'Saldo inicial' },
@@ -83,8 +117,8 @@ const COLUNAS = [
   { chave: 'ativa', rotulo: 'Ativa' },
 ] as const
 type Campo = (typeof COLUNAS)[number]['chave']
-// Os que se editam digitando (a célula com o campo por cima).
-const DIGITADOS: Campo[] = ['nome', 'banco', 'agencia', 'conta', 'saldo_inicial']
+// Os que se editam digitando (a célula com o campo por cima). M-1119: o Banco saiu (é escolhido no menu).
+const DIGITADOS: Campo[] = ['nome', 'agencia', 'conta', 'saldo_inicial']
 // À esquerda: os textos; no centro, o resto.
 const ESQUERDA: Campo[] = ['nome', 'empresa', 'saca_para']
 
@@ -93,6 +127,8 @@ const VAZIO = '—'
 const gravados = ref<Conta[]>([])
 const lido = ref(false)
 const empresas = ref<Empresa[]>([])
+const categorias = ref<Categoria[]>([])
+const bancosCadastro = ref<BancoCadastro[]>([])
 const carregando = ref(false)
 const erro = ref<string | null>(null)
 
@@ -121,8 +157,10 @@ async function carregar() {
   carregando.value = true
   lido.value = false
   try {
-    // As empresas primeiro: o menu delas abre mesmo se a lista falhar.
+    // As empresas e os cadastros primeiro: os menus abrem mesmo se a lista falhar.
     empresas.value = await api<Empresa[]>('/api/companies')
+    categorias.value = await api<Categoria[]>(ROTA_CATEGORIAS)
+    bancosCadastro.value = await api<BancoCadastro[]>(ROTA_BANCOS_CADASTRO)
     gravados.value = await api<Conta[]>(ROTA)
     lido.value = true
     aplicarFiltros()
@@ -141,11 +179,37 @@ function saldoTexto(v: Conta['saldo_inicial']): string {
 function nContas(n: number): string {
   return `${n} conta${n === 1 ? '' : 's'}`
 }
+const az = (a: string, b: string) => a.localeCompare(b, 'pt-BR', { sensitivity: 'base' })
+// M-1119: a Empresa aparece sempre em minúsculas nesta tela ("ATLAS" → "atlas"); só a exibição.
+const minusculas = (t: string | null | undefined) => (t ?? '').toLocaleLowerCase('pt-BR')
+
+// ── Os cadastros (M-1119) ─────────────────────────────────────────────
+const categoriaDe = (id: string | null | undefined) => (id ? categorias.value.find((c) => c.id === id) : undefined)
+const bancoDoCadastro = (id: string | null | undefined) => (id ? bancosCadastro.value.find((b) => b.id === id) : undefined)
+// O que a conta pede: o da categoria (o servidor manda; o cadastro também sabe); sem ela, o tipo de antes.
+function comoDe(row: Conta): Tipo {
+  return (row.funciona_como || categoriaDe(row.categoria_id)?.funciona_como || row.tipo) as Tipo
+}
+// O menu Categoria: as ativas, A–Z.
+const categoriasAtivas = computed(() => categorias.value.filter((c) => c.ativa).sort((a, b) => az(a.nome, b.nome)))
+// O menu Banco: só os ativos da categoria da linha, A–Z.
+function bancosDaCategoria(row: Conta): BancoCadastro[] {
+  return bancosCadastro.value
+    .filter((b) => b.ativo && !!row.categoria_id && b.categoria_id === row.categoria_id)
+    .sort((a, b) => az(a.nome, b.nome))
+}
+// O banco serve na categoria: é dela (o servidor confere igual).
+const serveNa = (bancoId: string | null | undefined, categoriaId: string | null | undefined) =>
+  !!bancoId && !!categoriaId && bancoDoCadastro(bancoId)?.categoria_id === categoriaId
+
 // O que a célula mostra (e o que a busca e o Filtrar do Layout leem); vazio = "—" na tela.
 function textoDe(row: Conta, campo: Campo): string {
   switch (campo) {
-    case 'tipo': return rotuloTipo(row.tipo)
-    case 'banco': return (row.tipo === 'carteira' ? row.plataforma : row.banco) ?? ''
+    // A categoria: o nome do cadastro (mesmo inativa) ou o que o servidor mandou.
+    case 'tipo': return categoriaDe(row.categoria_id)?.nome ?? row.categoria ?? ''
+    case 'empresa': return minusculas(row.empresa)
+    // O banco do cadastro (mesmo inativo) ou o texto gravado; no caixa, nada ("—").
+    case 'banco': return comoDe(row) === 'caixa' ? '' : (bancoDoCadastro(row.banco_cadastro_id)?.nome ?? row.banco ?? row.plataforma ?? '')
     case 'saldo_inicial': return saldoTexto(row.saldo_inicial)
     case 'saca_para': return row.tipo === 'carteira' ? row.saca_para ?? '' : ''
     case 'contas_marketplace': {
@@ -182,14 +246,10 @@ function gravar(id: string, mudou: Record<string, unknown>, naTela: Partial<Cont
   })
 }
 
-// O campo do texto que a célula grava: na carteira, a coluna Banco / plataforma é a plataforma.
-function campoDe(row: Conta, campo: Campo): string {
-  return campo === 'banco' && row.tipo === 'carteira' ? 'plataforma' : campo
-}
 // O valor que o campo mostra ao entrar (o saldo em "1.500,00").
 function valorDoCampo(row: Conta, campo: Campo): string {
   if (campo === 'saldo_inicial') return saldoTexto(row.saldo_inicial)
-  return ((row as any)[campoDe(row, campo)] as string | null) ?? ''
+  return ((row as any)[campo] as string | null) ?? ''
 }
 
 // O campo fica por cima do texto da célula e só aparece no foco, já com o valor dela. Esse valor
@@ -210,8 +270,7 @@ function aoSair(row: Conta, campo: Campo, e: Event) {
     pedirSenha((senha) => gravar(row.id, { saldo_inicial: valor || null, senha }, naTela))
     return
   }
-  const nome = campoDe(row, campo)
-  void gravar(row.id, { [nome]: valor }, { [nome]: valor } as Partial<Conta>)
+  void gravar(row.id, { [campo]: valor }, { [campo]: valor } as Partial<Conta>)
 }
 // "1.500,50" → "1500.50" e "1.500" → "1500" (só para a célula mostrar até o servidor responder;
 // a mesma leitura do servidor: com vírgula ou só com ponto de milhar, do jeito brasileiro).
@@ -247,31 +306,134 @@ function fecharSenha() {
   aoConfirmarSenha = null
 }
 
-// ── Menus (Tipo, Empresa, Ativa e o selo das contas) ──────────────────
+// ── Menus (Categoria, Empresa, Banco, Ativa e o selo das contas) ──────
 // Um aberto por vez: "<campo>:<id da linha>" ('' = a linha nova).
 const menuAberto = ref<string | null>(null)
 const buscaEmpresa = ref('')
+const buscaBanco = ref('')
 const empresasAZ = computed(() => [...empresas.value].sort((a, b) => a.apelido.localeCompare(b.apelido, 'pt-BR')))
 function abrirMenu(campo: string, row: Conta, abrir: boolean) {
   menuAberto.value = abrir ? `${campo}:${row.id}` : null
   buscaEmpresa.value = ''
+  buscaBanco.value = ''
 }
 const menuDe = (campo: string, row: Conta) => menuAberto.value === `${campo}:${row.id}`
+// A linha que ainda não foi para o servidor: a nova (sem id) ou a gravada que trocou de categoria e
+// espera o Salvar (o rascunho): o menu só muda a tela.
+const ehRascunho = (row: Conta) => !row.id || !!row.rascunho
 // Desmarcar: a linha nova volta a "Escolher empresa"; na gravada, nada muda.
 function escolherEmpresa(row: Conta, empresa: Empresa, sim: boolean) {
   const naTela = sim ? { company_id: empresa.id, empresa: empresa.apelido } : { company_id: null, empresa: '' }
-  if (!row.id) {
+  if (ehRascunho(row)) {
     Object.assign(row, naTela)
-    sugerirNome()
+    if (!row.id) sugerirNome()
   } else if (sim) void gravar(row.id, { company_id: empresa.id }, naTela)
   menuAberto.value = null
 }
-function escolherTipo(row: Conta, tipo: Tipo) {
-  if (!row.id) {
-    row.tipo = tipo
-    sugerirNome()
-  } else if (tipo !== row.tipo) void gravar(row.id, { tipo }, { tipo })
+// O banco do cadastro: o nome dele é o texto do Banco (na carteira, também o da plataforma).
+function comBanco(row: Conta, banco: BancoCadastro | null): Partial<Conta> {
+  return banco
+    ? { banco_cadastro_id: banco.id, banco: banco.nome, plataforma: comoDe(row) === 'carteira' ? banco.nome : null }
+    : { banco_cadastro_id: null, banco: '', plataforma: null }
+}
+// Desmarcar: na linha nova (e no rascunho) limpa; na gravada, só a carteira fica sem banco (no banco
+// ele é obrigatório: nada muda).
+function escolherBanco(row: Conta, banco: BancoCadastro, sim: boolean) {
+  const naTela = comBanco(row, sim ? banco : null)
+  if (ehRascunho(row)) {
+    Object.assign(row, naTela)
+    if (!row.id) sugerirNome()
+  } else if (sim && banco.id !== row.banco_cadastro_id) void gravar(row.id, { banco_cadastro_id: banco.id }, naTela)
+  else if (!sim && comoDe(row) === 'carteira') void gravar(row.id, { banco_cadastro_id: null }, naTela)
   menuAberto.value = null
+}
+// A linha com a categoria nova: o que ela pede passa a valer e o banco que não é dela sai (agência,
+// conta e empresa ficam).
+function comCategoria(row: Conta, cat: Categoria): Partial<Conta> {
+  const mudou: Partial<Conta> = { categoria_id: cat.id, categoria: cat.nome, funciona_como: cat.funciona_como, tipo: cat.funciona_como }
+  const serve = cat.funciona_como !== 'caixa' && serveNa(row.banco_cadastro_id, cat.id)
+  return serve ? mudou : { ...mudou, banco_cadastro_id: null, banco: null, plataforma: null }
+}
+// O que a categoria da linha pede e falta, na ordem da tela: banco = empresa, banco, agência e conta;
+// caixa = a empresa; carteira = nada (o banco e a empresa são opcionais).
+function faltando(row: Conta): string[] {
+  const como = comoDe(row)
+  const falta: string[] = []
+  if (como !== 'carteira' && !row.company_id) falta.push('empresa')
+  if (como === 'banco') {
+    if (!serveNa(row.banco_cadastro_id, row.categoria_id)) falta.push('banco')
+    if (!String(row.agencia ?? '').trim()) falta.push('agência')
+    if (!String(row.conta ?? '').trim()) falta.push('conta')
+  }
+  return falta
+}
+// "empresa, banco, agência e conta"
+const juntar = (itens: string[]) => (itens.length > 1 ? `${itens.slice(0, -1).join(', ')} e ${itens.at(-1)}` : itens[0] ?? '')
+
+// ── Trocar a categoria de uma linha gravada (M-1119) ──────────────────
+// Sem nada faltando, grava na hora (o banco que não serve fica vazio). Se a categoria nova pede dado que
+// a linha não tem, nada grava sozinho: a linha abre os campos que ela pede (`edicao`, a cópia), com
+// Salvar e Cancelar, e tudo vai numa gravação só.
+const edicao = ref<Conta | null>(null)
+const salvandoEdicao = ref(false)
+const emEdicao = (row: Conta) => !!edicao.value && edicao.value.id === row.id
+// A célula mostra (e o menu muda) a cópia da linha em edição; nas outras, a linha.
+const alvoDe = (row: Conta): Conta => (emEdicao(row) ? edicao.value! : row)
+function escolherCategoria(row: Conta, cat: Categoria) {
+  menuAberto.value = null
+  if (row.rascunho) {
+    // Voltou à categoria gravada: não há o que salvar.
+    const gravada = contas.value.find((b) => b.id === row.id)
+    if (gravada && gravada.categoria_id === cat.id) return cancelarEdicao()
+    Object.assign(row, comCategoria(row, cat))
+    return
+  }
+  if (!row.id) {
+    Object.assign(row, comCategoria(row, cat))
+    sugerirNome()
+    return
+  }
+  if (cat.id === row.categoria_id) return
+  const nova = { ...row, ...comCategoria(row, cat) } as Conta
+  if (faltando(nova).length) {
+    edicao.value = { ...nova, agencia: nova.agencia ?? '', conta: nova.conta ?? '', contas_marketplace: [...(row.contas_marketplace ?? [])], rascunho: true }
+    erro.value = null
+    return
+  }
+  void gravar(row.id, { categoria_id: cat.id }, comCategoria(row, cat))
+}
+function cancelarEdicao() {
+  edicao.value = null
+  erro.value = null
+}
+function salvarEdicao() {
+  const ed = edicao.value
+  const row = ed && gravados.value.find((b) => b.id === ed.id)
+  if (!ed || !row || salvandoEdicao.value) return
+  const falta = faltando(ed)
+  if (falta.length) {
+    erro.value = `Preencha ${juntar(falta)}.`
+    return
+  }
+  // Tudo numa gravação só: a categoria e o que mudou junto.
+  const corpo: Record<string, unknown> = { categoria_id: ed.categoria_id }
+  if (ed.company_id !== row.company_id) corpo.company_id = ed.company_id
+  if ((ed.banco_cadastro_id ?? null) !== (row.banco_cadastro_id ?? null)) corpo.banco_cadastro_id = ed.banco_cadastro_id ?? null
+  for (const c of ['agencia', 'conta'] as const) {
+    const valor = String(ed[c] ?? '').trim()
+    if (comoDe(ed) === 'banco' && valor !== (row[c] ?? '')) corpo[c] = valor
+  }
+  salvandoEdicao.value = true
+  return naFila(async () => {
+    try {
+      const volta = await api<Conta>(`${ROTA}/${ed.id}`, { method: 'PATCH', body: corpo })
+      Object.assign(row, volta && typeof volta === 'object' && 'id' in volta ? volta : { ...ed, rascunho: undefined })
+      // Gravou: a linha volta ao normal. Recusado, os campos ficam abertos com a frase do servidor.
+      edicao.value = null
+    } finally {
+      salvandoEdicao.value = false
+    }
+  })
 }
 function escolherAtiva(row: Conta, ativa: boolean) {
   if (ativa !== row.ativa) void gravar(row.id, { ativa }, { ativa })
@@ -286,9 +448,15 @@ const salvando = ref(false)
 const nomeDigitado = ref(false)
 const moldura = ref<HTMLElement | null>(null)
 function abrirNovo() {
+  // Como antes (o tipo Banco): a categoria ativa que pede empresa, banco, agência e conta (a de nome
+  // "banco" primeiro). Sem nenhuma, a pessoa escolhe.
+  const padrao = categoriasAtivas.value
+    .filter((c) => c.funciona_como === 'banco')
+    .sort((a, b) => Number(a.nome !== 'banco') - Number(b.nome !== 'banco'))[0]
   novo.value = {
-    id: '', company_id: null, empresa: '', banco: '', agencia: '', conta: '', tipo: 'banco', nome: '',
+    id: '', company_id: null, empresa: '', banco: '', agencia: '', conta: '', tipo: padrao?.funciona_como ?? 'banco', nome: '',
     saldo_inicial: '', ativa: true, plataforma: '', store_info_id: null, saca_para: null, contas_marketplace: [],
+    categoria_id: padrao?.id ?? null, categoria: padrao?.nome ?? null, funciona_como: padrao?.funciona_como ?? null, banco_cadastro_id: null,
   }
   nomeDigitado.value = false
   moldura.value?.scrollTo(0, 0)
@@ -297,10 +465,10 @@ function cancelarNovo() {
   novo.value = null
   erro.value = null
 }
-// "empresa · banco" em minúsculas, no tipo Banco, com a empresa e o banco escolhidos.
+// "empresa · banco" em minúsculas, na categoria que pede banco, com a empresa e o banco escolhidos.
 function sugerirNome() {
   const n = novo.value
-  if (!n || nomeDigitado.value || n.tipo !== 'banco' || !n.empresa || !n.banco?.trim()) return
+  if (!n || nomeDigitado.value || comoDe(n) !== 'banco' || !n.empresa || !n.banco?.trim()) return
   n.nome = `${n.empresa} · ${n.banco.trim()}`.toLocaleLowerCase('pt-BR')
 }
 function digitouNome() {
@@ -308,26 +476,28 @@ function digitouNome() {
 }
 function aoDigitarNovo(campo: Campo) {
   if (campo === 'nome') digitouNome()
-  else if (campo === 'banco') sugerirNome()
 }
-// O que a linha nova manda: só os campos do tipo dela.
+// O que a linha nova manda: a categoria e o banco pelos ids, e só os campos que a categoria pede.
 function corpoNovo(n: Conta): Record<string, unknown> {
-  const banco = n.tipo === 'banco'
+  const como = comoDe(n)
   const saldo = String(n.saldo_inicial ?? '').trim()
   return {
     nome: n.nome.trim(),
-    tipo: n.tipo,
+    categoria_id: n.categoria_id,
     company_id: n.company_id,
-    banco: banco ? n.banco : null,
-    agencia: banco ? n.agencia : null,
-    conta: banco ? n.conta : null,
-    plataforma: n.tipo === 'carteira' ? (n.plataforma || null) : null,
+    banco_cadastro_id: como === 'caixa' ? null : (n.banco_cadastro_id || null),
+    agencia: como === 'banco' ? n.agencia : null,
+    conta: como === 'banco' ? n.conta : null,
     saldo_inicial: saldo || null,
     ativa: n.ativa,
   }
 }
 function salvarNovo() {
   if (!novo.value || salvando.value) return
+  if (!novo.value.categoria_id) {
+    erro.value = 'Escolha a categoria.'
+    return
+  }
   const corpo = corpoNovo(novo.value)
   // Com saldo inicial, a senha extra antes (o servidor confere).
   if (corpo.saldo_inicial !== null) pedirSenha((senha) => enviarNovo({ ...corpo, senha }))
@@ -368,8 +538,8 @@ const {
   dica: dicaDaAlca,
   cabecalho: cabecalhoDaColuna,
 } = useOrdemColunas(COLUNAS, { chave: 'contasFinanceiras.colunasOrdem' })
-// A linha nova precisa de todas, mesmo as escondidas.
-const colunasVisiveis = computed(() => colunasOrdenadas.value.filter((c) => novo.value || !colunasOcultas.value.includes(c.chave)))
+// A linha nova (e a que abriu os campos da categoria nova) precisa de todas, mesmo as escondidas.
+const colunasVisiveis = computed(() => colunasOrdenadas.value.filter((c) => novo.value || edicao.value || !colunasOcultas.value.includes(c.chave)))
 
 // Lido só depois de montar (no servidor não há localStorage).
 onMounted(() => {
@@ -409,15 +579,25 @@ function aplicarFiltros() {
 watch(() => JSON.stringify([semAcento(busca.value), filtros]), aplicarFiltros)
 // As linhas gravadas à vista (com a busca e o Filtrar do Layout).
 const visiveis = computed(() => contas.value.filter((row) => idsVisiveis.value.has(row.id)))
-// Os grupos: Banco, Caixa e Carteira (nessa ordem), cada um em A–Z pelo Nome; sem linha, sai.
-const grupos = computed(() => TIPOS
-  .map((t) => {
-    const linhas = visiveis.value
-      .filter((row) => row.tipo === t.valor)
-      .sort((a, b) => a.nome.localeCompare(b.nome, 'pt-BR', { sensitivity: 'base' }))
-    return { tipo: t.valor, titulo: `${t.rotulo} · ${nContas(linhas.length)}`.toLocaleUpperCase('pt-BR'), linhas }
-  })
-  .filter((g) => g.linhas.length))
+// Os grupos: as categorias do cadastro em A–Z ("BANCO · 2 CONTAS"), cada um em A–Z pelo Nome; grupo sem
+// linha à vista não aparece. A linha sem categoria (não deve haver) fica no grupo do tipo dela.
+const grupos = computed(() => {
+  const porCategoria = new Map<string, { chave: string, nome: string, linhas: Conta[] }>()
+  for (const row of visiveis.value) {
+    const chave = row.categoria_id || `tipo:${row.tipo}`
+    const nome = textoDe(row, 'tipo') || rotuloTipo(row.tipo)
+    const g = porCategoria.get(chave) ?? porCategoria.set(chave, { chave, nome, linhas: [] }).get(chave)!
+    g.linhas.push(row)
+  }
+  return [...porCategoria.values()]
+    .sort((a, b) => az(a.nome, b.nome))
+    .map((g) => ({
+      chave: g.chave,
+      nome: g.nome,
+      titulo: `${g.nome} · ${nContas(g.linhas.length)}`.toLocaleUpperCase('pt-BR'),
+      linhas: g.linhas.sort((a, b) => az(a.nome, b.nome)),
+    }))
+})
 const nenhumaLinha = computed(() => !novo.value && !visiveis.value.length)
 // Coluna da caixinha + as à vista (a linha de grupo ocupa todas).
 const totalColunas = computed(() => colunasVisiveis.value.length + 1)
@@ -467,16 +647,18 @@ function marcarValores(campo: Campo, sim: boolean) {
   filtros[campo] = sim ? [] : opcoes.value[campo].map((o) => o.valor)
 }
 
-// A célula da linha nova: o campo que ela pede em cada tipo (null = "—").
+// A célula digitada da linha nova: o campo que a categoria dela pede (null = "—"). Categoria, Empresa e
+// Banco são menus (no template).
 function campoNovo(row: Conta, campo: Campo): { chave: keyof Conta, rotulo: string } | null {
   if (campo === 'nome') return { chave: 'nome', rotulo: 'Nome *' }
   if (campo === 'saldo_inicial') return { chave: 'saldo_inicial', rotulo: 'Saldo inicial' }
-  if (row.tipo === 'banco' && campo === 'banco') return { chave: 'banco', rotulo: 'Banco *' }
-  if (row.tipo === 'banco' && campo === 'agencia') return { chave: 'agencia', rotulo: 'Agência *' }
-  if (row.tipo === 'banco' && campo === 'conta') return { chave: 'conta', rotulo: 'Conta *' }
-  if (row.tipo === 'carteira' && campo === 'banco') return { chave: 'plataforma', rotulo: 'Plataforma' }
+  if (comoDe(row) === 'banco' && campo === 'agencia') return { chave: 'agencia', rotulo: 'Agência *' }
+  if (comoDe(row) === 'banco' && campo === 'conta') return { chave: 'conta', rotulo: 'Conta *' }
   return null
 }
+// O que os menus da linha nova (e do rascunho) mostram quando vazios: com "*" o que a categoria pede.
+const vazioEmpresa = (row: Conta) => (comoDe(row) === 'carteira' ? 'Escolher empresa' : 'Escolher empresa *')
+const vazioBanco = (row: Conta) => (comoDe(row) === 'banco' ? 'Escolher banco *' : 'Escolher banco')
 
 // Depois dos filtros: o carregar() já os aplica nas linhas que chegam.
 await naFila(carregar)
@@ -659,9 +841,10 @@ await naFila(carregar)
     </div>
     </Teleport>
 
-    <!-- Tabela no padrão do tema (.tabela-padrao), uma moldura só. Três fileiras no topo (Cadastros ›
-         Cadastros › Financeiro): a partir de 1024px rola por dentro, com o cabeçalho preso. -->
-    <div ref="moldura" class="rounded border-[0.75px] overflow-x-auto scroll-pt-10 lg:overflow-auto lg:max-h-[max(240px,calc(100vh-340px))]">
+    <!-- Tabela no padrão do tema (.tabela-padrao), uma moldura só. Quatro fileiras no topo (Cadastros ›
+         Cadastros › Financeiro › Conta financeira, M-1119): a partir de 1024px rola por dentro, com o
+         cabeçalho preso. -->
+    <div ref="moldura" class="rounded border-[0.75px] overflow-x-auto scroll-pt-10 lg:overflow-auto lg:max-h-[max(240px,calc(100vh-390px))]">
       <table class="tabela-padrao w-full border-collapse" data-tabela-contas-financeiras>
         <thead class="sticky top-0 z-10">
           <tr>
@@ -694,16 +877,18 @@ await naFila(carregar)
               :class="ESQUERDA.includes(c.chave) ? 'text-left' : 'text-center'"
               :data-celula="c.chave"
             >
+              <!-- Categoria *: as ativas do cadastro, A–Z. -->
               <PopoverRoot v-if="c.chave === 'tipo'" :open="menuDe('tipo', novo)" @update:open="abrirMenu('tipo', novo, $event)">
-                <PopoverTrigger class="h-6 w-full rounded border bg-background px-1" :disabled="salvando" data-novo-tipo>
-                  {{ rotuloTipo(novo.tipo) }} *
+                <PopoverTrigger class="h-6 w-full rounded border bg-background px-1" :class="{ 'text-muted-foreground': !novo.categoria_id }" :disabled="salvando" data-novo-categoria>
+                  {{ textoDe(novo, 'tipo') || 'Categoria' }} *
                 </PopoverTrigger>
                 <PopoverPortal>
-                  <PopoverContent side="bottom" align="start" :side-offset="4" :collision-padding="8" data-menu-tipo class="z-[70] w-40 rounded-md border bg-background p-2 text-xs shadow-lg">
-                    <label v-for="t in TIPOS" :key="t.valor" class="flex h-6 cursor-pointer items-center gap-2 rounded px-1 hover:bg-muted/50">
-                      <input type="checkbox" class="size-4 shrink-0 accent-primary" :checked="t.valor === novo.tipo" @change="escolherTipo(novo, t.valor)" />
-                      <span>{{ t.rotulo }}</span>
+                  <PopoverContent side="bottom" align="start" :side-offset="4" :collision-padding="8" data-menu-categoria class="z-[70] w-48 max-w-[calc(100vw-16px)] rounded-md border bg-background p-2 text-xs shadow-lg">
+                    <label v-for="cat in categoriasAtivas" :key="cat.id" class="flex h-6 cursor-pointer items-center gap-2 rounded px-1 hover:bg-muted/50" :title="cat.nome">
+                      <input type="checkbox" class="size-4 shrink-0 accent-primary" :checked="cat.id === novo.categoria_id" @change="escolherCategoria(novo, cat)" />
+                      <span class="truncate">{{ cat.nome }}</span>
                     </label>
+                    <p v-if="!categoriasAtivas.length" class="px-1 py-1 text-muted-foreground" data-aviso="sem-categoria">Nenhuma categoria cadastrada</p>
                   </PopoverContent>
                 </PopoverPortal>
               </PopoverRoot>
@@ -713,16 +898,40 @@ await naFila(carregar)
                   :class="{ 'text-muted-foreground': !novo.empresa }"
                   :disabled="salvando"
                 >
-                  {{ novo.empresa || (novo.tipo === 'carteira' ? 'Escolher empresa' : 'Escolher empresa *') }}
+                  {{ minusculas(novo.empresa) || vazioEmpresa(novo) }}
                 </PopoverTrigger>
                 <PopoverPortal>
                   <PopoverContent side="bottom" align="start" :side-offset="4" :collision-padding="8" data-menu-empresa class="z-[70] w-64 max-w-[calc(100vw-16px)] rounded-md border bg-background p-2 text-xs shadow-lg">
                     <input v-model="buscaEmpresa" type="text" autocomplete="off" placeholder="buscar empresa..." aria-label="Buscar empresa" class="mb-1 h-7 w-full rounded border bg-background px-1.5 text-xs" />
                     <div class="max-h-[240px] overflow-y-auto">
-                      <label v-for="e in empresasAZ" v-show="passaBusca([e.apelido], buscaEmpresa)" :key="e.id" class="flex h-6 cursor-pointer items-center gap-2 rounded px-1 hover:bg-muted/50" :title="e.apelido">
+                      <label v-for="e in empresasAZ" v-show="passaBusca([e.apelido], buscaEmpresa)" :key="e.id" class="flex h-6 cursor-pointer items-center gap-2 rounded px-1 hover:bg-muted/50" :title="minusculas(e.apelido)">
                         <input type="checkbox" class="size-4 shrink-0 accent-primary" :checked="e.id === novo.company_id" @change="escolherEmpresa(novo, e, ($event.target as HTMLInputElement).checked)" />
-                        <span class="truncate">{{ e.apelido }}</span>
+                        <span class="truncate">{{ minusculas(e.apelido) }}</span>
                       </label>
+                    </div>
+                  </PopoverContent>
+                </PopoverPortal>
+              </PopoverRoot>
+              <!-- Banco: o menu com busca (só os ativos da categoria); no caixa, "—". -->
+              <template v-else-if="c.chave === 'banco' && comoDe(novo) === 'caixa'">{{ VAZIO }}</template>
+              <PopoverRoot v-else-if="c.chave === 'banco'" :open="menuDe('banco', novo)" @update:open="abrirMenu('banco', novo, $event)">
+                <PopoverTrigger
+                  class="h-6 w-full rounded border bg-background px-1"
+                  :class="{ 'text-muted-foreground': !novo.banco_cadastro_id }"
+                  :disabled="salvando"
+                  data-novo-banco
+                >
+                  {{ textoDe(novo, 'banco') || vazioBanco(novo) }}
+                </PopoverTrigger>
+                <PopoverPortal>
+                  <PopoverContent side="bottom" align="start" :side-offset="4" :collision-padding="8" data-menu-banco class="z-[70] w-64 max-w-[calc(100vw-16px)] rounded-md border bg-background p-2 text-xs shadow-lg">
+                    <input v-model="buscaBanco" type="text" autocomplete="off" placeholder="buscar banco..." aria-label="Buscar banco" class="mb-1 h-7 w-full rounded border bg-background px-1.5 text-xs" />
+                    <div class="max-h-[240px] overflow-y-auto">
+                      <label v-for="b in bancosDaCategoria(novo)" v-show="passaBusca([b.nome], buscaBanco)" :key="b.id" class="flex h-6 cursor-pointer items-center gap-2 rounded px-1 hover:bg-muted/50" :title="b.nome">
+                        <input type="checkbox" class="size-4 shrink-0 accent-primary" :checked="b.id === novo.banco_cadastro_id" @change="escolherBanco(novo, b, ($event.target as HTMLInputElement).checked)" />
+                        <span class="truncate">{{ b.nome }}</span>
+                      </label>
+                      <p v-if="!bancosDaCategoria(novo).length" class="px-1 py-1 text-muted-foreground" data-aviso="sem-banco">Nenhum banco cadastrado nesta categoria</p>
                     </div>
                   </PopoverContent>
                 </PopoverPortal>
@@ -752,12 +961,12 @@ await naFila(carregar)
               <template v-else>{{ VAZIO }}</template>
             </td>
           </tr>
-          <template v-for="g in grupos" :key="g.tipo">
-            <!-- A linha de grupo do padrão (uma célula só, sem caixinha). -->
-            <tr :data-grupo="g.tipo">
+          <template v-for="g in grupos" :key="g.chave">
+            <!-- A linha de grupo do padrão (uma célula só, sem caixinha): a categoria do cadastro. -->
+            <tr :data-grupo="g.nome">
               <td :colspan="totalColunas" class="px-3 py-1.5 text-left text-[11px] font-bold tracking-[0.55px] text-muted-foreground border-b border-border">{{ g.titulo }}</td>
             </tr>
-            <tr v-for="row in g.linhas" :key="row.id" :data-linha="row.id">
+            <tr v-for="row in g.linhas" :key="row.id" :data-linha="row.id" :data-editando="emEdicao(row) ? '' : undefined">
               <!-- A caixinha só marca (não abre campo). -->
               <td class="h-[34px] w-8 px-2 py-0 text-center" data-coluna="selecao" @click.stop>
                 <SelecaoLoteCaixa :selecao="selecao" :item="row" />
@@ -769,32 +978,76 @@ await naFila(carregar)
                 :class="ESQUERDA.includes(c.chave) ? 'text-left' : 'text-center'"
                 :data-celula="c.chave"
               >
-                <!-- Tipo, Empresa e Ativa: o menu de escolha única. -->
+                <!-- Categoria, Empresa, Banco e Ativa: o menu de escolha única. Na linha que trocou de
+                     categoria e espera o Salvar, os menus mudam só a cópia (alvoDe). -->
                 <PopoverRoot v-if="c.chave === 'tipo'" :open="menuDe('tipo', row)" @update:open="abrirMenu('tipo', row, $event)">
-                  <PopoverTrigger class="h-[33px] w-full">{{ textoDe(row, 'tipo') }}</PopoverTrigger>
+                  <PopoverTrigger :class="emEdicao(row) ? 'h-6 w-full rounded border bg-background px-1' : 'h-[33px] w-full'">{{ textoDe(alvoDe(row), 'tipo') || VAZIO }}</PopoverTrigger>
                   <PopoverPortal>
-                    <PopoverContent side="bottom" align="start" :side-offset="4" :collision-padding="8" data-menu-tipo class="z-[70] w-40 rounded-md border bg-background p-2 text-xs shadow-lg">
-                      <label v-for="t in TIPOS" :key="t.valor" class="flex h-6 cursor-pointer items-center gap-2 rounded px-1 hover:bg-muted/50">
-                        <input type="checkbox" class="size-4 shrink-0 accent-primary" :checked="t.valor === row.tipo" @change="escolherTipo(row, t.valor)" />
-                        <span>{{ t.rotulo }}</span>
+                    <PopoverContent side="bottom" align="start" :side-offset="4" :collision-padding="8" data-menu-categoria class="z-[70] w-48 max-w-[calc(100vw-16px)] rounded-md border bg-background p-2 text-xs shadow-lg">
+                      <label v-for="cat in categoriasAtivas" :key="cat.id" class="flex h-6 cursor-pointer items-center gap-2 rounded px-1 hover:bg-muted/50" :title="cat.nome">
+                        <input type="checkbox" class="size-4 shrink-0 accent-primary" :checked="cat.id === alvoDe(row).categoria_id" @change="escolherCategoria(alvoDe(row), cat)" />
+                        <span class="truncate">{{ cat.nome }}</span>
                       </label>
+                      <p v-if="!categoriasAtivas.length" class="px-1 py-1 text-muted-foreground" data-aviso="sem-categoria">Nenhuma categoria cadastrada</p>
                     </PopoverContent>
                   </PopoverPortal>
                 </PopoverRoot>
                 <PopoverRoot v-else-if="c.chave === 'empresa'" :open="menuDe('empresa', row)" @update:open="abrirMenu('empresa', row, $event)">
-                  <PopoverTrigger class="h-[33px] w-full text-left">{{ row.empresa || VAZIO }}</PopoverTrigger>
+                  <PopoverTrigger
+                    :class="emEdicao(row) ? ['h-6 w-full rounded border bg-background px-1 text-left', { 'text-muted-foreground': !alvoDe(row).empresa }] : 'h-[33px] w-full text-left'"
+                  >{{ minusculas(alvoDe(row).empresa) || (emEdicao(row) ? vazioEmpresa(alvoDe(row)) : VAZIO) }}</PopoverTrigger>
                   <PopoverPortal>
                     <PopoverContent side="bottom" align="start" :side-offset="4" :collision-padding="8" data-menu-empresa class="z-[70] w-64 max-w-[calc(100vw-16px)] rounded-md border bg-background p-2 text-xs shadow-lg">
                       <input v-model="buscaEmpresa" type="text" autocomplete="off" placeholder="buscar empresa..." aria-label="Buscar empresa" class="mb-1 h-7 w-full rounded border bg-background px-1.5 text-xs" />
                       <div class="max-h-[240px] overflow-y-auto">
-                        <label v-for="e in empresasAZ" v-show="passaBusca([e.apelido], buscaEmpresa)" :key="e.id" class="flex h-6 cursor-pointer items-center gap-2 rounded px-1 hover:bg-muted/50" :title="e.apelido">
-                          <input type="checkbox" class="size-4 shrink-0 accent-primary" :checked="e.id === row.company_id" @change="escolherEmpresa(row, e, ($event.target as HTMLInputElement).checked)" />
-                          <span class="truncate">{{ e.apelido }}</span>
+                        <label v-for="e in empresasAZ" v-show="passaBusca([e.apelido], buscaEmpresa)" :key="e.id" class="flex h-6 cursor-pointer items-center gap-2 rounded px-1 hover:bg-muted/50" :title="minusculas(e.apelido)">
+                          <input type="checkbox" class="size-4 shrink-0 accent-primary" :checked="e.id === alvoDe(row).company_id" @change="escolherEmpresa(alvoDe(row), e, ($event.target as HTMLInputElement).checked)" />
+                          <span class="truncate">{{ minusculas(e.apelido) }}</span>
                         </label>
                       </div>
                     </PopoverContent>
                   </PopoverPortal>
                 </PopoverRoot>
+                <!-- Banco: no caixa, "—"; nos outros, o menu com busca (só os ativos da categoria da linha). -->
+                <template v-else-if="c.chave === 'banco' && comoDe(alvoDe(row)) === 'caixa'">{{ VAZIO }}</template>
+                <PopoverRoot v-else-if="c.chave === 'banco'" :open="menuDe('banco', row)" @update:open="abrirMenu('banco', row, $event)">
+                  <PopoverTrigger
+                    :class="emEdicao(row) ? ['h-6 w-full rounded border bg-background px-1', { 'text-muted-foreground': !alvoDe(row).banco_cadastro_id }] : 'h-[33px] w-full'"
+                  >{{ textoDe(alvoDe(row), 'banco') || (emEdicao(row) ? vazioBanco(alvoDe(row)) : VAZIO) }}</PopoverTrigger>
+                  <PopoverPortal>
+                    <PopoverContent side="bottom" align="start" :side-offset="4" :collision-padding="8" data-menu-banco class="z-[70] w-64 max-w-[calc(100vw-16px)] rounded-md border bg-background p-2 text-xs shadow-lg">
+                      <input v-model="buscaBanco" type="text" autocomplete="off" placeholder="buscar banco..." aria-label="Buscar banco" class="mb-1 h-7 w-full rounded border bg-background px-1.5 text-xs" />
+                      <div class="max-h-[240px] overflow-y-auto">
+                        <label v-for="b in bancosDaCategoria(alvoDe(row))" v-show="passaBusca([b.nome], buscaBanco)" :key="b.id" class="flex h-6 cursor-pointer items-center gap-2 rounded px-1 hover:bg-muted/50" :title="b.nome">
+                          <input type="checkbox" class="size-4 shrink-0 accent-primary" :checked="b.id === alvoDe(row).banco_cadastro_id" @change="escolherBanco(alvoDe(row), b, ($event.target as HTMLInputElement).checked)" />
+                          <span class="truncate">{{ b.nome }}</span>
+                        </label>
+                        <p v-if="!bancosDaCategoria(alvoDe(row)).length" class="px-1 py-1 text-muted-foreground" data-aviso="sem-banco">Nenhum banco cadastrado nesta categoria</p>
+                      </div>
+                    </PopoverContent>
+                  </PopoverPortal>
+                </PopoverRoot>
+                <!-- M-1119: a linha que trocou de categoria e espera o Salvar: Agência e Conta (se a categoria
+                     pede) digitadas e, na Ativa, Salvar e Cancelar. -->
+                <input
+                  v-else-if="emEdicao(row) && (c.chave === 'agencia' || c.chave === 'conta') && comoDe(alvoDe(row)) === 'banco'"
+                  v-model="(edicao as any)[c.chave]"
+                  type="text"
+                  size="1"
+                  maxlength="200"
+                  autocomplete="off"
+                  :readonly="salvandoEdicao"
+                  :placeholder="`${c.rotulo} *`"
+                  :aria-label="`${c.rotulo} *`"
+                  class="h-6 w-full min-w-0 rounded border bg-background px-1 text-center text-xs"
+                  :data-edicao-campo="c.chave"
+                  @keydown.enter="salvarEdicao"
+                />
+                <div v-else-if="emEdicao(row) && c.chave === 'ativa'" class="flex items-center justify-center gap-1" data-edicao-botoes>
+                  <button type="button" class="btn btn-sm btn-primary h-6 shrink-0 py-0" data-acao="salvar-edicao" :disabled="salvandoEdicao" @click="salvarEdicao">Salvar</button>
+                  <button type="button" class="btn btn-sm h-6 shrink-0 py-0" data-acao="cancelar-edicao" :disabled="salvandoEdicao" @click="cancelarEdicao">Cancelar</button>
+                </div>
+                <template v-else-if="emEdicao(row)">{{ textoDe(row, c.chave) || VAZIO }}</template>
                 <PopoverRoot v-else-if="c.chave === 'ativa'" :open="menuDe('ativa', row)" @update:open="abrirMenu('ativa', row, $event)">
                   <PopoverTrigger class="h-[33px] w-full">{{ textoDe(row, 'ativa') }}</PopoverTrigger>
                   <PopoverPortal>

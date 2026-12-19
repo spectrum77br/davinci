@@ -84,8 +84,21 @@ function telasVisiveis(tabs: RouteTab[], user: UserLike): RouteTab[] {
 /** M-442 (dono, 04/12/2026): aonde leva o clique no grupo — à aba de entrada (`entrada`), se a
  *  pessoa a vê; senão, à primeira que ela vê. Sem nenhuma, undefined. */
 export function destinoDoGrupo(tabs: RouteTab[], user: UserLike): string | undefined {
-  const telas = telasVisiveis(tabs, user)
-  return (telas.find((t) => t.entrada) ?? telas[0])?.to
+  return (telaDeEntrada(tabs, user) ?? telasVisiveis(tabs, user)[0])?.to
+}
+
+/** A tela de entrada que a pessoa vê: a aba `entrada` deste nível (descendo nela) ou, sem ela, a primeira de
+ *  entrada de dentro das abas, na ordem. M-1119 (19/12/2026): a `entrada` de uma subaba só vale dentro da aba
+ *  dela (Financeiro abre no Parceiro, não na subaba Conta financeira, a primeira em A–Z com `entrada`). */
+function telaDeEntrada(tabs: RouteTab[], user: UserLike): RouteTab | undefined {
+  const vistas = allowedTabs(tabs, user)
+  const marcada = vistas.find((t) => t.entrada)
+  if (marcada) return marcada.abas ? (telaDeEntrada(marcada.abas, user) ?? telasVisiveis(marcada.abas, user)[0]) : marcada
+  for (const t of vistas) {
+    const dentro = t.abas ? telaDeEntrada(t.abas, user) : undefined
+    if (dentro) return dentro
+  }
+  return undefined
 }
 
 /** Rotas em que a aba fica marcada: a dela ou, num grupo, as de todas as abas de dentro. */
@@ -221,13 +234,20 @@ export const TABS_CADASTROS_GRUPO: RouteTab[] = [...abasEmOrdemAZ([
   // (a categoria de parceiro): a aba Parceiro ganhou as subabas Categoria | Parceiro (A–Z, na quarta fileira); o
   // clique em Parceiro (e no grupo) abre na subaba Parceiro. Os endereços continuam os mesmos. A–Z da terceira
   // fileira: Conta financeira | Contas | Parceiro | Regra de lançamento.
+  // M-1119 (Prévia 202, 19/12/2026): a aba Conta financeira ganhou as subabas Banco | Categoria | Conta financeira
+  // (A–Z, na quarta fileira), os cadastros da M-1118 (pages/cadastro-conta-financeira-cadastros.vue); o clique em
+  // Conta financeira abre na subaba Conta financeira, no endereço de antes. Só administrador, como as outras.
   { to: '/cadastros/financeiro-parceiro', label: 'Financeiro', abas: abasEmOrdemAZ([
     { to: '/cadastros/financeiro-categoria', label: 'Contas', abas: abasEmOrdemAZ([
       { to: '/cadastros/financeiro-categoria', label: 'Categoria', adminOnly: true },
       { to: '/cadastros/financeiro-categoria-grupo', label: 'Grupo', adminOnly: true },
       { to: '/cadastros/financeiro-categoria-tipo', label: 'Tipo', adminOnly: true },
     ]) },
-    { to: '/cadastros/financeiro-conta-financeira', label: 'Conta financeira', adminOnly: true },
+    { to: '/cadastros/financeiro-conta-financeira', label: 'Conta financeira', abas: abasEmOrdemAZ([
+      { to: '/cadastros/financeiro-conta-banco', label: 'Banco', adminOnly: true },
+      { to: '/cadastros/financeiro-conta-categoria', label: 'Categoria', adminOnly: true },
+      { to: '/cadastros/financeiro-conta-financeira', label: 'Conta financeira', adminOnly: true, entrada: true },
+    ]) },
     { to: '/cadastros/financeiro-parceiro', label: 'Parceiro', entrada: true, abas: abasEmOrdemAZ([
       { to: '/cadastros/financeiro-parceiro-modelo', label: 'Categoria', adminOnly: true },
       { to: '/cadastros/financeiro-parceiro', label: 'Parceiro', adminOnly: true, entrada: true },
