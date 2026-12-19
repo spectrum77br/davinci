@@ -57,10 +57,11 @@ const CONTAS = () => [
 ]
 const OPCOES = () => ({
   empresas: [{ id: 'e1', nome: 'emp' }, { id: 'e2', nome: 'empresa dois' }],
+  // M-1116: a Contas › Pagar escolhe a categoria pelo "Aparece em" do tipo dela (o /contas/opcoes manda os dois).
   categorias: [
-    { id: 'k1', nome: 'Grupo Falso › Aluguel', grupo_id: 'g0', tipo: 'despesa' },
-    { id: 'k7', nome: 'Grupo Falso › Luz', grupo_id: 'g0', tipo: 'despesa' },
-    { id: 'k8', nome: 'Receita Falsa', grupo_id: null, tipo: 'receita' },
+    { id: 'k1', nome: 'Grupo Falso › Aluguel', grupo_id: 'g0', tipo: 'despesa', aparece_em: 'pagar' },
+    { id: 'k7', nome: 'Grupo Falso › Luz', grupo_id: 'g0', tipo: 'despesa', aparece_em: 'pagar' },
+    { id: 'k8', nome: 'Receita Falsa', grupo_id: null, tipo: 'receita', aparece_em: 'receber' },
   ],
   contas_financeiras: [],
   parceiros: [{ id: 'p1', nome: 'parceiro alfa', modelo_categoria_id: null }],
