@@ -2762,6 +2762,10 @@ AUTOR_ROBO = "robô"
 AUTOR_MONITOR = "monitor"
 # Tarefa leased há mais tempo que isso volta pra fila (robô morreu no meio).
 _LEASE_STALE = timedelta(minutes=30)
+# Quantas aberturas as filas de só olhar (`abrir-ml/fila` e `abrir-loja/fila`) mostram. Eram 20,
+# da mais velha pra mais nova: com 41 na do ML (18/12/2026), o gerente não via as 21 mais novas,
+# nem conseguia pegar uma delas (a ferramenta dele procura a abertura nesta lista).
+_FILA_DE_OLHAR = 200
 
 
 async def _require_agent_token(
@@ -3550,7 +3554,7 @@ async def agent_abrir_ml_fila(
     """Aberturas do ML esperando consulta (só olha — não marca nada)."""
     _so_cadastrado(cerebro)
     conds = _condicoes_abrir_ml(datetime.now(UTC))
-    return AgentLeaseOut(tarefas=await _entregar(session, conds, 20, marcar=False))
+    return AgentLeaseOut(tarefas=await _entregar(session, conds, _FILA_DE_OLHAR, marcar=False))
 
 
 @agent_router.post("/abrir-ml/pegar", response_model=AgentTarefaOut)
@@ -3684,7 +3688,7 @@ async def agent_abrir_loja_fila(
     """Aberturas da Shopee/TikTok esperando a tela (só olha — não marca nada)."""
     _so_cadastrado(cerebro)
     conds = _condicoes_abrir_loja(datetime.now(UTC))
-    return AgentLeaseOut(tarefas=await _entregar(session, conds, 20, marcar=False))
+    return AgentLeaseOut(tarefas=await _entregar(session, conds, _FILA_DE_OLHAR, marcar=False))
 
 
 @agent_router.post("/abrir-loja/pegar", response_model=AgentTarefaOut)

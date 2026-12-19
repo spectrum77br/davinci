@@ -105,6 +105,12 @@ async def _depois(db, m, **kw) -> None:
     await db.commit()
 
 
+async def test_fila_da_loja_mostra_todas(client, db):
+    """18/12/2026: o limite de 20 escondia as mais novas, como na fila do ML."""
+    ms = [await _abertura(db, pedido=str(300000 + i)) for i in range(45)]
+    assert {x["mensagem_id"] for x in await _fila(client)} == {str(m.id) for m in ms}
+
+
 async def test_fila_tem_shopee_e_tiktok_e_nao_ml(client, db):
     s = await _abertura(db)
     t = await _abertura(db, plataforma="tiktok", pedido="307238", conta="TikTok Poofy")

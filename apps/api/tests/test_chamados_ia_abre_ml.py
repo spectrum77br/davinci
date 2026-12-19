@@ -123,6 +123,12 @@ async def test_assumir_tira_a_abertura_do_ml_do_robo_antigo(client, db):
     assert [x["mensagem_id"] for x in await _lease_antigo(client)] == [str(m.id)]
 
 
+async def test_fila_da_ia_mostra_todas(client, db):
+    """18/12/2026: com 41 na fila, o limite de 20 escondia as mais novas do gerente."""
+    ms = [await _abertura(db, pedido=str(300000 + i)) for i in range(45)]
+    assert {x["mensagem_id"] for x in await _fila_ia(client)} == {str(m.id) for m in ms}
+
+
 async def test_fila_da_ia_so_tem_abertura_do_ml(client, db):
     await _abertura(db, plataforma="shopee", pedido="292592")
     assert await _fila_ia(client) == []
