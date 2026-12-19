@@ -3,12 +3,13 @@
 Pedido do dono (19/12/2026): "Pode colocar tudo em letra minúscula até no cadastro de empresas."
 Daqui em diante o servidor grava o apelido em minúsculas e sem espaço nas pontas
 (schemas/companies._normalize_company_payload). Esta migração troca os que já estão gravados:
-apelido = lower(btrim(apelido)) onde for diferente. Em 19/12 eram 24 das 50 empresas (Aguiar, ATLAS,
+apelido = minúsculas e sem espaço nas pontas (o mesmo strip() do servidor: espaço, TAB, quebra de
+linha e espaço não separável) onde for diferente. Em 19/12 eram 24 das 50 empresas (Aguiar, ATLAS,
 KFA, Kia, "VR " com espaço no fim...). Nenhuma outra coluna muda: a razão social fica como está
 (sai em nota de serviço e em documento), nem CNPJ, I.E., UF, IP, certificado ou os nomes das lojas.
 
-REPETIDA: se o apelido novo de uma empresa já for o de outra (igual depois do lower/btrim), essa
-empresa NÃO é trocada e o nome sai no log ("[0714] não troquei ..."): decidir à mão. Em 19/12
+REPETIDA: se o apelido novo de uma empresa já for o de outra (igual depois das minúsculas e das
+pontas limpas), essa empresa NÃO é trocada e o nome sai no log ("[0714] não troquei ..."): decidir à mão. Em 19/12
 nenhuma ficava repetida ("dream" e "dream 2" são diferentes).
 
 HISTÓRICO: a troca é marcada "Sistema" (o gatilho da tabela grava cada empresa com o antes e o
@@ -43,7 +44,18 @@ depends_on: str | Sequence[str] | None = None
 SCHEMA = "davinci"
 TABELA = "companies"
 ATOR_SISTEMA = str(UUID(int=0))  # o "Sistema" do Histórico (app/historico/sistema.py)
-NOVO = "lower(btrim(c.apelido))"
+
+
+def _limpo(coluna: str) -> str:
+    """O apelido em minúsculas e sem espaço nas pontas, como o `str.strip().lower()` do servidor.
+
+    O btrim do Postgres só tira o espaço comum; aqui saem também TAB, quebra de linha e o espaço
+    não separável (U+00A0), para a migração e o servidor darem o mesmo nome.
+    """
+    return f"lower(regexp_replace({coluna}, '^[\\s\\u00a0]+|[\\s\\u00a0]+$', '', 'g'))"
+
+
+NOVO = _limpo("c.apelido")
 
 
 def _t(tabela: str) -> str:
@@ -56,7 +68,7 @@ def _repetida() -> str:
     """A empresa `c` cujo apelido novo já é (ou vai ser) o de outra empresa."""
     return (
         f"EXISTS (SELECT 1 FROM {_t(TABELA)} o WHERE o.id <> c.id"
-        f" AND lower(btrim(o.apelido)) = {NOVO})"
+        f" AND {_limpo('o.apelido')} = {NOVO})"
     )
 
 

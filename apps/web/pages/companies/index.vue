@@ -2719,7 +2719,7 @@ async function toggleMarketplaceEnabled(row: GridRow, mk: Marketplace) {
 .registry-card :is(h2, p),
 .registry-card-data dd,
 .registry-card [aria-label="Contas da empresa"] > span { text-transform: lowercase; }
-.empresas-minusculas :is(input, textarea, select) { text-transform: none; }
+.empresas-minusculas :is(input, textarea, select):not(.uppercase) { text-transform: none; }
 .registry-card-data > div { min-width: 0; }
 .registry-card-data dt { color: hsl(var(--muted-foreground)); }
 .registry-card-data dd { margin-top: .25rem; overflow-wrap: anywhere; }

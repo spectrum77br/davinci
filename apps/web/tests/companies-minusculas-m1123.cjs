@@ -76,7 +76,8 @@ const estiloLista = dLista.styles.map((s) => s.content).join('\n')
   assert.doesNotMatch(tplLista, /<thead[^>]*(lowercase|minusculas)/)
   assert.match(estiloLista, /\.empresas-minusculas,\s*\.registry-card :is\(h2, p\),\s*\.registry-card-data dd,\s*\.registry-card \[aria-label="Contas da empresa"\] > span \{ text-transform: lowercase; \}/)
   // O campo aberto para editar mostra o texto como está gravado.
-  assert.match(estiloLista, /\.empresas-minusculas :is\(input, textarea, select\) \{ text-transform: none; \}/)
+  assert.match(estiloLista, /\.empresas-minusculas :is\(input, textarea, select\):not\(\.uppercase\) \{ text-transform: none; \}/)
+  // A UF aberta para editar continua em maiúsculas (classe uppercase do campo): a regra acima não a pega.
   // Os rótulos do cartão (dt) e os botões ficam como estão.
   assert.doesNotMatch(estiloLista, /registry-card-data dt \{[^}]*text-transform/)
   // (d) O título da ficha em minúsculas (só na exibição).

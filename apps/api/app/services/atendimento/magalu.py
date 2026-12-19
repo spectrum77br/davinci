@@ -2216,8 +2216,9 @@ async def _quem_assina(session: AsyncSession, integration: Integration | None) -
         nome = await lojas.nome_da_loja(session, integration)
     except Exception:  # noqa: BLE001 — o nome é enfeite; a resposta sai
         nome = ""
-    # M-1123: o apelido da Empresas é gravado em minúsculas; o cliente lê "Kia", não "kia".
-    nome = lojas._com_inicial_maiuscula(nome) if nome else ""
+    # M-1123: o apelido da Empresas é gravado em minúsculas; o cliente lê "Kia", não "kia",
+    # e a sigla da integração fica ("VR", não "Vr").
+    nome = lojas.nome_para_o_cliente(nome, integration)
     return (nome or (integration.name if integration is not None else "") or "Loja")[:100]
 
 

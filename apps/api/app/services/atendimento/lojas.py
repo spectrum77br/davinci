@@ -152,6 +152,27 @@ def _com_inicial_maiuscula(nome: str) -> str:
     return " ".join(p[:1].upper() + p[1:] for p in nome.split())
 
 
+def nome_para_o_cliente(nome: str, integration: Integration | None) -> str:
+    """O nome da loja como o CLIENTE lê (assinatura do e-mail, quem responde na Magalu).
+
+    M-1123: o apelido da Empresas é gravado em minúsculas. Quando ele é a mesma conta que a
+    integração (mesma chave) e a integração está escrita com maiúscula, vale a grafia da
+    integração ("VR" com a empresa "vr" sai "VR", não "Vr"); senão, inicial maiúscula
+    ("kia" → "Kia"). Nome que já tem maiúscula fica como está.
+    """
+    if not nome:
+        return ""
+    bruto = (integration.name if integration is not None else "") or ""
+    nome_integracao = " ".join(bruto.split())
+    if (
+        nome_integracao
+        and _chave(nome_integracao) == _chave(nome)
+        and nome_integracao != nome_integracao.lower()
+    ):
+        return nome_integracao
+    return _com_inicial_maiuscula(nome)
+
+
 async def _nome_da_ficha(
     session: AsyncSession, integration: Integration, plataforma: str
 ) -> str | None:

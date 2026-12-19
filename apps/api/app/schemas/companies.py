@@ -148,6 +148,9 @@ def _normalize_company_payload(data: Any) -> Any:
         # editar e para a IA do Gerente (as mesmas rotas). A razão social fica
         # como foi digitada: sai em nota de serviço e em documento.
         data["apelido"] = data["apelido"].strip().lower()
+        if not data["apelido"]:
+            # Só espaços = nome da conta vazio: a empresa ficaria sem nome nas telas.
+            raise ValueError("Digite o nome da conta")
     return data
 
 

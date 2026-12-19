@@ -307,11 +307,18 @@ async def test_0714_nao_troca_a_que_ficaria_repetida_e_imprime_o_nome(db, capsys
 # ─────────────── o que o cliente lê ───────────────
 
 
-async def _loja_da(db: AsyncSession, user, apelido: str, plataforma, marketplace) -> Integration:
+async def _loja_da(
+    db: AsyncSession,
+    user,
+    apelido: str,
+    plataforma,
+    marketplace,
+    nome_integracao: str | None = None,
+) -> Integration:
     integ = Integration(
         user_id=user.id,
         platform=plataforma,
-        name=apelido,
+        name=nome_integracao if nome_integracao is not None else apelido,
         credentials=encrypt_json({"access_token": "t"}),
     )
     db.add(integ)
@@ -350,3 +357,79 @@ async def test_nome_com_maiuscula_fica_como_esta(db, make_user):
     store.apelido_override = "Marquezini"
     await db.commit()
     assert await magalu._quem_assina(db, integ) == "Marquezini"
+
+
+@pytest.mark.asyncio
+async def test_sigla_da_integracao_fica_vr_no_email_e_na_magalu(db, make_user):
+    # Revisão da junção 1122–1123: a integração "VR " com a empresa "vr" assinava "Vr".
+    user = await make_user(role=UserRole.ADMIN)
+    integ = await _loja_da(
+        db, user, "vr", IntegrationPlatform.AMAZON, Marketplace.AMAZON, nome_integracao="VR "
+    )
+    conversa = AtendimentoConversa(
+        plataforma="amazon", canal="email", integration_id=integ.id, conta="VR", dados={}
+    )
+    assert await responder.assinatura(db, conversa) == ("Atenciosamente,\nVR", "")
+    integ_m = await _loja_da(
+        db, user, "vr", IntegrationPlatform.MAGALU, Marketplace.MAGALU, nome_integracao="VR"
+    )
+    assert await magalu._quem_assina(db, integ_m) == "VR"
+
+
+@pytest.mark.asyncio
+async def test_integracao_minuscula_continua_com_inicial_maiuscula(db, make_user):
+    user = await make_user(role=UserRole.ADMIN)
+    integ = await _loja_da(
+        db, user, "kia", IntegrationPlatform.MAGALU, Marketplace.MAGALU, nome_integracao="kia"
+    )
+    assert await magalu._quem_assina(db, integ) == "Kia"
+
+
+def test_nome_para_o_cliente_puro():
+    from app.services.atendimento import lojas
+
+    class _I:
+        def __init__(self, name):
+            self.name = name
+
+    assert lojas.nome_para_o_cliente("vr", _I("VR ")) == "VR"
+    assert lojas.nome_para_o_cliente("vr", _I("  V R")) == "V R"
+    assert lojas.nome_para_o_cliente("kia", _I("kia")) == "Kia"
+    assert lojas.nome_para_o_cliente("kia", _I("Outra Loja")) == "Kia"
+    assert lojas.nome_para_o_cliente("kia", None) == "Kia"
+    assert lojas.nome_para_o_cliente("Marquezini", _I("mega")) == "Marquezini"
+    assert lojas.nome_para_o_cliente("", _I("VR")) == ""
+
+
+# ─────────────── apelido só com espaços ───────────────
+
+
+@pytest.mark.asyncio
+async def test_apelido_so_com_espacos_e_recusado_no_criar_e_no_editar(
+    client, make_user, auth_as, db: AsyncSession
+):
+    auth_as(await make_user(role=UserRole.ADMIN))
+    r = await client.post("/api/companies", json={"razao_social": "X LTDA", "apelido": "   "})
+    assert r.status_code == 422, r.text
+    assert "Digite o nome da conta" in r.text
+    r = await client.post("/api/companies", json={"razao_social": "X LTDA", "apelido": " Xis "})
+    assert r.status_code == 201, r.text
+    cid = r.json()["id"]
+    r = await client.patch(f"/api/companies/{cid}", json={"apelido": " \t "})
+    assert r.status_code == 422, r.text
+    assert "Digite o nome da conta" in r.text
+    r = await client.patch(f"/api/companies/{cid}", json={"obs": "só a obs"})
+    assert r.status_code == 200, r.text
+    assert r.json()["apelido"] == "xis"
+
+
+# ─────────────── a 0714 limpa as pontas como o servidor ───────────────
+
+
+@pytest.mark.asyncio
+async def test_0714_limpa_tab_e_espaco_nao_separavel_como_o_servidor(db):
+    mod = _carregar()
+    for bruto in ["\u00a0KFA\t", " VR ", "Dream 3\n", "\t\u00a0 Aguiar \u00a0", "kia"]:
+        sql = "SELECT " + mod._limpo("CAST(:v AS text)")
+        got = (await db.execute(text(sql), {"v": bruto})).scalar_one()
+        assert got == bruto.strip().lower(), (bruto, got)
