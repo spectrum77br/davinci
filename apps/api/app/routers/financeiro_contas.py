@@ -47,9 +47,12 @@ from app.db import get_session
 from app.deps.auth import require_active_user
 from app.models import Banco, Company, User
 from app.models.financeiro_contas import (
+    TIPO_ANTIGO,
     FinanceiroAgente,
     FinanceiroAgenteModelo,
     FinanceiroCategoria,
+    FinanceiroCategoriaGrupo,
+    FinanceiroCategoriaTipo,
     FinanceiroConta,
 )
 from app.schemas.financeiro_contas import (
@@ -214,7 +217,8 @@ async def opcoes(
     session: Sessao, _user: Annotated[User, Depends(_ve_pagar_ou_receber)]
 ) -> OpcoesOut:
     """M-1101 (9): as listas da janela Incluir/Editar da conta, A–Z: as empresas (pelo apelido),
-    as categorias ATIVAS ("Grupo › Nome", com o tipo: a tela mostra as da aba), as contas
+    as categorias ATIVAS ("Grupo › Nome", com o tipo: a tela mostra as da aba; M-1115: o grupo e o
+    tipo dos cadastros, com o "Aparece em"), as contas
     financeiras ATIVAS do tipo banco com a empresa delas e os parceiros ATIVOS (sem PIX nem conta de
     banco) com a Categoria sugerida do Parceiro modelo. Quem vê a Pagar OU a Receber."""
     empresas = [
@@ -222,19 +226,37 @@ async def opcoes(
         for i, a in (await session.execute(select(Company.id, Company.apelido))).all()
     ]
     empresas.sort(key=lambda e: (chave_az(e.nome), str(e.id)))
-    grupo = FinanceiroCategoria.__table__.alias("grupo")
+    # M-1115: o grupo e o tipo vêm dos cadastros (o texto "Grupo › Nome" é o mesmo de antes).
     categorias = [
-        OpcaoCategoria(id=i, nome=f"{g} › {n}" if g else n, grupo_id=p, tipo=t)
-        for i, n, p, t, g in (
+        OpcaoCategoria(
+            id=i,
+            nome=f"{g} › {n}" if g else n,
+            grupo_id=gid,
+            grupo=g,
+            tipo_id=tid,
+            tipo_nome=tn,
+            aparece_em=a,
+            tipo=TIPO_ANTIGO[a],
+        )
+        for i, n, gid, g, tid, tn, a in (
             await session.execute(
                 select(
                     FinanceiroCategoria.id,
                     FinanceiroCategoria.nome,
-                    FinanceiroCategoria.parent_id,
-                    FinanceiroCategoria.tipo,
-                    grupo.c.nome,
+                    FinanceiroCategoria.grupo_id,
+                    FinanceiroCategoriaGrupo.nome,
+                    FinanceiroCategoria.tipo_id,
+                    FinanceiroCategoriaTipo.nome,
+                    FinanceiroCategoriaTipo.aparece_em,
                 )
-                .outerjoin(grupo, grupo.c.id == FinanceiroCategoria.parent_id)
+                .join(
+                    FinanceiroCategoriaTipo,
+                    FinanceiroCategoriaTipo.id == FinanceiroCategoria.tipo_id,
+                )
+                .outerjoin(
+                    FinanceiroCategoriaGrupo,
+                    FinanceiroCategoriaGrupo.id == FinanceiroCategoria.grupo_id,
+                )
                 .where(FinanceiroCategoria.ativa.is_(True))
             )
         ).all()

@@ -1,13 +1,17 @@
 """M-1093 (Financeiro fase 2, 17/12/2026): as regras de Cadastros › Financeiro › Categoria.
 
-- O grupo (`parent_id`) é outra categoria SEM grupo: um nível só. Nem ela mesma, nem uma categoria
-  que já está dentro de outra; e a categoria que tem categorias dentro não entra em grupo nenhum.
-  A conferência trava as linhas envolvidas (a categoria e o grupo) antes de contar: duas mudanças
-  ao mesmo tempo não fazem dois níveis.
-- Nome único dentro do mesmo grupo, sem diferenciar maiúscula (o índice único da migration 0699
-  segura a corrida; a resposta é a mesma recusa, 409).
-- Excluir só quando nada usa a categoria: o grupo com categorias dentro segura. O recusado vem com
-  o motivo, e a tela oferece desativar.
+- M-1115 (19/12/2026): o Grupo e o Tipo são cadastros próprios (services/financeiro_categoria_
+  cadastros): `grupo_id` (opcional) e `tipo_id` (obrigatório). O escolhido agora tem que estar
+  ativo (o que a categoria já tem continua valendo, mesmo inativo). A conferência trava a linha do
+  grupo/tipo (FOR KEY SHARE) até o fim da gravação: a exclusão dele ao mesmo tempo espera.
+- Até a tela nova (M-1116), a tela de antes manda o `parent_id` (uma categoria) e o `tipo` da lista
+  fixa: o grupo é o do mesmo nome da categoria escolhida (criado se faltar) e o tipo, o do mesmo
+  "Aparece em" (o que a categoria já tem, se bater; senão o primeiro ativo). E a saída continua
+  com os campos de antes (`parent_id`, `tipo`, `filhas`), tirados do grupo e do tipo.
+- Nome único dentro do mesmo grupo, sem diferenciar maiúscula (o índice único segura a corrida; a
+  resposta é a mesma recusa, 409).
+- Excluir só quando nada usa a categoria. O recusado vem com o motivo, e a tela oferece desativar.
+  Desde a M-1115, ser "grupo" não segura mais: o grupo é outro cadastro.
 - M-1100 (Financeiro passo 3, 18/12/2026): a Categoria sugerida de um Parceiro modelo também
   segura (a FK é RESTRICT): conta como "em uso" (só desativar).
 - M-1101 (Financeiro passo 3, 18/12/2026): a categoria de uma conta a pagar/receber também segura
@@ -23,9 +27,16 @@ from uuid import UUID
 
 from fastapi import HTTPException
 from sqlalchemy import func, select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.models.financeiro_contas import FinanceiroAgenteModelo, FinanceiroCategoria
+from app.models.financeiro_contas import (
+    TIPO_ANTIGO,
+    FinanceiroAgenteModelo,
+    FinanceiroCategoria,
+    FinanceiroCategoriaGrupo,
+    FinanceiroCategoriaTipo,
+)
 from app.models.financeiro_juncoes import FinanceiroJuncao
 from app.schemas.financeiro_categorias import CategoriaOut
 from app.services.financeiro_contas import contas_da_categoria
@@ -34,9 +45,13 @@ from app.services.pedido_transicoes import chave_az
 MSG_NAO_ENCONTRADA = "Categoria não encontrada."
 MSG_REPETIDA = "Já existe uma categoria com este nome neste grupo."
 MSG_GRUPO_NAO_ENCONTRADO = "Grupo não encontrado."
+MSG_GRUPO_INATIVO = "Este grupo está inativo: escolha outro."
 MSG_GRUPO_ELA_MESMA = "A categoria não pode ser o grupo dela mesma."
-MSG_GRUPO_COM_GRUPO = "O grupo tem que ser uma categoria sem grupo."
-TIPOS_ROTULO = {"despesa": "Despesa", "receita": "Receita", "fora_resultado": "Fora do resultado"}
+MSG_TIPO_NAO_ENCONTRADO = "Tipo não encontrado."
+MSG_TIPO_INATIVO = "Este tipo está inativo: escolha outro."
+# O "Aparece em" de cada tipo da lista fixa de antes (o contrário de TIPO_ANTIGO).
+APARECE_DO_ANTIGO = {antigo: aparece for aparece, antigo in TIPO_ANTIGO.items()}
+_TRAVA_LEVE = {"read": True, "key_share": True}
 
 
 def recusa(codigo: str, mensagem: str, status: int = 422) -> HTTPException:
@@ -51,10 +66,6 @@ def repetida() -> HTTPException:
     return recusa("categoria_repetida", MSG_REPETIDA, 409)
 
 
-def _categorias(n: int) -> str:
-    return f"{n} categoria{'' if n == 1 else 's'}"
-
-
 async def obter(
     session: AsyncSession, categoria_id: UUID, *, travar: bool = False
 ) -> FinanceiroCategoria:
@@ -64,48 +75,92 @@ async def obter(
     return c
 
 
-async def filhas_de(session: AsyncSession, categoria_id: UUID) -> int:
-    return int(
-        await session.scalar(
-            select(func.count())
-            .select_from(FinanceiroCategoria)
-            .where(FinanceiroCategoria.parent_id == categoria_id)
-        )
-        or 0
-    )
-
-
 async def conferir_grupo(
-    session: AsyncSession, categoria: FinanceiroCategoria | None, parent_id: UUID | None
-) -> FinanceiroCategoria | None:
-    """O grupo escolhido vale? Devolve a categoria do grupo (travada) ou None (sem grupo).
+    session: AsyncSession, grupo_id: UUID | None, *, atual: UUID | None = None
+) -> None:
+    """O grupo escolhido existe e está ativo (o que a categoria já tem, `atual`, vale inativo)."""
+    if grupo_id is None:
+        return
+    g = await session.get(FinanceiroCategoriaGrupo, grupo_id, with_for_update=_TRAVA_LEVE)
+    if g is None:
+        raise recusa("grupo_nao_encontrado", MSG_GRUPO_NAO_ENCONTRADO)
+    if not g.ativo and grupo_id != atual:
+        raise recusa("grupo_inativo", MSG_GRUPO_INATIVO)
 
-    `categoria` = a que está sendo editada (None ao incluir); ela já vem travada pela rota."""
+
+async def conferir_tipo(session: AsyncSession, tipo_id: UUID, *, atual: UUID | None = None) -> None:
+    """O tipo escolhido existe e está ativo (o que a categoria já tem, `atual`, vale inativo)."""
+    t = await session.get(FinanceiroCategoriaTipo, tipo_id, with_for_update=_TRAVA_LEVE)
+    if t is None:
+        raise recusa("tipo_nao_encontrado", MSG_TIPO_NAO_ENCONTRADO)
+    if not t.ativo and tipo_id != atual:
+        raise recusa("tipo_inativo", MSG_TIPO_INATIVO)
+
+
+async def grupo_da_categoria_pai(
+    session: AsyncSession, parent_id: UUID | None, *, categoria_id: UUID | None = None
+) -> UUID | None:
+    """A tela de antes escolhe uma categoria como grupo: o grupo é o do MESMO nome (sem diferenciar
+    maiúscula), criado (ativo) se ainda não houver."""
     if parent_id is None:
         return None
-    if categoria is not None and parent_id == categoria.id:
+    if parent_id == categoria_id:
         raise recusa("grupo_ela_mesma", MSG_GRUPO_ELA_MESMA)
-    grupo = await session.get(FinanceiroCategoria, parent_id, with_for_update=True)
-    if grupo is None:
+    pai = await session.get(FinanceiroCategoria, parent_id)
+    if pai is None:
         raise recusa("grupo_nao_encontrado", MSG_GRUPO_NAO_ENCONTRADO)
-    if grupo.parent_id is not None:
-        raise recusa("grupo_com_grupo", MSG_GRUPO_COM_GRUPO)
-    if categoria is not None and (n := await filhas_de(session, categoria.id)):
-        raise recusa(
-            "categoria_com_filhas",
-            f"Esta categoria é grupo de {_categorias(n)}; ela não entra em outro grupo.",
+    q = select(FinanceiroCategoriaGrupo.id).where(
+        func.lower(FinanceiroCategoriaGrupo.nome) == pai.nome.lower()
+    )
+    achado = await session.scalar(q)
+    if achado is not None:
+        return achado
+    g = FinanceiroCategoriaGrupo(nome=pai.nome)
+    try:
+        async with session.begin_nested():
+            session.add(g)
+            await session.flush()
+    except IntegrityError:
+        # Outro salvamento criou o mesmo grupo agora: vale o dele.
+        achado = await session.scalar(q)
+        if achado is None:
+            raise
+        return achado
+    return g.id
+
+
+async def tipo_do_antigo(session: AsyncSession, antigo: str, *, atual: UUID | None = None) -> UUID:
+    """A tela de antes manda 'despesa' | 'receita' | 'fora_resultado': o tipo do mesmo "Aparece em"
+    (só Pagar, só Receber, os dois). Fica o que a categoria já tem, se bater; senão o primeiro
+    ativo (o mais antigo)."""
+    aparece = APARECE_DO_ANTIGO[antigo]
+    if atual is not None:
+        t = await session.get(FinanceiroCategoriaTipo, atual)
+        if t is not None and t.aparece_em == aparece:
+            return atual
+    achado = await session.scalar(
+        select(FinanceiroCategoriaTipo.id)
+        .where(FinanceiroCategoriaTipo.aparece_em == aparece)
+        .order_by(
+            FinanceiroCategoriaTipo.ativo.desc(),
+            FinanceiroCategoriaTipo.created_at,
+            FinanceiroCategoriaTipo.nome,
         )
-    return grupo
+        .limit(1)
+    )
+    if achado is None:
+        raise recusa("tipo_nao_encontrado", MSG_TIPO_NAO_ENCONTRADO)
+    return achado
 
 
 async def ja_existe(
-    session: AsyncSession, nome: str, parent_id: UUID | None, *, menos: UUID | None = None
+    session: AsyncSession, nome: str, grupo_id: UUID | None, *, menos: UUID | None = None
 ) -> bool:
     q = select(FinanceiroCategoria.id).where(
         func.lower(FinanceiroCategoria.nome) == nome.lower(),
-        FinanceiroCategoria.parent_id.is_(None)
-        if parent_id is None
-        else FinanceiroCategoria.parent_id == parent_id,
+        FinanceiroCategoria.grupo_id.is_(None)
+        if grupo_id is None
+        else FinanceiroCategoria.grupo_id == grupo_id,
     )
     if menos is not None:
         q = q.where(FinanceiroCategoria.id != menos)
@@ -114,17 +169,16 @@ async def ja_existe(
 
 @dataclass(frozen=True)
 class Uso:
-    """O que segura a categoria: as categorias dentro dela (o grupo), os Parceiros modelo que a têm
-    como Categoria sugerida (M-1100), as contas a pagar/receber com ela (M-1101) e as Regras de
-    lançamento com ela (M-1105). Falso = pode sair."""
+    """O que segura a categoria: os Parceiros modelo que a têm como Categoria sugerida (M-1100), as
+    contas a pagar/receber com ela (M-1101) e as Regras de lançamento com ela (M-1105). Falso = pode
+    sair. (Até a M-1115 o grupo com categorias dentro também segurava: o grupo virou cadastro.)"""
 
-    filhas: int = 0
     modelos: int = 0
     contas: int = 0
     juncoes: int = 0
 
     def __bool__(self) -> bool:
-        return bool(self.filhas or self.modelos or self.contas or self.juncoes)
+        return bool(self.modelos or self.contas or self.juncoes)
 
 
 def _modelos(n: int) -> str:
@@ -176,11 +230,10 @@ async def juncoes_de(session: AsyncSession, categoria_id: UUID) -> int:
 
 
 async def uso(session: AsyncSession, categoria_id: UUID) -> Uso:
-    """O que segura a categoria (falso = pode sair): as categorias dentro dela (o grupo), desde a
-    M-1100 os Parceiros modelo com ela de Categoria sugerida, desde a M-1101 as contas a
-    pagar/receber com ela e, desde a M-1105, as Regras de lançamento com ela."""
+    """O que segura a categoria (falso = pode sair): desde a M-1100 os Parceiros modelo com ela de
+    Categoria sugerida, desde a M-1101 as contas a pagar/receber com ela e, desde a M-1105, as
+    Regras de lançamento com ela."""
     return Uso(
-        await filhas_de(session, categoria_id),
         await modelos_de(session, categoria_id),
         await contas_da_categoria(session, categoria_id),
         await juncoes_de(session, categoria_id),
@@ -189,37 +242,24 @@ async def uso(session: AsyncSession, categoria_id: UUID) -> Uso:
 
 def frase_em_uso(u: Uso) -> str:
     """A recusa do Excluir (a tela mostra e oferece desativar)."""
+    sugerida = f"Categoria sugerida de {_modelos(u.modelos)}"
     if u.contas or u.juncoes:
         # M-1101: a conta a pagar/receber não troca de categoria por aqui: só desativar. M-1105: a
         # Regra de lançamento também não.
-        partes = []
-        if u.filhas:
-            partes.append(f"é grupo de {_categorias(u.filhas)}")
-        if u.modelos:
-            partes.append(f"é a Categoria sugerida de {_modelos(u.modelos)}")
+        partes = [f"é a {sugerida}"] if u.modelos else []
         em = [_contas(u.contas)] if u.contas else []
         if u.juncoes:
             em.append(_juncoes(u.juncoes))
         partes.append("está em " + " e em ".join(em))
         texto = _juntar(partes)
         return f"{texto[:1].upper()}{texto[1:]}; desative em vez de excluir."
-    if not u.modelos:
-        return f"É grupo de {_categorias(max(u.filhas, 1))}; tire-as do grupo antes ou desative."
-    sugerida = f"Categoria sugerida de {_modelos(u.modelos)}"
-    if not u.filhas:
-        return f"É a {sugerida}; troque a categoria do modelo antes ou desative."
-    return (
-        f"É grupo de {_categorias(u.filhas)} e {sugerida}; tire-as do grupo e troque a categoria"
-        " do modelo antes, ou desative."
-    )
+    return f"É a {sugerida}; troque a categoria do modelo antes ou desative."
 
 
 def texto_de_uso(u: Uso) -> str:
-    """O detalhe da janela da lixeira ("só conferir"): "grupo de 4 categorias", "categoria sugerida
-    de 1 parceiro modelo", "em 3 contas a pagar/receber" (juntos com " · ") ou "sem uso"."""
+    """O detalhe da janela da lixeira ("só conferir"): "categoria sugerida de 1 parceiro modelo",
+    "em 3 contas a pagar/receber" (juntos com " · ") ou "sem uso"."""
     partes = []
-    if u.filhas:
-        partes.append(f"grupo de {_categorias(u.filhas)}")
     if u.modelos:
         partes.append(f"categoria sugerida de {_modelos(u.modelos)}")
     if u.contas:
@@ -229,17 +269,57 @@ def texto_de_uso(u: Uso) -> str:
     return " · ".join(partes) or "sem uso"
 
 
+# ------------------------------------------------------------------ a saída
+
+
+def _saida(
+    c: FinanceiroCategoria,
+    grupo: FinanceiroCategoriaGrupo | None,
+    tipo: FinanceiroCategoriaTipo,
+    espelho: UUID | None,
+    filhas: int,
+) -> CategoriaOut:
+    return CategoriaOut(
+        id=c.id,
+        nome=c.nome,
+        grupo_id=c.grupo_id,
+        grupo=grupo.nome if grupo is not None else None,
+        tipo_id=c.tipo_id,
+        tipo_nome=tipo.nome,
+        aparece_em=tipo.aparece_em,
+        efeito=tipo.efeito,
+        ativa=c.ativa,
+        bling_id=c.bling_id,
+        created_at=c.created_at,
+        updated_at=c.updated_at,
+        parent_id=espelho,
+        tipo=TIPO_ANTIGO[tipo.aparece_em],
+        filhas=filhas,
+    )
+
+
 async def listar(session: AsyncSession) -> list[CategoriaOut]:
-    """Todas, em A–Z pelo nome (sem acento e sem maiúscula), com o nome do grupo e quantas
-    categorias há dentro de cada uma. A tela agrupa pelo tipo."""
+    """Todas, em A–Z pelo nome (sem acento e sem maiúscula), com o grupo e o tipo (e os campos de
+    antes: a tela de antes agrupa pelo tipo e acha o grupo pelo `parent_id`)."""
     linhas = (await session.scalars(select(FinanceiroCategoria))).all()
-    por_id = {c.id: c for c in linhas}
-    filhas: dict[UUID, int] = {}
+    grupos = {g.id: g for g in (await session.scalars(select(FinanceiroCategoriaGrupo))).all()}
+    tipos = {t.id: t for t in (await session.scalars(select(FinanceiroCategoriaTipo))).all()}
+    # A categoria sem grupo com o nome do grupo ("o espelho" = a categoria-grupo de antes).
+    sem_grupo = {c.nome.lower(): c.id for c in linhas if c.grupo_id is None}
+    espelho = {gid: sem_grupo.get(g.nome.lower()) for gid, g in grupos.items()}
+    por_grupo: dict[UUID, int] = {}
     for c in linhas:
-        if c.parent_id is not None:
-            filhas[c.parent_id] = filhas.get(c.parent_id, 0) + 1
+        if c.grupo_id is not None:
+            por_grupo[c.grupo_id] = por_grupo.get(c.grupo_id, 0) + 1
+    filhas = {e: por_grupo.get(gid, 0) for gid, e in espelho.items() if e is not None}
     saida = [
-        saida_de(c, por_id[p].nome if (p := c.parent_id) in por_id else None, filhas.get(c.id, 0))
+        _saida(
+            c,
+            grupos.get(c.grupo_id) if c.grupo_id else None,
+            tipos[c.tipo_id],
+            espelho.get(c.grupo_id) if c.grupo_id else None,
+            filhas.get(c.id, 0),
+        )
         for c in linhas
     ]
     # O mesmo nome em grupos diferentes ("Frete" e "FRETE"): a sem grupo primeiro.
@@ -247,17 +327,30 @@ async def listar(session: AsyncSession) -> list[CategoriaOut]:
     return saida
 
 
-def saida_de(c: FinanceiroCategoria, grupo: str | None, filhas: int) -> CategoriaOut:
-    out = CategoriaOut.model_validate(c)
-    out.grupo = grupo
-    out.filhas = filhas
-    return out
-
-
 async def uma(session: AsyncSession, c: FinanceiroCategoria) -> CategoriaOut:
-    grupo = None
-    if c.parent_id is not None:
-        grupo = await session.scalar(
-            select(FinanceiroCategoria.nome).where(FinanceiroCategoria.id == c.parent_id)
+    grupo = await session.get(FinanceiroCategoriaGrupo, c.grupo_id) if c.grupo_id else None
+    tipo = await session.get(FinanceiroCategoriaTipo, c.tipo_id)
+    assert tipo is not None  # FK
+    espelho = None
+    if grupo is not None:
+        espelho = await session.scalar(
+            select(FinanceiroCategoria.id).where(
+                FinanceiroCategoria.grupo_id.is_(None),
+                func.lower(FinanceiroCategoria.nome) == grupo.nome.lower(),
+            )
         )
-    return saida_de(c, grupo, await filhas_de(session, c.id))
+    filhas = 0
+    if c.grupo_id is None:
+        filhas = int(
+            await session.scalar(
+                select(func.count())
+                .select_from(FinanceiroCategoria)
+                .join(
+                    FinanceiroCategoriaGrupo,
+                    FinanceiroCategoriaGrupo.id == FinanceiroCategoria.grupo_id,
+                )
+                .where(func.lower(FinanceiroCategoriaGrupo.nome) == c.nome.lower())
+            )
+            or 0
+        )
+    return _saida(c, grupo, tipo, espelho, filhas)

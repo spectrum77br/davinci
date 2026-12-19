@@ -43,6 +43,7 @@ from app.models.financeiro_contas import (
     FinanceiroAgente,
     FinanceiroAgenteModelo,
     FinanceiroCategoria,
+    FinanceiroCategoriaGrupo,
     FinanceiroConta,
 )
 from app.models.pricing_tarefa import AREA_CONTAS, PricingTarefa
@@ -360,10 +361,12 @@ async def categorias_com_grupo(session: AsyncSession, ids: set[UUID]) -> dict[UU
     """M-1100: {categoria: "Compras › IMPORTADO"} (sem grupo, só o nome), uma leitura só."""
     if not ids:
         return {}
-    grupo = FinanceiroCategoria.__table__.alias("grupo")
+    # M-1115: o grupo é o cadastro do Grupo (antes, outra categoria); o texto é o mesmo.
     linhas = await session.execute(
-        select(FinanceiroCategoria.id, FinanceiroCategoria.nome, grupo.c.nome)
-        .outerjoin(grupo, grupo.c.id == FinanceiroCategoria.parent_id)
+        select(FinanceiroCategoria.id, FinanceiroCategoria.nome, FinanceiroCategoriaGrupo.nome)
+        .outerjoin(
+            FinanceiroCategoriaGrupo, FinanceiroCategoriaGrupo.id == FinanceiroCategoria.grupo_id
+        )
         .where(FinanceiroCategoria.id.in_(ids))
     )
     return {i: f"{g} › {n}" if g else n for i, n, g in linhas.all()}
