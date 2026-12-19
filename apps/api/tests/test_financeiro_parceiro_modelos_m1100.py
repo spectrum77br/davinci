@@ -422,7 +422,10 @@ async def test_rotas_az_categoria_repetido_em_uso_e_lixeira(client, db, make_use
     r = await client.post(ROTA, json={"nome": "FABRICANTE"})
     assert (r.status_code, r.json()["detail"]) == (
         409,
-        {"code": "modelo_repetido", "mensagem": "Já existe um modelo com este nome."},
+        {
+            "code": "modelo_repetido",
+            "mensagem": "Já existe uma categoria de parceiro com este nome.",
+        },
     )
     # Categoria que não existe ou inativa.
     for categoria in (str(uuid4()), cat["inativa"]):
@@ -483,18 +486,21 @@ async def test_rotas_az_categoria_repetido_em_uso_e_lixeira(client, db, make_use
     assert r.json()["excluidos"] == [beta]
     assert (await client.delete(f"{ROTA}/{uuid4()}")).status_code == 404
 
-    # A categoria que é Categoria sugerida não sai (conta como "em uso").
+    # A categoria que é Categoria sugerida não sai (conta como "em uso"). M-1117: a frase diz
+    # "Categoria de contas sugerida" e "categoria de parceiro".
     r = await client.delete(f"/api/financeiro/categorias/{cat['frete']}")
     assert r.status_code == 409, r.text
     assert r.json()["detail"]["mensagem"] == (
-        "É a Categoria sugerida de 2 parceiros modelo; troque a categoria do modelo antes ou"
-        " desative."
+        "É a Categoria de contas sugerida de 2 categorias de parceiro; troque a categoria de"
+        " contas sugerida delas antes ou desative."
     )
     r = await client.post(
         "/api/financeiro/categorias/excluir-varios",
         json={"ids": [cat["frete"]], "so_conferir": True},
     )
-    assert r.json()["detalhes"] == {cat["frete"]: "categoria sugerida de 2 parceiros modelo"}
+    assert r.json()["detalhes"] == {
+        cat["frete"]: "categoria de contas sugerida de 2 categorias de parceiro"
+    }
 
 
 async def test_rotas_antigas_sem_papel_e_so_administrador(client, db, make_user, auth_as):
@@ -528,15 +534,23 @@ async def test_rotas_antigas_sem_papel_e_so_administrador(client, db, make_user,
 
 
 def test_historico_e_chaves_do_gerente():
-    assert nomes.tela_da_api(ROTA) == "Cadastros › Financeiro › Parceiro modelo"
-    assert nomes.tela_da_api(f"{ROTA}/excluir-varios") == "Cadastros › Financeiro › Parceiro modelo"
-    assert nomes.tela_da_pagina("/cadastros/financeiro-parceiro-modelo") == (
-        "Cadastros › Financeiro › Parceiro modelo"
+    # M-1117 (19/12/2026): o Parceiro modelo virou a subaba Categoria de Cadastros › Financeiro ›
+    # Parceiro (a categoria de parceiro); o nome de antes, nos registros antigos, sai com o de hoje.
+    tela = "Cadastros › Financeiro › Parceiro › Categoria"
+    assert nomes.tela_da_api(ROTA) == tela
+    assert nomes.tela_da_api(f"{ROTA}/excluir-varios") == tela
+    assert nomes.tela_da_pagina("/cadastros/financeiro-parceiro-modelo") == tela
+    assert nomes.tela_de_hoje("Cadastros › Financeiro › Parceiro modelo") == tela
+    assert nomes.tela_da_pagina("/cadastros/financeiro-parceiro") == (
+        "Cadastros › Financeiro › Parceiro"
     )
     assert nomes.nome_tabela("financeiro_agente_modelos") == (
-        "Parceiro modelo (Cadastros › Financeiro)"
+        "Categoria de parceiro (Cadastros › Financeiro)"
     )
-    assert nomes.nome_campo("categoria_id", "financeiro_agente_modelos") == "Categoria sugerida"
+    assert nomes.nome_campo("categoria_id", "financeiro_agente_modelos") == (
+        "Categoria de contas sugerida"
+    )
+    assert nomes.nome_campo("modelo_id", "financeiro_agentes") == "Categoria"
     # Os nomes antigos ficam (registros de antes).
     assert nomes.tela_da_api("/api/financeiro/agente-modelos/cliente") == (
         "Cadastros › Financeiro › Cliente modelo"

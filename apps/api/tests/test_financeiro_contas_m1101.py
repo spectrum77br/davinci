@@ -935,8 +935,9 @@ async def test_categoria_conta_financeira_e_empresa_usadas_nao_saem(client, db, 
         409,
         {
             "code": "categoria_em_uso",
-            "mensagem": "É a Categoria sugerida de 1 parceiro modelo e está em 2 contas a"
-            " pagar/receber; desative em vez de excluir.",
+            # M-1117: o Parceiro modelo virou a "categoria de parceiro".
+            "mensagem": "É a Categoria de contas sugerida de 1 categoria de parceiro e está em 2"
+            " contas a pagar/receber; desative em vez de excluir.",
         },
     )
     r = await client.post(
@@ -945,7 +946,7 @@ async def test_categoria_conta_financeira_e_empresa_usadas_nao_saem(client, db, 
     assert r.json()["detalhes"] == {
         str(
             c["aluguel"].id
-        ): "categoria sugerida de 1 parceiro modelo · em 2 contas a pagar/receber"
+        ): "categoria de contas sugerida de 1 categoria de parceiro · em 2 contas a pagar/receber"
     }
     # Só em conta: a frase curta.
     r = await client.post(PAGAR, json=_corpo(c, categoria_id=str(c["fora"].id)))

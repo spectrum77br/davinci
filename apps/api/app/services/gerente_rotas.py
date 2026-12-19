@@ -200,9 +200,10 @@ CUIDADOS: dict[str, tuple[str, str]] = {
         "Apaga o cadastro com a chave PIX e a conta dele, sem lixeira; confirme o nome antes.",
     ),
     # M-1099/M-1100 (18/12/2026): o Parceiro e o Parceiro modelo (as chaves antigas acima ficam).
+    # M-1117 (19/12/2026): o Parceiro modelo virou a "categoria de parceiro" (só o texto).
     "DELETE /api/financeiro/parceiro-modelos/{modelo_id}": (
         "apaga",
-        "Apaga o modelo sem volta (só sai se nenhum parceiro usar).",
+        "Apaga a categoria de parceiro sem volta (só sai se nenhum parceiro usar).",
     ),
     "DELETE /api/financeiro/parceiros/{id_}": (
         "apaga",
@@ -1338,7 +1339,8 @@ CUIDADOS: dict[str, tuple[str, str]] = {
     ),
     "POST /api/financeiro/parceiro-modelos/excluir-varios": (
         "apaga",
-        "Apaga vários modelos sem volta (só sai o que nenhum parceiro usar); rode antes com so_conferir.",
+        "Apaga várias categorias de parceiro sem volta (só sai a que nenhum parceiro usar); rode"
+        " antes com so_conferir.",
     ),
     "POST /api/financeiro/parceiros": (
         "financeiro",

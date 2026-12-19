@@ -217,6 +217,10 @@ export const TABS_CADASTROS_GRUPO: RouteTab[] = [...abasEmOrdemAZ([
   // endereço). Grupo e Tipo: pages/cadastro-financeiro-grupo-tipo.vue, os cadastros da M-1115. Só
   // administrador, como as outras. A–Z da terceira fileira: Conta financeira | Contas | Parceiro | Parceiro
   // modelo | Regra de lançamento. A aba Contas da PRIMEIRA fileira (TABS_CADASTROS_CONTAS) é outra e não muda.
+  // M-1117 (Prévia 201, 19/12/2026): o "Parceiro modelo" saiu da terceira fileira e passou a se chamar Categoria
+  // (a categoria de parceiro): a aba Parceiro ganhou as subabas Categoria | Parceiro (A–Z, na quarta fileira); o
+  // clique em Parceiro (e no grupo) abre na subaba Parceiro. Os endereços continuam os mesmos. A–Z da terceira
+  // fileira: Conta financeira | Contas | Parceiro | Regra de lançamento.
   { to: '/cadastros/financeiro-parceiro', label: 'Financeiro', abas: abasEmOrdemAZ([
     { to: '/cadastros/financeiro-categoria', label: 'Contas', abas: abasEmOrdemAZ([
       { to: '/cadastros/financeiro-categoria', label: 'Categoria', adminOnly: true },
@@ -224,8 +228,10 @@ export const TABS_CADASTROS_GRUPO: RouteTab[] = [...abasEmOrdemAZ([
       { to: '/cadastros/financeiro-categoria-tipo', label: 'Tipo', adminOnly: true },
     ]) },
     { to: '/cadastros/financeiro-conta-financeira', label: 'Conta financeira', adminOnly: true },
-    { to: '/cadastros/financeiro-parceiro', label: 'Parceiro', adminOnly: true, entrada: true },
-    { to: '/cadastros/financeiro-parceiro-modelo', label: 'Parceiro modelo', adminOnly: true },
+    { to: '/cadastros/financeiro-parceiro', label: 'Parceiro', entrada: true, abas: abasEmOrdemAZ([
+      { to: '/cadastros/financeiro-parceiro-modelo', label: 'Categoria', adminOnly: true },
+      { to: '/cadastros/financeiro-parceiro', label: 'Parceiro', adminOnly: true, entrada: true },
+    ]) },
     { to: '/cadastros/financeiro-regra-lancamento', label: 'Regra de lançamento', adminOnly: true },
   ]) },
   // Marcas e Redes Sociais (Eduardo, 15/09/2026): cadastro das marcas da operação (INPI, domínio) e

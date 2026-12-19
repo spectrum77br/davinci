@@ -73,6 +73,8 @@ for (const [url, nome] of [
   ['/cadastros/financeiro-categoria', 'Cadastros › Financeiro › Contas › Categoria'], // M-1094, M-1116
   ['/cadastros/financeiro-categoria-grupo', 'Cadastros › Financeiro › Contas › Grupo'], // M-1116
   ['/cadastros/financeiro-categoria-tipo', 'Cadastros › Financeiro › Contas › Tipo'], // M-1116
+  ['/cadastros/financeiro-parceiro-modelo', 'Cadastros › Financeiro › Parceiro › Categoria'], // M-1117: era Parceiro modelo
+  ['/cadastros/financeiro-parceiro', 'Cadastros › Financeiro › Parceiro'], // M-1117: a subaba Parceiro (o nome não repete)
   ['/envios-threema', 'Cadastros › Threema'],
   ['/envios-threema?aba=grupos', 'Cadastros › Threema › Grupos'],
   ['/threema-envios?chave=x', 'Cadastros › Threema › Envios'],

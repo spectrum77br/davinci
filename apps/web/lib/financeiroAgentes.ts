@@ -130,10 +130,11 @@ export function documentoNaTabela(a: Pick<Agente, 'documento' | 'tipo_pessoa'>):
 // O texto de cada coluna (vazio = '' — a tela mostra "—" e o Filtrar chama de "(em branco)").
 // M-1103: as 18 do Parceiro, para todos: Nome | Parceiro modelo | Tipo | CPF / CNPJ | Inscrição
 // estadual | Endereço | E-mail | Telefone | Contato | Forma de pagamento | Chave PIX | Banco | Agência |
-// Conta | Empresa do grupo | A pagar | A receber | Ativo.
+// Conta | Empresa do grupo | A pagar | A receber | Ativo. M-1117 (19/12/2026): "Parceiro modelo" virou
+// "Categoria" (a categoria de parceiro); a chave 'modelo' fica (ordem e colunas guardadas seguem iguais).
 export const COLUNAS = [
   { chave: 'nome', rotulo: 'Nome' },
-  { chave: 'modelo', rotulo: 'Parceiro modelo' },
+  { chave: 'modelo', rotulo: 'Categoria' },
   { chave: 'tipo', rotulo: 'Tipo' },
   { chave: 'documento', rotulo: 'CPF / CNPJ' },
   { chave: 'inscricao_estadual', rotulo: 'Inscrição estadual' },
@@ -160,8 +161,8 @@ export const COLUNAS_PARCEIRO = [
 export type ChaveColuna = (typeof COLUNAS)[number]['chave'] | (typeof COLUNAS_PAGAMENTO)[number]['chave'] | (typeof COLUNAS_PARCEIRO)[number]['chave']
 export type Coluna = { chave: ChaveColuna, rotulo: string }
 
-// O nome do campo e da coluna do modelo.
-export const ROTULO_MODELO = 'Parceiro modelo'
+// O nome do campo e da coluna do modelo. M-1117: a subaba Categoria do Parceiro (era "Parceiro modelo").
+export const ROTULO_MODELO = 'Categoria'
 
 // As 18 colunas do Parceiro, na ordem do pedido.
 export function colunasDoParceiro(): Coluna[] {
@@ -311,10 +312,15 @@ export function mudancas(antes: Campos, depois: Campos): Partial<Campos> {
 }
 
 // ── M-972: a subaba do modelo (pages/cadastro-financeiro-modelo.vue). M-1103: o Parceiro modelo ──
+// M-1117 (19/12/2026): a subaba Categoria de Cadastros › Financeiro › Parceiro (a categoria de parceiro; a
+// de contas é Cadastros › Financeiro › Contas › Categoria). Só os nomes mudam: rota, tabela e chaves ficam.
 export const NOME_MODELO_MAX = 60
 
-// "parceiros modelo" (a barra da lixeira) e "Nenhum parceiro modelo.".
-export const PALAVRAS_MODELO = { singular: 'parceiro modelo', plural: 'parceiros modelo', titulo: ROTULO_MODELO } as const
+// "1 categoria · 0 selecionadas" (a barra da lixeira) e "Nenhuma categoria.".
+export const PALAVRAS_MODELO = { singular: 'categoria', plural: 'categorias', titulo: ROTULO_MODELO } as const
+// A Categoria de contas que a conta do parceiro já traz (era "Categoria sugerida"; o nome novo não confunde
+// as duas categorias).
+export const ROTULO_SUGERIDA = 'Categoria de contas sugerida'
 
 // "1 parceiro" / "3 parceiros" (o aviso da janela).
 export function textoUsos(n: number | null | undefined): string {
@@ -322,8 +328,8 @@ export function textoUsos(n: number | null | undefined): string {
   return `${q} ${q === 1 ? PARCEIRO.singular : PARCEIRO.plural}`
 }
 
-// O aviso da lixeira: o modelo em uso não sai (o servidor recusa com "Em uso em 3 parceiros.").
-export const AVISO_LIXEIRA_MODELO = 'Modelo usado por algum parceiro não sai: troque o modelo deles antes.'
+// O aviso da lixeira: a categoria em uso não sai (o servidor recusa com "Em uso em 3 parceiros.").
+export const AVISO_LIXEIRA_MODELO = 'Categoria usada por algum parceiro não sai: troque a categoria deles antes.'
 
 // M-1103: a Categoria sugerida como a tabela mostra ("Compras › IMPORTADO"; sem grupo, só o nome).
 export function nomeDaCategoria(c: Pick<Categoria, 'nome' | 'grupo'>): string {
@@ -348,20 +354,20 @@ export function opcoesDeCategoria(lista: ReadonlyArray<Categoria>, gravada?: { i
   return ordenarModelos(ativas)
 }
 
-// O Excel (o .csv dos Cadastros: vírgula, tudo entre aspas, BOM na página): Nome, Categoria sugerida
-// e Em uso (quantos usam), todas as linhas, na ordem da tela.
+// O Excel (o .csv dos Cadastros: vírgula, tudo entre aspas, BOM na página): Categoria, Categoria de contas
+// sugerida e Em uso (quantos usam), todas as linhas, na ordem da tela (M-1117: os nomes da tela).
 export function csvModelos(lista: ReadonlyArray<Modelo>): string {
-  return [['Nome', 'Categoria sugerida', 'Em uso'], ...lista.map((m) => [m.nome, m.categoria_nome ?? '', String(m.usos ?? 0)])]
+  return [[ROTULO_MODELO, ROTULO_SUGERIDA, 'Em uso'], ...lista.map((m) => [m.nome, m.categoria_nome ?? '', String(m.usos ?? 0)])]
     .map((l) => l.map((v) => `"${String(v).replace(/"/g, '""')}"`).join(','))
     .join('\n')
 }
 
-// "parceiro-modelo-2026-12-18.csv".
+// "categoria-de-parceiro-2026-12-19.csv" (M-1117; era parceiro-modelo-…).
 export function arquivoExcelModelo(hoje: string): string {
-  return `parceiro-modelo-${hoje}.csv`
+  return `categoria-de-parceiro-${hoje}.csv`
 }
 
-// A recusa do servidor ("Já existe um modelo com este nome.", "Em uso em 3 parceiros.") ou a frase
+// A recusa do servidor ("Já existe uma categoria de parceiro com este nome.", "Em uso em 3 parceiros.") ou a frase
 // do erro.
 export function msgErroModelo(e: any): string {
   const d = e?.data?.detail

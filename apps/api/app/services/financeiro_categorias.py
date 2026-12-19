@@ -181,8 +181,10 @@ class Uso:
         return bool(self.modelos or self.contas or self.juncoes)
 
 
+# M-1117 (19/12/2026): o Parceiro modelo virou, na tela, a "categoria de parceiro"; e a Categoria
+# sugerida dele, a "Categoria de contas sugerida" (para não confundir as duas categorias).
 def _modelos(n: int) -> str:
-    return f"{n} parceiro{'' if n == 1 else 's'} modelo"
+    return f"{n} categoria{'' if n == 1 else 's'} de parceiro"
 
 
 def _contas(n: int) -> str:
@@ -242,7 +244,7 @@ async def uso(session: AsyncSession, categoria_id: UUID) -> Uso:
 
 def frase_em_uso(u: Uso) -> str:
     """A recusa do Excluir (a tela mostra e oferece desativar)."""
-    sugerida = f"Categoria sugerida de {_modelos(u.modelos)}"
+    sugerida = f"Categoria de contas sugerida de {_modelos(u.modelos)}"
     if u.contas or u.juncoes:
         # M-1101: a conta a pagar/receber não troca de categoria por aqui: só desativar. M-1105: a
         # Regra de lançamento também não.
@@ -253,15 +255,17 @@ def frase_em_uso(u: Uso) -> str:
         partes.append("está em " + " e em ".join(em))
         texto = _juntar(partes)
         return f"{texto[:1].upper()}{texto[1:]}; desative em vez de excluir."
-    return f"É a {sugerida}; troque a categoria do modelo antes ou desative."
+    dela = "dela" if u.modelos == 1 else "delas"
+    return f"É a {sugerida}; troque a categoria de contas sugerida {dela} antes ou desative."
 
 
 def texto_de_uso(u: Uso) -> str:
-    """O detalhe da janela da lixeira ("só conferir"): "categoria sugerida de 1 parceiro modelo",
+    """O detalhe da janela da lixeira ("só conferir"): "categoria de contas sugerida de 1
+    categoria de parceiro",
     "em 3 contas a pagar/receber" (juntos com " · ") ou "sem uso"."""
     partes = []
     if u.modelos:
-        partes.append(f"categoria sugerida de {_modelos(u.modelos)}")
+        partes.append(f"categoria de contas sugerida de {_modelos(u.modelos)}")
     if u.contas:
         partes.append(f"em {_contas(u.contas)}")
     if u.juncoes:

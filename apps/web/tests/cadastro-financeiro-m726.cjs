@@ -66,14 +66,19 @@ const fonte = ler(ARQUIVO)
   // M-1094: + Categoria, a primeira na A–Z, também só administrador.
   // M-1103: Cliente/Fornecedor (e os modelos) viraram Parceiro e Parceiro modelo; o grupo abre no Parceiro.
   // M-1116: a Categoria virou a aba Contas (subabas Categoria | Grupo | Tipo, só administrador; sem permissão própria).
+  // M-1117: o Parceiro modelo saiu da terceira fileira: o Parceiro tem as subabas Categoria (a de antes, Parceiro
+  // modelo) | Parceiro, só administrador; o clique em Parceiro (e no grupo) abre na subaba Parceiro.
   assert.deepEqual(g.abas.map((t) => [t.label, t.to, t.adminOnly, t.resource, t.entrada]), [
     // M-1068: a aba Conta financeira (era a aba Banco da primeira fileira).
     ['Conta financeira', '/cadastros/financeiro-conta-financeira', true, undefined, undefined],
     ['Contas', '/cadastros/financeiro-categoria', undefined, undefined, undefined],
-    ['Parceiro', '/cadastros/financeiro-parceiro', true, undefined, true],
-    ['Parceiro modelo', '/cadastros/financeiro-parceiro-modelo', true, undefined, undefined],
+    ['Parceiro', '/cadastros/financeiro-parceiro', undefined, undefined, true],
     // M-1106: a aba Regra de lançamento.
     ['Regra de lançamento', '/cadastros/financeiro-regra-lancamento', true, undefined, undefined],
+  ])
+  assert.deepEqual(g.abas.find((t) => t.label === 'Parceiro').abas.map((t) => [t.label, t.to, t.adminOnly, t.resource, t.entrada]), [
+    ['Categoria', '/cadastros/financeiro-parceiro-modelo', true, undefined, undefined],
+    ['Parceiro', '/cadastros/financeiro-parceiro', true, undefined, true],
   ])
   assert.equal(g.to, '/cadastros/financeiro-parceiro')
   const labels = nav.TABS_CADASTROS_GRUPO.map((t) => t.label)
@@ -197,13 +202,15 @@ const fileiras = (h) => [...h.matchAll(/<nav\b([^>]*)>([\s\S]*?)<\/nav>/g)].map(
     // M-1103: o Parceiro, os modelos e as empresas (a lista da Empresa do grupo).
     assert.deepEqual(chamadas, [['GET', '/api/financeiro/parceiros'], ['GET', '/api/financeiro/parceiro-modelos'], ['GET', '/api/companies']])
     const f = fileiras(h)
-    assert.equal(f.length, 3, 'três fileiras')
+    // M-1117: quatro fileiras; a quarta, as subabas do Parceiro (Categoria | Parceiro), com a Parceiro marcada.
+    assert.equal(f.length, 4, 'quatro fileiras')
     assert.ok(f[1].includes('*Financeiro'), f[1].join())
-    assert.deepEqual(f[2], ['Conta financeira', 'Contas', '*Parceiro', 'Parceiro modelo', 'Regra de lançamento'])
+    assert.deepEqual(f[2], ['Conta financeira', 'Contas', '*Parceiro', 'Regra de lançamento'])
+    assert.deepEqual(f[3], ['Categoria', '*Parceiro'])
     // M-747 (11/12/2026): as 5 do pagamento depois das de hoje (vazio = "—"). M-972: o modelo logo
     // depois do Nome. M-1103: as 18 para todos, + Empresa do grupo ("Não" sem), A pagar, A receber
     // ("—" sem conta) e Ativo (Sim/Não).
-    assert.deepEqual(titulos(h), ['', 'Nome', 'Parceiro modelo', 'Tipo', 'CPF / CNPJ', 'Inscrição estadual', 'Endereço', 'E-mail', 'Telefone', 'Contato',
+    assert.deepEqual(titulos(h), ['', 'Nome', 'Categoria', 'Tipo', 'CPF / CNPJ', 'Inscrição estadual', 'Endereço', 'E-mail', 'Telefone', 'Contato',
       'Forma de pagamento', 'Chave PIX', 'Banco', 'Agência', 'Conta', 'Empresa do grupo', 'A pagar', 'A receber', 'Ativo'])
     assert.deepEqual(linhas(h), [
       ['adspower', '—', '—', '—', '—', '—', '—', '—', '—', '—', '—', '—', '—', '—', 'Não', '—', '—', 'Sim'],
@@ -341,9 +348,10 @@ const fileiras = (h) => [...h.matchAll(/<nav\b([^>]*)>([\s\S]*?)<\/nav>/g)].map(
   // ─────────────── M-972 (Prévia 171, 16/12/2026): o modelo do Fornecedor / Cliente
   {
     // A lib: a coluna logo depois do Nome, com o nome do cadastro; o texto é o modelo_nome.
-    // M-1103: "Parceiro modelo".
-    assert.deepEqual(lib.colunasDoParceiro().slice(0, 3).map((c) => [c.chave, c.rotulo]), [['nome', 'Nome'], ['modelo', 'Parceiro modelo'], ['tipo', 'Tipo']])
-    assert.equal(lib.COLUNAS.find((c) => c.chave === 'modelo').rotulo, 'Parceiro modelo')
+    // M-1103: "Parceiro modelo". M-1117: "Categoria" (a categoria de parceiro; a chave 'modelo' fica).
+    assert.deepEqual(lib.colunasDoParceiro().slice(0, 3).map((c) => [c.chave, c.rotulo]), [['nome', 'Nome'], ['modelo', 'Categoria'], ['tipo', 'Tipo']])
+    assert.equal(lib.COLUNAS.find((c) => c.chave === 'modelo').rotulo, 'Categoria')
+    assert.equal(lib.ROTULO_MODELO, 'Categoria')
     assert.equal(lib.textoDaColuna({ modelo_nome: ' Serviço ' }, 'modelo'), 'Serviço')
     assert.equal(lib.textoDaColuna({ modelo_nome: null }, 'modelo'), '')
     assert.equal(lib.textoDaColuna({}, 'modelo'), '')
@@ -381,11 +389,11 @@ const fileiras = (h) => [...h.matchAll(/<nav\b([^>]*)>([\s\S]*?)<\/nav>/g)].map(
     let h = await html()
     assert.deepEqual(linhas(h).map((l) => l.slice(0, 3)), [['adspower', '—', '—'], ['company hero', 'Serviço', 'Pessoa jurídica']])
     // Centralizada como as outras (só Nome e Endereço à esquerda).
-    assert.match(tabela(h), /<th class="px-2 py-2 whitespace-nowrap"[^>]*>Parceiro modelo<\/th>/)
+    assert.match(tabela(h), /<th class="px-2 py-2 whitespace-nowrap"[^>]*>Categoria<\/th>/)
     assert.match(tabela(h), /<td class="px-2 py-1 whitespace-nowrap" data-coluna="modelo">Serviço<\/td>/)
     // No Layout (mostrar/esconder, ordem e Filtrar): a coluna está na lista do menu, e o Filtrar dela
     // tem "(em branco)" e "Serviço".
-    assert.ok(p.colunasOrdenadas.some((c) => c.chave === 'modelo' && c.rotulo === 'Parceiro modelo'))
+    assert.ok(p.colunasOrdenadas.some((c) => c.chave === 'modelo' && c.rotulo === 'Categoria'))
     assert.deepEqual(p.opcoes.modelo.map((o) => o.rotulo), ['Serviço', '(em branco)'])
     p.filtrar('modelo', ['Serviço'])
     h = await html()
@@ -394,7 +402,7 @@ const fileiras = (h) => [...h.matchAll(/<nav\b([^>]*)>([\s\S]*?)<\/nav>/g)].map(
     // Esconder a coluna pelo Layout.
     p.colunasOcultas = ['modelo']
     h = await html()
-    assert.ok(!titulos(h).includes('Parceiro modelo'))
+    assert.ok(!titulos(h).includes('Categoria'))
     p.colunasOcultas = []
 
     // A janela: o campo logo abaixo do Nome; "—" e os modelos em A–Z (o servidor manda fora de ordem aqui).
@@ -405,7 +413,7 @@ const fileiras = (h) => [...h.matchAll(/<nav\b([^>]*)>([\s\S]*?)<\/nav>/g)].map(
     const iModelo = janela.indexOf('data-campo="modelo_id"')
     assert.ok(iNome > 0 && iModelo > iNome && iModelo < janela.indexOf('data-tipo="PJ"'), 'abaixo do Nome, antes do Tipo')
     const campo = janela.slice(janela.lastIndexOf('<label', iModelo), janela.indexOf('</label>', iModelo))
-    assert.match(texto(campo), /^Parceiro modelo — Insumo Serviço$/)
+    assert.match(texto(campo), /^Categoria — Insumo Serviço$/)
     // ("—" = value vazio: o SSR escreve `<option value>`.)
     assert.deepEqual([...campo.matchAll(/<option value(?:="([^"]*)")?[ >]/g)].map((m) => m[1] ?? ''), ['', 'm1', 'm2'])
     // Incluir com o modelo: vai no POST.
@@ -445,7 +453,7 @@ const fileiras = (h) => [...h.matchAll(/<nav\b([^>]*)>([\s\S]*?)<\/nav>/g)].map(
     const janela = h.slice(h.indexOf('data-janela="agente"'))
     const iModelo = janela.indexOf('data-campo="modelo_id"')
     const campo = janela.slice(janela.lastIndexOf('<label', iModelo), janela.indexOf('</label>', iModelo))
-    assert.match(texto(campo), /^Parceiro modelo — Varejo$/)
+    assert.match(texto(campo), /^Categoria — Varejo$/)
     assert.match(campo, /<option value="mc">Varejo<\/option>/)
     assert.equal(p.form.modelo_id, 'mc')
   }
@@ -584,7 +592,7 @@ const fileiras = (h) => [...h.matchAll(/<nav\b([^>]*)>([\s\S]*?)<\/nav>/g)].map(
       assert.equal(ir({ path: fica }), undefined, fica)
     }
     // O acesso dos grupos (Cadastros › Usuários › Grupos) lista as abas de agora.
-    assert.match(ler('lib/acessoGrupos.ts'), /\{ nome: 'Financeiro', soAdmin: true, inclui: 'Conta financeira, Contas › Categoria, Contas › Grupo, Contas › Tipo, Parceiro, Parceiro modelo, Regra de lançamento' \}/)
+    assert.match(ler('lib/acessoGrupos.ts'), /\{ nome: 'Financeiro', soAdmin: true, inclui: 'Conta financeira, Contas › Categoria, Contas › Grupo, Contas › Tipo, Parceiro › Categoria, Parceiro › Parceiro, Regra de lançamento' \}/)
   }
   console.log('cadastro-financeiro-m726: ok')
 })().catch((e) => { console.error(e); process.exit(1) })

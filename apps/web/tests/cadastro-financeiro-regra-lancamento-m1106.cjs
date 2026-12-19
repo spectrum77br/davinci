@@ -209,7 +209,7 @@ const COLUNAS = ['Junção', 'Tela', 'Valor', 'Empresa', 'Categoria', 'Centro de
     const pessoa = { role: 'user', status: 'active', permissions: { cadastro_produtos: { view: true, edit: true, delete: true }, financeiro: { view: true, edit: true } } }
     assert.ok(!nav.allowedTabs(fin.abas, pessoa).some((a) => a.label === 'Regra de lançamento'), 'quem não é administrador não vê a aba')
     // O grupo de acesso (Cadastros de grupos) diz que o Financeiro inclui a aba (sem permissão nova).
-    assert.match(ler('lib/acessoGrupos.ts'), /inclui: 'Conta financeira, Contas › Categoria, Contas › Grupo, Contas › Tipo, Parceiro, Parceiro modelo, Regra de lançamento'/)
+    assert.match(ler('lib/acessoGrupos.ts'), /inclui: 'Conta financeira, Contas › Categoria, Contas › Grupo, Contas › Tipo, Parceiro › Categoria, Parceiro › Parceiro, Regra de lançamento'/)
     const tpl = parse(fonte).descriptor.template.content
     assert.doesNotMatch(tpl, /#[0-9a-fA-F]{3,6}\b|rgb\(|text-white|Bling/, 'cores só pelo tema; sem Bling')
     assert.doesNotMatch(tpl, /Incluir|Trash2|Excluir|lixeira/, 'sem Incluir nem lixeira')
