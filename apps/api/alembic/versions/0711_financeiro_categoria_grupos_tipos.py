@@ -86,7 +86,7 @@ def _gatilho(tabela: str) -> str:
     )
 
 
-def _tabela_com_nome(tabela: str, *mais: sa.SchemaItem) -> None:
+def _tabela_com_nome(tabela: str, *mais: sa.schema.SchemaItem) -> None:
     """Grupo e Tipo: id, nome (preenchido, até 100, único sem diferenciar maiúscula), o que vier em
     `mais`, ativo e timestamps; com o gatilho do Histórico."""
     op.create_table(
