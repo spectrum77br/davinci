@@ -37,7 +37,7 @@ grupo; o grupo em uso sem essa categoria ganha uma, com o nome e o "ativo" dele)
 índice único e o NOT NULL de antes e apaga as duas tabelas.
 
 Revision ID: 0711_financeiro_categoria_grupos_tipos
-Revises: 0710_flex_varredura_tags
+Revises: 0714_empresas_apelido_minusculas
 Create Date: 2026-12-19
 """
 
@@ -51,7 +51,7 @@ from sqlalchemy.dialects import postgresql
 from alembic import op
 
 revision: str = "0711_financeiro_categoria_grupos_tipos"
-down_revision: str | None = "0710_flex_varredura_tags"
+down_revision: str | None = "0714_empresas_apelido_minusculas"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

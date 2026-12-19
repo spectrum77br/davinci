@@ -126,7 +126,7 @@ def test_0711_na_corrente_e_os_tipos_da_carga():
     mod = _carregar(_MIGRATION, "migration_0711_m1115")
     assert (mod.revision, mod.down_revision) == (
         "0711_financeiro_categoria_grupos_tipos",
-        "0710_flex_varredura_tags",
+        "0714_empresas_apelido_minusculas",
     )
     # Os tipos da carga: a cópia da migration = o serviço = o pedido do dono; o "Aparece em" de
     # cada um dá o tipo da lista fixa de antes.
@@ -142,13 +142,14 @@ def test_0711_na_corrente_e_os_tipos_da_carga():
     assert [TIPO_ANTIGO[a] for _n, a, _e, _x in mod.TIPOS_CARGA] == [
         x for *_r, x in mod.TIPOS_CARGA
     ]
-    # Ninguém mais aponta para a 0710 (uma ponta só).
+    # Ninguém mais aponta para a 0714, a que estava no ar antes (uma ponta só; 19/12: a 0714 da
+    # M-1123 subiu antes desta fila e a 0711 passou a vir depois dela).
     apontam = [
         p.name
         for p in _VERSOES.glob("*.py")
-        if '"0710_flex_varredura_tags"' in p.read_text(encoding="utf-8")
+        if '"0714_empresas_apelido_minusculas"' in p.read_text(encoding="utf-8")
         and "down_revision" in p.read_text(encoding="utf-8")
-        and p.name != "0710_flex_varredura_tags.py"
+        and p.name != "0714_empresas_apelido_minusculas.py"
     ]
     assert apontam == [_MIGRATION.name]
 
